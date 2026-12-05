@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Free practical checklist and templates to help small businesses check their online readiness.">
+<title>BusinessCheck — Your online business health check</title>
+<style>
+:root{--ink:#17243a;--muted:#66758b;--blue:#285be8;--pale:#eef3ff;--line:#e4eaf2;--green:#16845b;--bg:#f7f9fc}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,Arial}
+.wrap{max-width:1080px;margin:auto;padding:24px}.nav{display:flex;justify-content:space-between;align-items:center;padding:12px 0 24px}.brand{font-weight:850;font-size:21px;letter-spacing:-.6px}.brand span{color:var(--blue)}.pill{font-size:12px;color:var(--blue);background:var(--pale);padding:6px 10px;border-radius:99px;font-weight:700}
+.hero{padding:46px 0 30px;max-width:760px}.eyebrow{color:var(--blue);font-weight:800;text-transform:uppercase;letter-spacing:1.5px;font-size:12px}h1{font-size:clamp(36px,6vw,58px);line-height:1.04;letter-spacing:-2px;margin:12px 0 18px}.sub{font-size:18px;color:var(--muted);max-width:650px}.actions{display:flex;gap:12px;flex-wrap:wrap;margin-top:24px}
+button,.btn{border:0;border-radius:12px;background:var(--blue);color:white;padding:12px 17px;font-weight:750;font-size:15px;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center}button.secondary,.btn.secondary{background:white;color:var(--ink);border:1px solid var(--line)}button:focus,input:focus,textarea:focus{outline:3px solid #b8c9ff;outline-offset:2px}
+.grid{display:grid;grid-template-columns:1.1fr .9fr;gap:18px;margin:20px 0 42px}.card{background:white;border:1px solid var(--line);border-radius:18px;padding:22px;box-shadow:0 8px 28px #1a2b4608}.card h2{font-size:21px;margin:0 0 6px;letter-spacing:-.5px}.muted{color:var(--muted)}.small{font-size:13px}.item{display:flex;gap:12px;align-items:flex-start;padding:13px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}.item input{width:18px;height:18px;margin-top:4px;accent-color:var(--blue)}.item label{flex:1}.score{display:flex;align-items:center;gap:18px;margin:18px 0}.ring{width:92px;height:92px;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--blue) var(--score,0%),#e9eef6 0);position:relative;flex-shrink:0}.ring:before{content:"";position:absolute;inset:8px;background:white;border-radius:50%}.ring strong{position:relative;font-size:22px}.bar{height:9px;background:#e9eef6;border-radius:20px;overflow:hidden}.bar span{display:block;height:100%;width:0;background:var(--blue);transition:width .2s}
+textarea,input[type=text],input[type=email]{width:100%;padding:12px;border:1px solid #d8e0eb;border-radius:10px;font:inherit;background:white;color:var(--ink)}textarea{min-height:100px;resize:vertical}.field{margin:14px 0}.field label{display:block;font-size:13px;font-weight:750;margin-bottom:6px}.result{background:#f4f7fc;border:1px solid var(--line);border-radius:12px;padding:14px;white-space:pre-wrap;min-height:76px;margin:12px 0}
+.tools{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-bottom:42px}.note{background:#fff9e9;border:1px solid #f2e3b6;border-radius:12px;padding:13px;color:#6d5820;font-size:13px}
+footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted);font-size:13px}
+@media(max-width:760px){.grid,.tools{grid-template-columns:1fr}.wrap{padding:17px}.hero{padding-top:28px}.nav{padding-bottom:10px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="nav"><div class="brand">Business<span>Check</span></div><div class="pill">FREE BUSINESS TOOLKIT</div></header>
+<main>
+<section class="hero">
+<div class="eyebrow">A clearer view of your online basics</div>
+<h1>Is your business ready to win customers online?</h1>
+<p class="sub">Use a practical checklist, create a customer reply, and prepare a review request. No account required. Your checklist stays in this browser.</p>
+<div class="actions"><a class="btn" href="#checklist">Start free check</a><a class="btn secondary" href="#templates">Use free templates</a></div>
+</section>
+<section class="grid" id="checklist">
+<div class="card">
+<h2>Online readiness checklist</h2><p class="muted small">Tick the items you have in place. This is a self-check, not a security audit or certification.</p>
+<div id="items"></div>
+<div class="actions"><button class="secondary" id="reset">Reset checklist</button><button id="download">Download report</button></div>
+</div>
+<div class="card">
+<h2>Your readiness snapshot</h2>
+<div class="score"><div class="ring" id="ring"><strong id="score">0%</strong></div><div><strong id="status">Let's get started</strong><div class="muted small" id="summary">Complete the checklist to see your progress.</div></div></div>
+<div class="bar"><span id="progress"></span></div>
+<p class="muted small" style="margin-top:18px">Suggested next step</p><div class="result" id="next">Start by confirming your business contact details are correct.</div>
+<div class="note">This tool provides general organizational guidance. It does not test your website, verify compliance, or guarantee security or sales.</div>
+</div>
+</section>
+<section class="tools" id="templates">
+<div class="card">
+<h2>Customer inquiry reply generator</h2><p class="muted small">Create a professional first response. Review it before sending.</p>
+<div class="field"><label for="biz">Business name</label><input id="biz" type="text" placeholder="Example: Bright Home Cleaning"></div>
+<div class="field"><label for="customer">Customer first name</label><input id="customer" type="text" placeholder="Example: Jordan"></div>
+<div class="field"><label for="service">Service requested</label><input id="service" type="text" placeholder="Example: a deep house cleaning"></div>
+<button id="makeReply">Create reply</button><div class="result" id="reply">Your personalized reply will appear here.</div><button class="secondary" id="copyReply">Copy reply</button>
+</div>
+<div class="card">
+<h2>Review request generator</h2><p class="muted small">Invite genuine customers to leave honest feedback. Never offer rewards for positive reviews.</p>
+<div class="field"><label for="biz2">Business name</label><input id="biz2" type="text" placeholder="Your business name"></div>
+<div class="field"><label for="customer2">Customer first name</label><input id="customer2" type="text" placeholder="Customer first name"></div>
+<div class="field"><label for="reviewurl">Your review link (optional)</label><input id="reviewurl" type="text" placeholder="https://..."></div>
+<button id="makeReview">Create request</button><div class="result" id="review">Your review request will appear here.</div><button class="secondary" id="copyReview">Copy request</button>
+</div>
+</section>
+</main>
+<footer><strong>BusinessCheck</strong> · Practical tools for small businesses.<br>Privacy: checklist selections are saved only in your browser using local storage. This demo does not collect or transmit form data. © <span id="year"></span> BusinessCheck.</footer>
+</div>
+<script>
+const checks=[
+["contact","Your phone number, email, and business hours are correct."],
+["website","Your website works on a phone and desktop."],
+["forms","Your contact or quote request form successfully reaches you."],
+["services","Your services and service area are clearly explained."],
+["pricing","Customers can understand how to request pricing."],
+["booking","Your booking or next-step instructions are easy to find."],
+["privacy","Your site has an appropriate privacy notice if it collects personal data."],
+["backup","You know how your website is backed up and restored."],
+["updates","Your website platform, themes, and plugins are kept updated."],
+["reviews","You have a process for asking real customers for honest reviews."]
+];
+const saved=JSON.parse(localStorage.getItem("bc_checks")||"{}");
+const items=document.getElementById("items");
+checks.forEach(([id,label])=>{const row=document.createElement("div");row.className="item";const cb=document.createElement("input");cb.type="checkbox";cb.id=id;cb.checked=!!saved[id];cb.addEventListener("change",update);const l=document.createElement("label");l.htmlFor=id;l.textContent=label;row.append(cb,l);items.append(row)});
+function update(){const state={};checks.forEach(([id])=>state[id]=document.getElementById(id).checked);localStorage.setItem("bc_checks",JSON.stringify(state));const n=Object.values(state).filter(Boolean).length,p=Math.round(n/checks.length*100);document.getElementById("score").textContent=p+"%";document.getElementById("ring").style.setProperty("--score",p+"%");document.getElementById("progress").style.width=p+"%";document.getElementById("summary").textContent=n+" of "+checks.length+" items checked.";document.getElementById("status").textContent=p===100?"All checklist items checked":p>=70?"Good progress":p>=30?"Building the basics":"Let's get started";const next=checks.find(([id])=>!state[id]);document.getElementById("next").textContent=next?"Next: "+next[1]:"You've checked every item. Review them regularly and test your customer journey."; }
+document.getElementById("reset").onclick=()=>{checks.forEach(([id])=>document.getElementById(id).checked=false);update()};
+document.getElementById("download").onclick=()=>{const state=JSON.parse(localStorage.getItem("bc_checks")||"{}");const n=Object.values(state).filter(Boolean).length;const lines=["BUSINESSCHECK — ONLINE READINESS SNAPSHOT","Generated: "+new Date().toLocaleString(),"Score: "+Math.round(n/checks.length*100)+"%","",...checks.map(([id,label])=>(state[id]?"[x] ":"[ ] ")+label),"","This is a self-assessment, not a security audit, compliance certification, or guarantee of results."];const blob=new Blob([lines.join("\\n")],{type:"text/plain"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="businesscheck-report.txt";a.click();URL.revokeObjectURL(a.href)};
+document.getElementById("makeReply").onclick=()=>{const b=document.getElementById("biz").value.trim()||"our team",c=document.getElementById("customer").value.trim()||"there",s=document.getElementById("service").value.trim()||"your request";document.getElementById("reply").textContent=`Hi ${c},\\n\\nThanks for contacting ${b}! We received your inquiry about ${s}. We’ll review the details and get back to you as soon as we can. If you have any additional information that would help us prepare, simply reply to this message.\\n\\nThanks,\\n${b}`};
+document.getElementById("makeReview").onclick=()=>{const b=document.getElementById("biz2").value.trim()||"our business",c=document.getElementById("customer2").value.trim()||"there",u=document.getElementById("reviewurl").value.trim();document.getElementById("review").textContent=`Hi ${c},\\n\\nThank you for choosing ${b}. If you have a moment, we’d appreciate an honest review of your experience. Your feedback helps us improve and helps other customers make informed decisions.${u?"\\n\\nYou can leave a review here: "+u:""}\\n\\nThank you,\\n${b}`};
+async function copy(id){const t=document.getElementById(id).textContent;try{await navigator.clipboard.writeText(t)}catch(e){alert("Please select and copy the text manually.")}}
+document.getElementById("copyReply").onclick=()=>copy("reply");document.getElementById("copyReview").onclick=()=>copy("review");document.getElementById("year").textContent=new Date().getFullYear();update();
+</script>
+</body></html>
