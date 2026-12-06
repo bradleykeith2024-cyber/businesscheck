@@ -117,6 +117,51 @@ textarea {min-height:100px;resize:vertical}
     <button onclick="showPage('customer',this)">✉ &nbsp; Customer Replies</button>
     <button onclick="showPage('quotes',this)">▤ &nbsp; Quotes & Invoices</button>
     <button onclick="showPage('planner',this)">▦ &nbsp; Business Planner</button>
+    
+  <section id="customerManager" class="hidden">
+    <div class="panel">
+      <h2>👥 Customer Manager</h2>
+      <p>Keep a simple record of your customers and the services you provide.</p>
+
+      <label>Customer name</label>
+      <input id="cmName" placeholder="Customer name">
+
+      <label>Contact details</label>
+      <input id="cmContact" placeholder="Phone or email">
+
+      <label>Service</label>
+      <input id="cmService" placeholder="Service provided">
+
+      <label>Notes</label>
+      <textarea id="cmNotes" placeholder="Any useful notes"></textarea>
+
+      <button class="action" onclick="addBusinessCustomer()">Save customer</button>
+      <div id="cmResult" class="result hidden"></div>
+      <div id="cmList" class="result">No customers saved yet.</div>
+      <p class="footer">Prototype: customer records are stored only in this browser on this device. Avoid entering sensitive information.</p>
+    </div>
+  </section>
+
+  <section id="insights" class="hidden">
+    <div class="panel">
+      <h2>📊 Business Insights</h2>
+      <p>Enter your monthly figures to see a simple business overview.</p>
+
+      <label>Monthly revenue ($)</label>
+      <input id="insRevenue" type="number" min="0" step="0.01" placeholder="Example: 5000">
+
+      <label>Monthly expenses ($)</label>
+      <input id="insExpenses" type="number" min="0" step="0.01" placeholder="Example: 2000">
+
+      <label>Number of customers this month</label>
+      <input id="insCustomers" type="number" min="0" step="1" placeholder="Example: 25">
+
+      <button class="action" onclick="calculateInsights()">Calculate insights</button>
+      <div id="insResult" class="result hidden"></div>
+      <p class="footer">This is a basic planning calculation, not accounting or financial advice.</p>
+    </div>
+  </section>
+<button onclick="showPage('insights',this)">📊 &nbsp; Business Insights</button>
   </nav>
   <div class="nav-label">ACCOUNT</div>
   <nav class="nav">
@@ -142,6 +187,8 @@ textarea {min-height:100px;resize:vertical}
       <div class="card"><div class="card-icon">💬</div><h3>Customer Replies</h3><p>Prepare helpful, professional customer responses.</p><button onclick="showPage('customer')">Open tool</button></div>
       <div class="card"><div class="card-icon">📄</div><h3>Quotes & Invoices</h3><p>Prepare a basic quote or invoice for your customers.</p><button onclick="showPage('quotes')">Open tool</button></div>
       <div class="card"><div class="card-icon">📅</div><h3>Business Planner</h3><p>Set goals and organize your next business steps.</p><button onclick="showPage('planner')">Open tool</button></div>
+      <div class="card"><div class="card-icon">👥</div><h3>Customer Manager</h3><p>Organize customer details, services and notes.</p><button onclick="showPage('customerManager')">Open tool</button></div>
+<div class="card"><div class="card-icon">📊</div><h3>Business Insights</h3><p>Review your figures and spot opportunities to improve.</p><button onclick="showPage('insights')">Open tool</button></div>
       <div class="card"><div class="card-icon">⚙️</div><h3>Settings</h3><p>View platform information and future options.</p><button onclick="showPage('settings')">Open settings</button></div>
     </div>
   </section>
@@ -212,6 +259,52 @@ textarea {min-height:100px;resize:vertical}
     </div>
   </section>
 
+  
+ 
+  <section id="customerManager" class="hidden">
+    <div class="panel">
+      <h2>👥 Customer Manager</h2>
+      <p>Keep a simple record of your customers and the services you provide.</p>
+
+      <label>Customer name</label>
+      <input id="cmName" placeholder="Customer name">
+
+      <label>Contact details</label>
+      <input id="cmContact" placeholder="Phone or email">
+
+      <label>Service</label>
+      <input id="cmService" placeholder="Service provided">
+
+      <label>Notes</label>
+      <textarea id="cmNotes" placeholder="Any useful notes"></textarea>
+
+      <button class="action" onclick="addBusinessCustomer()">Save customer</button>
+      <div id="cmResult" class="result hidden"></div>
+      <div id="cmList" class="result">No customers saved yet.</div>
+      <p class="footer">Prototype: customer records are stored only in this browser on this device. Avoid entering sensitive information.</p>
+    </div>
+  </section>
+
+  <section id="insights" class="hidden">
+    <div class="panel">
+      <h2>📊 Business Insights</h2>
+      <p>Enter your monthly figures to see a simple business overview.</p>
+
+      <label>Monthly revenue ($)</label>
+      <input id="insRevenue" type="number" min="0" step="0.01" placeholder="Example: 5000">
+
+      <label>Monthly expenses ($)</label>
+      <input id="insExpenses" type="number" min="0" step="0.01" placeholder="Example: 2000">
+
+      <label>Number of customers this month</label>
+      <input id="insCustomers" type="number" min="0" step="1" placeholder="Example: 25">
+
+      <button class="action" onclick="calculateInsights()">Calculate insights</button>
+      <div id="insResult" class="result hidden"></div>
+      <p class="footer">This is a basic planning calculation, not accounting or financial advice.</p>
+    </div>
+  </section>
+
   <section id="settings" class="hidden">
     <div class="panel">
       <h2>⚙️ Platform Settings</h2>
@@ -237,7 +330,9 @@ function showPage(page,button) {
     page==='marketing'?'Marketing Tools':
     page==='customer'?'Customer Replies':
     page==='quotes'?'Quotes & Invoices':
-    page==='planner'?'Business Planner':'Settings';
+    page==='planner'?'Business Planner':
+page==='customerManager'?'Customer Manager':
+page==='insights'?'Business Insights':'Settings';
   document.querySelectorAll('.nav button').forEach(b=>b.classList.remove('active'));
   if(button) button.classList.add('active');
   else document.querySelectorAll('.nav button').forEach(b=>{
@@ -287,6 +382,100 @@ function makePlan() {
   output('planResult',
     'MY BUSINESS ACTION PLAN\n\nMain goal:\n'+goal+'\n\nNext action:\n'+action+'\n\nTarget date:\n'+date+'\n\nNext step: Break your goal into small tasks and review your progress regularly.');
 }
+
+function addBusinessCustomer() {
+  const name = document.getElementById('cmName').value.trim();
+  const contact = document.getElementById('cmContact').value.trim();
+  const service = document.getElementById('cmService').value.trim();
+  const notes = document.getElementById('cmNotes').value.trim();
+
+  if (!name) {
+    alert('Please enter the customer name.');
+    return;
+  }
+
+  let customers = JSON.parse(localStorage.getItem('bcCustomers') || '[]');
+  customers.push({name, contact, service, notes});
+  localStorage.setItem('bcCustomers', JSON.stringify(customers));
+
+  document.getElementById('cmName').value = '';
+  document.getElementById('cmContact').value = '';
+  document.getElementById('cmService').value = '';
+  document.getElementById('cmNotes').value = '';
+
+  displayBusinessCustomers();
+}
+
+function displayBusinessCustomers() {
+  const customers = JSON.parse(localStorage.getItem('bcCustomers') || '[]');
+  const list = document.getElementById('cmList');
+
+  list.replaceChildren();
+
+  if (customers.length === 0) {
+    list.textContent = 'No customers saved yet.';
+    return;
+  }
+
+  customers.forEach((customer, index) => {
+    const item = document.createElement('div');
+    item.style.marginBottom = '12px';
+
+    const details = document.createElement('p');
+    details.textContent = customer.name + ' | ' + customer.contact +
+      ' | ' + customer.service + ' | ' + customer.notes;
+
+    const remove = document.createElement('button');
+    remove.className = 'action';
+    remove.textContent = 'Delete';
+    remove.onclick = function() {
+      customers.splice(index, 1);
+      localStorage.setItem('bcCustomers', JSON.stringify(customers));
+      displayBusinessCustomers();
+    };
+
+    item.append(details, remove);
+    list.appendChild(item);
+  });
+}
+
+function calculateInsights() {
+  const revenue = Number(document.getElementById('insRevenue').value);
+  const expenses = Number(document.getElementById('insExpenses').value);
+  const customers = Number(document.getElementById('insCustomers').value);
+
+  if (
+    document.getElementById('insRevenue').value === '' ||
+    document.getElementById('insExpenses').value === '' ||
+    document.getElementById('insCustomers').value === '' ||
+    !Number.isFinite(revenue) || !Number.isFinite(expenses) ||
+    !Number.isFinite(customers) || revenue < 0 || expenses < 0 ||
+    customers < 0 || !Number.isInteger(customers)
+  ) {
+    alert('Please enter valid non-negative figures.');
+    return;
+  }
+
+  const profit = revenue - expenses;
+  const average = customers > 0 ? revenue / customers : 0;
+
+  let message = 'MONTHLY BUSINESS INSIGHTS\n\n';
+  message += 'Revenue: $' + revenue.toFixed(2) + '\n';
+  message += 'Expenses: $' + expenses.toFixed(2) + '\n';
+  message += 'Difference: $' + profit.toFixed(2) + '\n';
+  message += customers > 0
+    ? 'Average revenue per customer: $' + average.toFixed(2) + '\n'
+    : 'No customers entered for this month.\n';
+
+  message += profit >= 0
+    ? '\nYour revenue is higher than your expenses.'
+    : '\nYour expenses are higher than your revenue.';
+
+  output('insResult', message);
+}
+
+displayBusinessCustomers();
+
 </script>
 </body>
 </html>
