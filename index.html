@@ -99,6 +99,25 @@ textarea {min-height:100px;resize:vertical}
   .cards {grid-template-columns:1fr}
   .topbar h1 {font-size:20px}
 }
+#overviewCustomers,
+#overviewRevenue,
+#overviewExpenses {
+  font-size:32px;
+  font-weight:800;
+  margin:15px 0;
+}
+
+#overviewCustomers {
+  color:#3198d2;
+}
+
+#overviewRevenue {
+  color:#36ad79;
+}
+
+#overviewExpenses {
+  color:#243447;
+}
 </style>
 </head>
 <body>
@@ -117,50 +136,7 @@ textarea {min-height:100px;resize:vertical}
     <button onclick="showPage('customer',this)">✉ &nbsp; Customer Replies</button>
     <button onclick="showPage('quotes',this)">▤ &nbsp; Quotes & Invoices</button>
     <button onclick="showPage('planner',this)">▦ &nbsp; Business Planner</button>
-    
-  <section id="customerManager" class="hidden">
-    <div class="panel">
-      <h2>👥 Customer Manager</h2>
-      <p>Keep a simple record of your customers and the services you provide.</p>
-
-      <label>Customer name</label>
-      <input id="cmName" placeholder="Customer name">
-
-      <label>Contact details</label>
-      <input id="cmContact" placeholder="Phone or email">
-
-      <label>Service</label>
-      <input id="cmService" placeholder="Service provided">
-
-      <label>Notes</label>
-      <textarea id="cmNotes" placeholder="Any useful notes"></textarea>
-
-      <button class="action" onclick="addBusinessCustomer()">Save customer</button>
-      <div id="cmResult" class="result hidden"></div>
-      <div id="cmList" class="result">No customers saved yet.</div>
-      <p class="footer">Prototype: customer records are stored only in this browser on this device. Avoid entering sensitive information.</p>
-    </div>
-  </section>
-
-  <section id="insights" class="hidden">
-    <div class="panel">
-      <h2>📊 Business Insights</h2>
-      <p>Enter your monthly figures to see a simple business overview.</p>
-
-      <label>Monthly revenue ($)</label>
-      <input id="insRevenue" type="number" min="0" step="0.01" placeholder="Example: 5000">
-
-      <label>Monthly expenses ($)</label>
-      <input id="insExpenses" type="number" min="0" step="0.01" placeholder="Example: 2000">
-
-      <label>Number of customers this month</label>
-      <input id="insCustomers" type="number" min="0" step="1" placeholder="Example: 25">
-
-      <button class="action" onclick="calculateInsights()">Calculate insights</button>
-      <div id="insResult" class="result hidden"></div>
-      <p class="footer">This is a basic planning calculation, not accounting or financial advice.</p>
-    </div>
-  </section>
+  <button onclick="showPage('customerManager',this)">👥 &nbsp; Customer Manager</button>
 <button onclick="showPage('insights',this)">📊 &nbsp; Business Insights</button>
   </nav>
   <div class="nav-label">ACCOUNT</div>
