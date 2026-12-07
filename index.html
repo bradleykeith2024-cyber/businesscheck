@@ -342,6 +342,7 @@ textarea {min-height:100px;resize:vertical}
 
 <script>
 function showPage(page,button) {
+    updateBusinessOverview();
   document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));
   document.getElementById(page).classList.remove('hidden');
   document.getElementById('pageTitle').textContent =
@@ -475,7 +476,8 @@ function calculateInsights() {
     alert('Please enter valid non-negative figures.');
     return;
   }
-
+localStorage.setItem('bcRevenue', revenue);
+localStorage.setItem('bcExpenses', expenses);
   const profit = revenue - expenses;
   const average = customers > 0 ? revenue / customers : 0;
 
@@ -495,7 +497,17 @@ function calculateInsights() {
 }
 
 displayBusinessCustomers();
+function updateBusinessOverview() {
+  const customers = JSON.parse(localStorage.getItem('bcCustomers') || '[]');
+  const revenue = Number(localStorage.getItem('bcRevenue') || 0);
+  const expenses = Number(localStorage.getItem('bcExpenses') || 0);
 
+  document.getElementById('overviewCustomers').textContent = customers.length;
+  document.getElementById('overviewRevenue').textContent = '$' + revenue.toFixed(2);
+  document.getElementById('overviewExpenses').textContent = '$' + expenses.toFixed(2);
+}
+
+updateBusinessOverview();
 </script>
 </body>
 </html>
