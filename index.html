@@ -202,7 +202,32 @@ textarea {min-height:100px;resize:vertical}
   </div>
   <p class="footer">Your figures will update from the information saved in BusinessCheck.</p>
 </div>
+<div class="panel">
+  <h2>📊 Financial Performance</h2>
 
+  <label>Monthly Revenue</label>
+  <p id="chartRevenue">$0.00</p>
+  <div style="background:#e6edf3;border-radius:8px;overflow:hidden;">
+    <div id="revenueBar" style="background:#3198d2;height:22px;width:0%;"></div>
+  </div>
+
+  <label>Monthly Expenses</label>
+  <p id="chartExpenses">$0.00</p>
+  <div style="background:#e6edf3;border-radius:8px;overflow:hidden;">
+    <div id="expensesBar" style="background:#e36b6b;height:22px;width:0%;"></div>
+  </div>
+
+  <label>Estimated Profit</label>
+  <p id="chartProfit">$0.00</p>
+  <div style="background:#e6edf3;border-radius:8px;overflow:hidden;">
+    <div id="profitBar" style="background:#36ad79;height:22px;width:0%;"></div>
+  </div>
+
+  <hr style="border:0;border-top:1px solid #e6edf3;margin:25px 0;">
+
+  <h3>Profit Margin</h3>
+  <p id="profitMargin" style="font-size:32px;font-weight:800;color:#36ad79;">0%</p>
+</div>
     <h2 class="section-title">Your business tools</h2>
     <div class="cards">
       
@@ -516,6 +541,22 @@ function updateBusinessOverview() {
   document.getElementById('overviewRevenue').textContent = '$' + revenue.toFixed(2);
   document.getElementById('overviewExpenses').textContent = '$' + expenses.toFixed(2);
   document.getElementById('overviewProfit').textContent = '$' + (revenue - expenses).toFixed(2);
+ const profit = revenue - expenses;
+const margin = revenue > 0 ? (profit / revenue) * 100 : 0;
+const maximum = Math.max(revenue, expenses, Math.abs(profit), 1);
+
+document.getElementById('chartRevenue').textContent = '$' + revenue.toFixed(2);
+document.getElementById('chartExpenses').textContent = '$' + expenses.toFixed(2);
+document.getElementById('chartProfit').textContent = '$' + profit.toFixed(2);
+
+document.getElementById('revenueBar').style.width = (revenue / maximum * 100) + '%';
+document.getElementById('expensesBar').style.width = (expenses / maximum * 100) + '%';
+document.getElementById('profitBar').style.width = (Math.abs(profit) / maximum * 100) + '%';
+
+document.getElementById('profitMargin').textContent = revenue > 0 ? margin.toFixed(1) + '%' : 'N/A';
+
+document.getElementById('profitBar').style.background = profit >= 0 ? '#36ad79' : '#e36b6b';
+document.getElementById('profitMargin').style.color = profit >= 0 ? '#36ad79' : '#e36b6b';
 }
 
 updateBusinessOverview();
