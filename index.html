@@ -5,7 +5,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>BusinessCheck AI</title>
-<style>
+ <style>
+  #overviewProfit {
+  font-size:32px;
+  font-weight:800;
+  margin:15px 0;
+  color:#36ad79;
+}
 :root {
   --blue:#3198d2;
   --darkblue:#176b9e;
@@ -118,7 +124,22 @@ textarea {min-height:100px;resize:vertical}
 #overviewExpenses {
   color:#243447;
 }
-</style>
+.overview-grid {
+  grid-template-columns:repeat(4,minmax(0,1fr));
+}
+
+@media(max-width:1100px) {
+  .overview-grid {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+  }
+}
+
+@media(max-width:600px) {
+  .overview-grid {
+    grid-template-columns:1fr;
+  }
+}
+ </style>
 </head>
 <body>
 <div class="layout">
@@ -161,7 +182,7 @@ textarea {min-height:100px;resize:vertical}
     
 <div class="panel">
   <h2>📊 Business Overview</h2>
-  <div class="cards">
+  <div class="cards overview-grid">
     <div class="card">
       <h3>Total Customers</h3>
       <p id="overviewCustomers">0</p>
@@ -174,6 +195,10 @@ textarea {min-height:100px;resize:vertical}
       <h3>Monthly Expenses</h3>
       <p id="overviewExpenses">$0.00</p>
     </div>
+    <div class="card">
+  <h3>Estimated Profit</h3>
+  <p id="overviewProfit">$0.00</p>
+</div>
   </div>
   <p class="footer">Your figures will update from the information saved in BusinessCheck.</p>
 </div>
@@ -490,6 +515,7 @@ function updateBusinessOverview() {
   document.getElementById('overviewCustomers').textContent = customers.length;
   document.getElementById('overviewRevenue').textContent = '$' + revenue.toFixed(2);
   document.getElementById('overviewExpenses').textContent = '$' + expenses.toFixed(2);
+  document.getElementById('overviewProfit').textContent = '$' + (revenue - expenses).toFixed(2);
 }
 
 updateBusinessOverview();
