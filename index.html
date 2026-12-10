@@ -179,7 +179,36 @@ textarea {min-height:100px;resize:vertical}
       <h2>Welcome to BusinessCheck AI</h2>
       <p>Your business support centre. Find tools, organize your work and take the next step towards growing your business.</p>
     </div>
-    
+    <div class="panel">
+  <h2>⚡ Quick Actions</h2>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;">
+
+    <button class="action" onclick="showPage('customerManager')">
+      👥 Add Customer
+    </button>
+
+    <button class="action" onclick="showPage('quotes')">
+      📄 Create Quote / Invoice
+    </button>
+
+    <button class="action" onclick="showPage('marketing')">
+      📣 Create Marketing
+    </button>
+
+    <button class="action" onclick="showPage('assistant')">
+      ✦ Ask AI Assistant
+    </button>
+
+    <button class="action" onclick="showPage('planner')">
+      📅 Set Business Goal
+    </button>
+
+    <button class="action" onclick="showPage('insights')">
+      📊 Update Finances
+    </button>
+
+  </div>
+</div>
 <div class="panel">
   <h2>📊 Business Overview</h2>
   <div class="cards overview-grid">
