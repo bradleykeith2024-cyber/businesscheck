@@ -279,7 +279,13 @@ textarea {min-height:100px;resize:vertical}
   <h3>Profit Margin</h3>
   <p id="profitMargin" style="font-size:32px;font-weight:800;color:#36ad79;">0%</p>
 </div>
-    <h2 class="section-title">Your business tools</h2>
+    <div class="panel">
+  <h2>🕒 Recent Activity</h2>
+  <div id="recentActivity">
+    <p>No recent activity yet.</p>
+  </div>
+  <p class="footer">Your latest business activities will appear here.</p>
+</div><h2 class="section-title">Your business tools</h2>
     <div class="cards">
       
 <div class="card"><div class="card-icon"><img src="assistant.png" alt="" style="width:36px;height:36px;object-fit:contain;"></div><h3>AI Assistant</h3><p>Your central place for business questions, ideas and planning.</p><button onclick="showPage('assistant')">Open assistant</button></div>
@@ -463,6 +469,7 @@ function makeMarketing() {
   if(!service||!offer) return alert('Please complete both fields.');
   output('marketResult',
     'MARKETING DRAFT\n\nLooking for reliable '+service+'?\n\nWe are here to help! '+offer+'. Get in touch today to find out more and discuss how we can help you.\n\nContact us today!\n\nRemember to add your business contact details before publishing.');
+addActivity('Marketing draft created');
 }
 function makeReply() {
   const message=document.getElementById('customerMessage').value.trim();
@@ -470,6 +477,7 @@ function makeReply() {
   if(!message||!goal) return alert('Please complete both fields.');
   output('customerResult',
     'CUSTOMER REPLY DRAFT\n\nHello,\n\nThank you for getting in touch with us. '+goal+'.\n\nPlease let us know if you have any questions. We appreciate your interest in our business!\n\nKind regards,\nYour Business Name\n\nPlease review and personalize this draft before sending.');
+addActivity('Customer reply created');
 }
 function makeQuote() {
   const business=document.getElementById('businessName').value.trim();
@@ -480,6 +488,7 @@ function makeQuote() {
     return alert('Please complete all fields with a valid amount.');
   output('quoteResult',
     'QUOTE / INVOICE\n\nFrom: '+business+'\nTo: '+customer+'\n\nService: '+service+'\nAmount: $'+Number(amount).toFixed(2)+'\n\nThank you for your business!\n\nPlease add your business contact information and payment terms before using this document.');
+addActivity('Quote / Invoice created');
 }
 function makePlan() {
   const goal=document.getElementById('planGoal').value.trim();
@@ -488,6 +497,7 @@ function makePlan() {
   if(!goal||!action||!date) return alert('Please complete all fields.');
   output('planResult',
     'MY BUSINESS ACTION PLAN\n\nMain goal:\n'+goal+'\n\nNext action:\n'+action+'\n\nTarget date:\n'+date+'\n\nNext step: Break your goal into small tasks and review your progress regularly.');
+addActivity('Business action plan created');
 }
 
 function addBusinessCustomer() {
@@ -504,7 +514,7 @@ function addBusinessCustomer() {
   let customers = JSON.parse(localStorage.getItem('bcCustomers') || '[]');
   customers.push({name, contact, service, notes});
   localStorage.setItem('bcCustomers', JSON.stringify(customers));
-
+addActivity('New customer added');
   document.getElementById('cmName').value = '';
   document.getElementById('cmContact').value = '';
   document.getElementById('cmService').value = '';
@@ -564,6 +574,7 @@ function calculateInsights() {
   }
 localStorage.setItem('bcRevenue', revenue);
 localStorage.setItem('bcExpenses', expenses);
+ addActivity('Business finances updated');
   const profit = revenue - expenses;
   const average = customers > 0 ? revenue / customers : 0;
 
@@ -610,7 +621,61 @@ document.getElementById('profitBar').style.background = profit >= 0 ? '#36ad79' 
 document.getElementById('profitMargin').style.color = profit >= 0 ? '#36ad79' : '#e36b6b';
 }
 
-updateBusinessOverview();
+updateBusinessOverview();function getActivities() {
+  try {
+    return JSON.parse(localStorage.getItem('bcActivities') || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function addActivity(message) {
+  const activities = getActivities();
+
+  activities.unshift({
+    message: message,
+    time: new Date().toLocaleString()
+  });
+
+  localStorage.setItem(
+    'bcActivities',
+    JSON.stringify(activities.slice(0, 5))
+  );
+
+  displayRecentActivity();
+}
+
+function displayRecentActivity() {
+  const container = document.getElementById('recentActivity');
+  const activities = getActivities();
+
+  container.textContent = '';
+
+  if (activities.length === 0) {
+    container.textContent = 'No recent activity yet.';
+    return;
+  }
+
+  activities.forEach(activity => {
+    const row = document.createElement('div');
+
+    row.style.cssText =
+      'padding:14px 0;border-bottom:1px solid #e6edf3;';
+
+    const title = document.createElement('strong');
+    title.textContent = activity.message;
+
+    const time = document.createElement('div');
+    time.textContent = activity.time;
+    time.style.cssText =
+      'font-size:12px;color:#738397;margin-top:5px;';
+
+    row.append(title, time);
+    container.appendChild(row);
+  });
+}
+
+displayRecentActivity();
 </script>
 </body>
 </html>
