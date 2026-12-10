@@ -128,7 +128,9 @@ textarea {min-height:100px;resize:vertical}
   <div class="nav-label">MAIN MENU</div>
   <nav class="nav">
     <button class="active" onclick="showPage('home',this)">⌂ &nbsp; Dashboard</button>
-    <button onclick="showPage('assistant',this)">✦ &nbsp; AI Assistant</button>
+    
+<button onclick="showPage('assistant',this)"><img src="assistant.png" alt="" style="width:24px;height:24px;object-fit:contain;vertical-align:middle;margin-right:8px;">AI Assistant</button>
+
   </nav>
   <div class="nav-label">SPECIALIST TOOLS</div>
   <nav class="nav">
@@ -178,7 +180,8 @@ textarea {min-height:100px;resize:vertical}
 
     <h2 class="section-title">Your business tools</h2>
     <div class="cards">
-      <div class="card"><div class="card-icon">✦</div><h3>AI Assistant</h3><p>Your central place for business questions, ideas and planning.</p><button onclick="showPage('assistant')">Open assistant</button></div>
+      
+<div class="card"><div class="card-icon"><img src="assistant.png" alt="" style="width:36px;height:36px;object-fit:contain;"></div><h3>AI Assistant</h3><p>Your central place for business questions, ideas and planning.</p><button onclick="showPage('assistant')">Open assistant</button></div>
 
 <div class="card"><div class="card-icon"><img src="marketing.png" alt="" style="width:36px;height:36px;object-fit:contain;"></div><h3>Marketing Tools</h3><p>Create promotional messages and social media ideas.</p><button onclick="showPage('marketing')">Open tool</button></div>
 
@@ -195,7 +198,9 @@ textarea {min-height:100px;resize:vertical}
 
   <section id="assistant" class="hidden">
     <div class="panel">
-      <h2>✦ Your BusinessCheck Assistant</h2>
+      
+<h2><img src="assistant.png" alt="" style="width:32px;height:32px;object-fit:contain;vertical-align:middle;margin-right:8px;">Your BusinessCheck Assistant</h2>
+
       <p>Ask a business question or describe something you need help with.</p>
       <label>Your question</label>
       <textarea id="question" placeholder="Example: How can I get more customers for my landscaping business?"></textarea>
