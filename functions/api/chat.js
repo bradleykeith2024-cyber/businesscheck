@@ -1,0 +1,52 @@
+export async function onRequestPost(context) {
+  const { request, env } = context;
+
+  try {
+    const { message, password } = await request.json();
+
+    if (!env.TEST_PASSWORD || password !== env.TEST_PASSWORD) {
+      return Response.json(
+        { error: "Unauthorized access." },
+        { status: 401 }
+      );
+    }
+
+    if (
+      typeof message !== "string" ||
+      !message.trim() ||
+      message.length > 4000
+    ) {
+      return Response.json(
+        { error: "Please enter a valid question." },
+        { status: 400 }
+      );
+    }
+
+    const result = await env.AI.run(
+      "@cf/meta/llama-3.1-8b-instruct",
+      {
+        messages: [
+          {
+            role: "system",
+            content: "You are BusinessCheck AI, a professional business assistant for small service businesses. Provide practical, accurate and affordable recommendations. Help with marketing, customer service, business planning, operations and growth. Never invent business facts or guarantee results."
+          },
+          {
+            role: "user",
+            content: message
+          }
+        ],
+        max_tokens: 512
+      }
+    );
+
+    return Response.json({
+      response: result.response
+    });
+
+  } catch (error) {
+    return Response.json(
+      { error: "The AI assistant is temporarily unavailable." },
+      { status: 500 }
+    );
+  }
+}
