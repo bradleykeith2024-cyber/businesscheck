@@ -44,6 +44,7 @@ export async function onRequestPost(context) {
     });
 
   } catch (error) {
+    console.error("BusinessCheck AI error:", error);
     return Response.json(
       { error: "The AI assistant is temporarily unavailable." },
       { status: 500 }
