@@ -457,11 +457,40 @@ function output(id,text) {
   el.textContent=text;
   el.classList.remove('hidden');
 }
-function assistantDemo() {
-  const q=document.getElementById('question').value.trim();
-  if(!q) return alert('Please enter a question first.');
-  output('assistantResult',
-    'Thank you for your question!\n\nYour BusinessCheck AI assistant is being developed. A live AI connection will be added in a later stage.\n\nFor now, you can explore the specialist tools in the dashboard.');
+async function assistantDemo() {
+  const q = document.getElementById('question').value.trim();
+
+  if (!q) return alert('Please enter a question first.');
+
+  const password = prompt('Enter your AI test password:');
+
+  if (!password) return;
+
+  output('assistantResult', 'BusinessCheck AI is thinking...');
+
+  try {
+    const response = await fetch('/api/chat', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        message: q,
+        password: password
+      })
+    });
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || 'AI request failed.');
+    }
+
+    output('assistantResult', data.response || 'No response received.');
+
+  } catch (error) {
+    output('assistantResult', 'Error: ' + error.message);
+  }
 }
 function makeMarketing() {
   const service=document.getElementById('marketService').value.trim();
