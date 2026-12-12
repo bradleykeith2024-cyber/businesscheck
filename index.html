@@ -488,16 +488,79 @@ function output(id,text) {
   el.textContent=text;
   el.classList.remove('hidden');
 }
-async function assistantDemo() {
-  const q = document.getElementById('question').value.trim();
 
-  if (!q) return alert('Please enter a question first.');
+let assistantBusy = false;
+
+function addChatMessage(role, text) {
+  const history = document.getElementById('chatHistory');
+  const bubble = document.createElement('div');
+
+  bubble.style.cssText = `
+    padding:16px;
+    margin:12px 0;
+    border-radius:12px;
+    line-height:1.7;
+    white-space:pre-wrap;
+    overflow-wrap:anywhere;
+    background:${role === 'user' ? '#dbeafe' : '#ffffff'};
+    border:1px solid #e2e8f0;
+    margin-left:${role === 'user' ? '15%' : '0'};
+  `;
+
+  const heading = document.createElement('strong');
+  heading.textContent = role === 'user'
+    ? 'You'
+    : 'BusinessCheck AI';
+
+  bubble.appendChild(heading);
+
+  const content = document.createElement('div');
+  content.style.marginTop = '8px';
+
+  if (role === 'user') {
+    content.textContent = text;
+  } else {
+    const parts = text.split(/(\*\*[\s\S]+?\*\*)/g);
+
+    parts.forEach(part => {
+      if (part.startsWith('**') && part.endsWith('**')) {
+        const bold = document.createElement('strong');
+        bold.textContent = part.slice(2, -2);
+        content.appendChild(bold);
+      } else {
+        content.appendChild(document.createTextNode(part));
+      }
+    });
+  }
+
+  bubble.appendChild(content);
+  history.appendChild(bubble);
+  history.scrollTop = history.scrollHeight;
+
+  return bubble;
+}
+
+async function assistantDemo() {
+  if (assistantBusy) return;
+
+  const input = document.getElementById('question');
+  const q = input.value.trim();
+
+  if (!q) return alert('Please enter a message first.');
 
   const password = prompt('Enter your AI test password:');
 
   if (!password) return;
 
-  output('assistantResult', 'BusinessCheck AI is thinking...');
+  assistantBusy = true;
+
+  addChatMessage('user', q);
+  input.value = '';
+
+  const thinking = addChatMessage(
+    'assistant',
+    'Thinking...'
+  );
 
   try {
     const response = await fetch('/api/chat', {
@@ -517,10 +580,26 @@ async function assistantDemo() {
       throw new Error(data.error || 'AI request failed.');
     }
 
-    output('assistantResult', data.response || 'No response received.');
+    thinking.remove();
+
+    addChatMessage(
+      'assistant',
+      data.response || 'No response received.'
+    );
 
   } catch (error) {
-    output('assistantResult', 'Error: ' + error.message);
+    thinking.remove();
+
+    addChatMessage(
+      'assistant',
+      'Error: ' + error.message
+    );
+
+    if (!input.value) input.value = q;
+
+  } finally {
+    assistantBusy = false;
+    input.focus();
   }
 }
 function makeMarketing() {
