@@ -2,7 +2,18 @@ export async function onRequestPost(context) {
   const { request, env } = context;
 
   try {
-    const { message, password } = await request.json();
+   const { message, password, history = [] } = await request.json();
+
+const safeHistory = Array.isArray(history)
+  ? history.filter(item =>
+      item &&
+      (item.role === "user" || item.role === "assistant") &&
+      typeof item.content === "string"
+    ).slice(-10).map(item => ({
+      role: item.role,
+      content: item.content.slice(0, 2000)
+    }))
+  : [];
 
     if (!env.TEST_PASSWORD || password !== env.TEST_PASSWORD) {
       return Response.json(
@@ -30,12 +41,13 @@ export async function onRequestPost(context) {
             role: "system",
             content: "You are BusinessCheck AI, a professional business assistant for small service businesses. Provide practical, accurate and affordable recommendations. Help with marketing, customer service, business planning, operations and growth. Never invent business facts or guarantee results."
           },
+          ...safeHistory,
           {
             role: "user",
             content: message
           }
         ],
-        max_tokens: 512
+        max_tokens: 2048
       }
     );
 
