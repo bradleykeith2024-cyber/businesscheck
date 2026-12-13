@@ -490,6 +490,7 @@ function output(id,text) {
 }
 
 let assistantBusy = false;
+let assistantConversation = [];
 
 function addChatMessage(role, text) {
   const history = document.getElementById('chatHistory');
@@ -570,7 +571,8 @@ async function assistantDemo() {
       },
       body: JSON.stringify({
         message: q,
-        password: password
+        password: password,
+        history: assistantConversation.slice(-10)
       })
     });
 
@@ -582,10 +584,16 @@ async function assistantDemo() {
 
     thinking.remove();
 
-    addChatMessage(
-      'assistant',
-      data.response || 'No response received.'
+    const answer = typeof data.response === 'string' && data.response.trim()
+      ? data.response : '';
+    if (!answer) throw new Error('No response received. Please try again.');
+
+    addChatMessage('assistant', answer);
+    assistantConversation.push(
+      { role: 'user', content: q.slice(0, 2000) },
+      { role: 'assistant', content: answer.slice(0, 2000) }
     );
+    assistantConversation = assistantConversation.slice(-10);
 
   } catch (error) {
     thinking.remove();
