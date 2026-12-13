@@ -333,6 +333,14 @@ textarea {min-height:100px;resize:vertical}
       Your personal AI-powered business partner.
     </p>
 
+    <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start;">
+      <aside style="flex:1 1 180px;max-width:100%;min-width:0;border:1px solid #e2e8f0;border-radius:12px;padding:12px;">
+        <button type="button" id="bcNewChat" class="action" onclick="bcStartChat()">+ New chat</button>
+        <p style="font-size:12px;color:#64748b;">Saved on this browser only. Avoid sensitive information on shared devices.</p>
+        <div id="bcChatList" style="max-height:350px;overflow:auto;"></div>
+        <p id="bcChatNotice" role="status" style="font-size:12px;color:#64748b;"></p>
+      </aside>
+      <div style="flex:4 1 300px;min-width:0;">
     <div id="chatHistory" style="min-height:220px;max-height:450px;overflow-y:auto;background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:18px;margin:20px 0;">
 
       <div style="background:#e8f4ff;border-radius:12px;padding:16px;line-height:1.6;">
@@ -350,13 +358,15 @@ textarea {min-height:100px;resize:vertical}
       style="min-height:90px;resize:vertical;">
     </textarea>
 
-    <button class="action" onclick="assistantDemo()">
+    <button id="bcSendChat" class="action" onclick="assistantDemo()">
       Send Message &#10148;
     </button>
 
     <p style="text-align:center;color:#64748b;font-size:12px;margin-top:20px;">
       Build your business. Not your credit balance.
     </p>
+      </div>
+    </div>
   </div>
 </section>
 
@@ -491,6 +501,92 @@ function output(id,text) {
 
 let assistantBusy = false;
 let assistantConversation = [];
+const bcChatKey = 'bcSavedChatsV1';
+let bcChats = [];
+let bcActiveChat = null;
+const bcWelcome = document.getElementById('chatHistory').firstElementChild.cloneNode(true);
+
+function bcChatNotice(message) {
+  document.getElementById('bcChatNotice').textContent = message;
+}
+function bcSaveChats() {
+  try {
+    localStorage.setItem(bcChatKey, JSON.stringify({ chats: bcChats, active: bcActiveChat }));
+    bcChatNotice('');
+  } catch {
+    bcChatNotice('Browser storage unavailable or full. Changes may not survive refresh.');
+  }
+}
+function bcRenderChatList() {
+  const list = document.getElementById('bcChatList');
+  list.replaceChildren();
+  document.getElementById('bcNewChat').disabled = assistantBusy;
+  document.getElementById('bcSendChat').disabled = assistantBusy;
+  if (!bcChats.length) list.textContent = 'No saved conversations yet.';
+  for (const chat of bcChats) {
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;gap:4px;margin:8px 0;align-items:center;';
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.textContent = chat.title;
+    open.title = chat.title;
+    open.style.cssText = 'flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left;padding:8px;border:1px solid #cbd5e1;border-radius:8px;cursor:pointer;background:' + (chat.id === bcActiveChat ? '#dbeafe' : '#fff');
+    open.disabled = assistantBusy;
+    open.onclick = () => bcOpenChat(chat.id);
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.textContent = 'Delete';
+    del.setAttribute('aria-label', 'Delete conversation: ' + chat.title);
+    del.style.cssText = 'font-size:12px;padding:6px;cursor:pointer;';
+    del.disabled = assistantBusy;
+    del.onclick = () => {
+      if (assistantBusy || !confirm('Delete this saved conversation?')) return;
+      bcChats = bcChats.filter(c => c.id !== chat.id);
+      if (bcActiveChat === chat.id) bcOpenChat(null);
+      else { bcSaveChats(); bcRenderChatList(); }
+    };
+    row.append(open, del);
+    list.appendChild(row);
+  }
+}
+function bcOpenChat(id) {
+  if (assistantBusy) return;
+  const chat = bcChats.find(c => c.id === id);
+  bcActiveChat = chat ? chat.id : null;
+  assistantConversation = chat ? chat.messages.slice() : [];
+  const history = document.getElementById('chatHistory');
+  history.replaceChildren(bcWelcome.cloneNode(true));
+  for (const msg of assistantConversation) addChatMessage(msg.role, msg.content);
+  document.getElementById('question').value = '';
+  bcSaveChats();
+  bcRenderChatList();
+}
+function bcStartChat() { bcOpenChat(null); }
+function bcRecordTurn(q, answer) {
+  let chat = bcChats.find(c => c.id === bcActiveChat);
+  if (!chat) {
+    chat = { id: Date.now().toString(36) + Math.random().toString(36).slice(2), title: q.slice(0, 65), messages: [] };
+    bcActiveChat = chat.id;
+  }
+  chat.messages = [...assistantConversation, {role:'user',content:q}, {role:'assistant',content:answer}];
+  assistantConversation = chat.messages.slice();
+  bcChats = [chat, ...bcChats.filter(c => c.id !== chat.id)];
+  bcSaveChats();
+}
+function bcInitChats() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(bcChatKey) || '{}');
+    if (Array.isArray(saved.chats)) {
+      bcChats = saved.chats.filter(c => c && typeof c.id === 'string' && typeof c.title === 'string' && Array.isArray(c.messages)).map(c => ({
+        id:c.id,title:c.title,messages:c.messages.filter(m => m && ['user','assistant'].includes(m.role) && typeof m.content === 'string')
+      }));
+    }
+    bcOpenChat(saved.active);
+  } catch {
+    bcRenderChatList();
+    bcChatNotice('Saved conversations could not be loaded.');
+  }
+}
 
 function addChatMessage(role, text) {
   const history = document.getElementById('chatHistory');
@@ -521,7 +617,7 @@ function addChatMessage(role, text) {
   if (role === 'user') {
     content.textContent = text;
   } else {
-    const parts = text.split(/(\*\*[\s\S]+?\*\*)/g);
+    const parts = text.replace(/^#{1,6}\s+(.+)$/gm, '**$1**').split(/(\*\*[\s\S]+?\*\*)/g);
 
     parts.forEach(part => {
       if (part.startsWith('**') && part.endsWith('**')) {
@@ -535,6 +631,17 @@ function addChatMessage(role, text) {
   }
 
   bubble.appendChild(content);
+  if (role === 'assistant' && text !== 'Thinking...' && !text.startsWith('Error: ')) {
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.textContent = 'Copy response';
+    copy.style.cssText = 'margin-top:10px;padding:6px 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;cursor:pointer;';
+    copy.onclick = async () => {
+      try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; }
+      catch { copy.textContent = 'Copy unavailable'; }
+    };
+    bubble.appendChild(copy);
+  }
   history.appendChild(bubble);
   history.scrollTop = history.scrollHeight;
 
@@ -554,6 +661,7 @@ async function assistantDemo() {
   if (!password) return;
 
   assistantBusy = true;
+  bcRenderChatList();
 
   addChatMessage('user', q);
   input.value = '';
@@ -572,7 +680,7 @@ async function assistantDemo() {
       body: JSON.stringify({
         message: q,
         password: password,
-        history: assistantConversation.slice(-10)
+        history: assistantConversation.slice(-10).map(m => ({role:m.role,content:m.content.slice(0,2000)}))
       })
     });
 
@@ -589,11 +697,7 @@ async function assistantDemo() {
     if (!answer) throw new Error('No response received. Please try again.');
 
     addChatMessage('assistant', answer);
-    assistantConversation.push(
-      { role: 'user', content: q.slice(0, 2000) },
-      { role: 'assistant', content: answer.slice(0, 2000) }
-    );
-    assistantConversation = assistantConversation.slice(-10);
+    bcRecordTurn(q, answer);
 
   } catch (error) {
     thinking.remove();
@@ -607,6 +711,7 @@ async function assistantDemo() {
 
   } finally {
     assistantBusy = false;
+    bcRenderChatList();
     input.focus();
   }
 }
@@ -823,6 +928,7 @@ function displayRecentActivity() {
 }
 
 displayRecentActivity();
+bcInitChats();
 </script>
 </body>
 </html>
