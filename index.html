@@ -680,6 +680,7 @@ async function assistantDemo() {
       body: JSON.stringify({
         message: q,
         password: password,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         history: assistantConversation.slice(-10).map(m => ({role:m.role,content:m.content.slice(0,2000)}))
       })
     });
