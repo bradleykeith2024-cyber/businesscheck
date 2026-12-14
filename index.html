@@ -358,6 +358,8 @@ textarea {min-height:100px;resize:vertical}
       style="min-height:90px;resize:vertical;">
     </textarea>
 
+    <label style="display:flex;align-items:center;gap:8px;margin:10px 0;"><input type="checkbox" id="bcWebSearch" style="width:auto;margin:0;"> Search the Web</label>
+    <p style="font-size:12px;color:#64748b;">Optional live research. Your question is sent to Tavily; do not include private information.</p>
     <button id="bcSendChat" class="action" onclick="assistantDemo()">
       Send Message &#10148;
     </button>
@@ -556,19 +558,19 @@ function bcOpenChat(id) {
   assistantConversation = chat ? chat.messages.slice() : [];
   const history = document.getElementById('chatHistory');
   history.replaceChildren(bcWelcome.cloneNode(true));
-  for (const msg of assistantConversation) addChatMessage(msg.role, msg.content);
+  for (const msg of assistantConversation) addChatMessage(msg.role, msg.content, msg.sources);
   document.getElementById('question').value = '';
   bcSaveChats();
   bcRenderChatList();
 }
 function bcStartChat() { bcOpenChat(null); }
-function bcRecordTurn(q, answer) {
+function bcRecordTurn(q, answer, sources = []) {
   let chat = bcChats.find(c => c.id === bcActiveChat);
   if (!chat) {
     chat = { id: Date.now().toString(36) + Math.random().toString(36).slice(2), title: q.slice(0, 65), messages: [] };
     bcActiveChat = chat.id;
   }
-  chat.messages = [...assistantConversation, {role:'user',content:q}, {role:'assistant',content:answer}];
+  chat.messages = [...assistantConversation, {role:'user',content:q}, {role:'assistant',content:answer,sources}];
   assistantConversation = chat.messages.slice();
   bcChats = [chat, ...bcChats.filter(c => c.id !== chat.id)];
   bcSaveChats();
@@ -588,7 +590,7 @@ function bcInitChats() {
   }
 }
 
-function addChatMessage(role, text) {
+function addChatMessage(role, text, sources = []) {
   const history = document.getElementById('chatHistory');
   const bubble = document.createElement('div');
 
@@ -631,7 +633,29 @@ function addChatMessage(role, text) {
   }
 
   bubble.appendChild(content);
-  if (role === 'assistant' && text !== 'Thinking...' && !text.startsWith('Error: ')) {
+  if (role === 'assistant' && Array.isArray(sources) && sources.length) {
+    const list = document.createElement('div');
+    list.style.cssText = 'margin-top:12px;border-top:1px solid #e2e8f0;padding-top:8px;font-size:13px;';
+    const title = document.createElement('strong');
+    title.textContent = 'Web research sources';
+    list.appendChild(title);
+    sources.slice(0,5).forEach((source,i) => {
+      try {
+        const url = new URL(source.url);
+        if (!['http:','https:'].includes(url.protocol)) return;
+        const line = document.createElement('div');
+        const link = document.createElement('a');
+        link.href = url.href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.textContent = '[' + (i+1) + '] ' + String(source.title || url.hostname);
+        line.appendChild(link);
+        list.appendChild(line);
+      } catch {}
+    });
+    bubble.appendChild(list);
+  }
+  if (role === 'assistant' && text !== 'Thinking...' && text !== 'Searching the web...' && !text.startsWith('Error: ')) {
     const copy = document.createElement('button');
     copy.type = 'button';
     copy.textContent = 'Copy response';
@@ -660,6 +684,7 @@ async function assistantDemo() {
 
   if (!password) return;
 
+  const webSearch = document.getElementById('bcWebSearch').checked;
   assistantBusy = true;
   bcRenderChatList();
 
@@ -668,7 +693,7 @@ async function assistantDemo() {
 
   const thinking = addChatMessage(
     'assistant',
-    'Thinking...'
+    webSearch ? 'Searching the web...' : 'Thinking...'
   );
 
   try {
@@ -680,6 +705,7 @@ async function assistantDemo() {
       body: JSON.stringify({
         message: q,
         password: password,
+        webSearch,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         history: assistantConversation.slice(-10).map(m => ({role:m.role,content:m.content.slice(0,2000)}))
       })
@@ -697,8 +723,9 @@ async function assistantDemo() {
       ? data.response : '';
     if (!answer) throw new Error('No response received. Please try again.');
 
-    addChatMessage('assistant', answer);
-    bcRecordTurn(q, answer);
+    const sources = Array.isArray(data.sources) ? data.sources : [];
+    addChatMessage('assistant', answer, sources);
+    bcRecordTurn(q, answer, sources);
 
   } catch (error) {
     thinking.remove();
