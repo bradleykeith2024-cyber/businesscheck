@@ -228,7 +228,7 @@ textarea {min-height:100px;resize:vertical}
   <button onclick="showPage('customerManager',this)"><img src="bc-customer-manager.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Customer Manager</button>
 <button onclick="showPage('insights',this)"><img src="bc-insights.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Insights</button>
   </nav>
-  <div class="nav-label">ADVANCED TOOLS</div><nav class="nav"><button onclick="showPage('creator',this)"><img src="bc-business-creator.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Creator</button></nav>
+  <div class="nav-label">ADVANCED TOOLS</div><nav class="nav"><button onclick="showPage('creator',this)"><img src="bc-business-creator.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Creator</button><button onclick="showPage('jobIntelligence',this)"><img src="bc-job-intelligence.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Job Intelligence</button></nav>
   <div class="nav-label">ACCOUNT</div>
   <nav class="nav">
   <button onclick="showPage('settings',this)"><img src="bc-settings.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Settings</button>
@@ -549,6 +549,17 @@ textarea {min-height:100px;resize:vertical}
     </div>
   </section>
 
+  <section id="jobIntelligence" class="hidden">
+<div class="panel"><h2><img src="bc-job-intelligence.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;">Job Intelligence</h2><p>Measure job sites and build reliable estimates. Start with measurements; material and labor planning will follow.</p>
+<label for="jiName">Job name (optional)</label><input id="jiName" maxlength="100" placeholder="Example: Smith property">
+<label for="jiUnit">Measurement unit</label><select id="jiUnit" onchange="jiFields()"><option value="ft">Feet</option><option value="in">Inches</option><option value="m">Meters</option><option value="cm">Centimeters</option></select>
+<label for="jiShape">Measurement type</label><select id="jiShape" onchange="jiFields()"><option value="rectangle">Rectangle — area and perimeter</option><option value="triangle">Triangle — area</option><option value="circle">Circle — area and circumference</option><option value="box">Rectangular volume</option><option value="cylinder">Cylindrical volume</option><option value="line">Linear distance</option></select>
+<div id="jiFields"></div>
+<label for="jiCount">Identical sections / quantity</label><input id="jiCount" type="number" min="1" max="10000" step="1" value="1">
+<button class="action" onclick="jiAdd(false)">Add measurement</button> <button class="action" onclick="jiAdd(true)">Subtract opening / exclusion</button>
+<p id="jiStatus" role="status"></p></div>
+<div class="panel"><h2>Job measurements</h2><p>Combine simple shapes to estimate irregular areas. Subtract openings from matching measurement types. Perimeters are not combined because shared edges may overlap.</p><div id="jiRows"></div><div id="jiTotals" aria-live="polite"></div><button class="action" onclick="jiClear()">Clear measurements</button><p class="footer">Measurements are stored only in this browser. Verify dimensions, overlaps, site conditions and applicable requirements before ordering materials or quoting. Not an engineering or structural design tool.</p></div>
+</section>
   <section id="creator" class="hidden">
 <div class="panel"><h2><img src="bc-business-creator.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;"> AI Business Creator</h2>
 <p>Build your business. Not your credit balance. Discover realistic opportunities or develop your own idea.</p>
@@ -619,7 +630,7 @@ function showPage(page,button) {
     page==='quotes'?'Quotes & Invoices':
     page==='planner'?'Business Planner':
 page==='customerManager'?'Customer Manager':
-page==='insights'?'Business Insights':page==='creator'?'Business Creator':'Settings';
+page==='insights'?'Business Insights':page==='creator'?'Business Creator':page==='jobIntelligence'?'Job Intelligence':'Settings';
   document.querySelectorAll('.nav button').forEach(b=>b.classList.remove('active'));
   if(button) button.classList.add('active');
   else document.querySelectorAll('.nav button').forEach(b=>{
@@ -1448,6 +1459,45 @@ function displayRecentActivity() {
   });
 }
 
+const jiDefinitions={rectangle:['Length','Width'],triangle:['Base','Perpendicular height'],circle:['Diameter'],box:['Length','Width','Depth'],cylinder:['Diameter','Height'],line:['Length']};
+const jiFactors={ft:1,in:1/12,m:1/0.3048,cm:1/30.48};
+let jiRecords=[];
+try{const saved=JSON.parse(localStorage.getItem('bcJobMeasurementsV1')||'[]');if(Array.isArray(saved))jiRecords=saved.filter(r=>r&&typeof r.name==='string'&&['length','area','volume'].includes(r.kind)&&Number.isFinite(r.amount)&&typeof r.description==='string').slice(0,500);}catch{}
+function jiFields(){
+ const root=document.getElementById('jiFields'),shape=document.getElementById('jiShape').value,unit=document.getElementById('jiUnit').value;root.replaceChildren();
+ jiDefinitions[shape].forEach((name,i)=>{const label=document.createElement('label');label.htmlFor='jiDim'+i;label.textContent=name+' ('+unit+')';const input=document.createElement('input');input.id=label.htmlFor;input.type='number';input.min='0';input.step='any';input.placeholder='0';root.append(label,input);});
+}
+function jiCalculate(shape,dimensions,count,unit,subtract){
+ const [a,b,c]=dimensions.map(n=>n*jiFactors[unit]);let kind='area',amount=0,perimeter=null;
+ if(shape==='rectangle'){amount=a*b;perimeter=2*(a+b);}
+ if(shape==='triangle')amount=a*b/2;
+ if(shape==='circle'){amount=Math.PI*(a/2)**2;perimeter=Math.PI*a;}
+ if(shape==='box'){kind='volume';amount=a*b*c;}
+ if(shape==='cylinder'){kind='volume';amount=Math.PI*(a/2)**2*b;}
+ if(shape==='line'){kind='length';amount=a;}
+ return {kind,amount:amount*count*(subtract?-1:1),perimeter:perimeter===null||subtract?null:perimeter*count};
+}
+function jiAdd(subtract){
+ const shape=document.getElementById('jiShape').value,unit=document.getElementById('jiUnit').value,count=Number(document.getElementById('jiCount').value),status=document.getElementById('jiStatus');
+ const dimensions=jiDefinitions[shape].map((_,i)=>Number(document.getElementById('jiDim'+i).value));
+ if(dimensions.some(n=>!Number.isFinite(n)||n<=0||n>1000000)||!Number.isInteger(count)||count<1||count>10000){status.textContent='Enter positive dimensions and a whole-number quantity from 1 to 10,000.';return;}
+ if(jiRecords.length>=500){status.textContent='Measurement limit reached. Clear or remove records first.';return;}
+ const calc=jiCalculate(shape,dimensions,count,unit,subtract);
+ if(subtract&&jiRecords.reduce((sum,r)=>sum+(r.kind===calc.kind&&r.name===(document.getElementById('jiName').value.trim()||'Unnamed job')?r.amount:0),0)+calc.amount< -1e-8){status.textContent='Exclusions cannot exceed the matching measurement total.';return;}
+ jiRecords.push({...calc,name:document.getElementById('jiName').value.trim()||'Unnamed job',description:shape+' — '+dimensions.join(' × ')+' '+unit+' × '+count+(subtract?' (exclusion)':'')});
+ jiSave();jiRender();status.textContent='Measurement added.';
+}
+function jiSave(){try{localStorage.setItem('bcJobMeasurementsV1',JSON.stringify(jiRecords));}catch{alert('Browser storage unavailable. Measurements may not survive refresh.');}}
+function jiFormat(n){return n.toLocaleString('en-US',{maximumFractionDigits:3});}
+function jiRender(){
+ const root=document.getElementById('jiRows'),totals=document.getElementById('jiTotals');root.replaceChildren();totals.replaceChildren();
+ const groups=new Map();
+ jiRecords.forEach((r,i)=>{const card=document.createElement('div');card.style.cssText='border:1px solid #dce5ed;border-radius:10px;padding:12px;margin:8px 0';const title=document.createElement('strong');title.textContent=r.name;const p=document.createElement('p');p.textContent=r.description+' = '+jiFormat(r.amount)+' '+({length:'ft',area:'ft²',volume:'ft³'}[r.kind])+(Number.isFinite(r.perimeter)?' | Individual perimeter total: '+jiFormat(r.perimeter)+' ft':'');const btn=document.createElement('button');btn.className='action';btn.textContent='Remove';btn.onclick=()=>{const remaining=jiRecords.filter((_,j)=>i!==j);if(remaining.filter(x=>x.name===r.name&&x.kind===r.kind).reduce((sum,x)=>sum+x.amount,0)<-1e-8){alert('Remove matching exclusions first.');return;}jiRecords=remaining;jiSave();jiRender();};card.append(title,p,btn);root.appendChild(card);if(!groups.has(r.name))groups.set(r.name,{length:0,area:0,volume:0});groups.get(r.name)[r.kind]+=r.amount;});
+ if(!jiRecords.length)root.textContent='No measurements added yet.';
+ for(const [name,t] of groups){const p=document.createElement('p');p.textContent=name+': '+jiFormat(t.length)+' linear ft | '+jiFormat(t.area)+' ft² | '+jiFormat(t.volume)+' ft³ ('+jiFormat(t.volume/27)+' yd³)';totals.appendChild(p);}
+}
+function jiClear(){if(jiRecords.length&&confirm('Clear all saved job measurements?')){jiRecords=[];jiSave();jiRender();}}
+jiFields();jiRender();
 displayRecentActivity();
 bcInitChats();
 </script>
