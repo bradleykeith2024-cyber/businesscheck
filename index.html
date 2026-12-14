@@ -520,6 +520,11 @@ textarea {min-height:100px;resize:vertical}
 </div>
 
 <script>
+function bcScrollToTop() {
+  window.scrollTo({top:0,left:0,behavior:'instant'});
+}
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+window.addEventListener('pageshow', () => requestAnimationFrame(bcScrollToTop));
 function showPage(page,button) {
     updateBusinessOverview();
   document.querySelectorAll('main section').forEach(s=>s.classList.add('hidden'));
@@ -538,6 +543,7 @@ page==='insights'?'Business Insights':'Settings';
   else document.querySelectorAll('.nav button').forEach(b=>{
     if(b.getAttribute('onclick').includes("'"+page+"'")) b.classList.add('active');
   });
+  bcScrollToTop();
 }
 function output(id,text) {
   const el=document.getElementById(id);
