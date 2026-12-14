@@ -163,13 +163,12 @@ textarea {min-height:100px;resize:vertical}
   }
 }.quote-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
 .quote-item {border:1px solid #dce5ed;border-radius:10px;padding:12px;margin:10px 0}
-@media print {
-  body.quote-print * {visibility:hidden}
-  body.quote-print #quoteResult,body.quote-print #quoteResult * {visibility:visible}
-  body.quote-print #quoteResult {position:absolute;left:0;top:0;width:100%;margin:0;background:white;color:black;overflow:visible;}
-  body.quote-print .layout,body.quote-print .main,body.quote-print .panel {display:block;overflow:visible;min-height:0;}
-  body.quote-print .sidebar {display:none}
-}
+.quote-document{background:white!important;color:#243447;white-space:normal!important;padding:22px;border:1px solid #dce5ed}
+.qhead{display:flex;justify-content:space-between;gap:12px;border-bottom:3px solid #3198d2;padding-bottom:10px}.qhead h2{color:#176b9e;margin:0;font-size:26px}.qlogo{max-width:140px;max-height:65px;object-fit:contain}
+.qparties{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:14px 0}.qlabel{font-weight:bold;color:#176b9e;font-size:12px;text-transform:uppercase}.qtext{white-space:pre-wrap;overflow-wrap:anywhere}
+.qtable{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}.qtable th,.qtable td{padding:7px 4px;border-bottom:1px solid #dce5ed;text-align:right;overflow-wrap:anywhere}.qtable th:first-child,.qtable td:first-child{text-align:left;width:46%}.qtable th{background:#eaf5fc;color:#176b9e}
+.qtotals{width:min(100%,320px);margin:12px 0 12px auto}.qrow{display:flex;justify-content:space-between;gap:10px;padding:3px}.qbalance{border-top:2px solid #36ad79;font-weight:bold;font-size:18px;color:#176b9e}.qsection{margin-top:10px}.qsig{display:flex;gap:24px;margin-top:22px}.qsig span{flex:1;border-top:1px solid #64748b;font-size:12px}
+@media print{@page{margin:12mm}body.quote-print{margin:0;background:white}body.quote-print > :not(#quotePrintRoot){display:none!important}#quotePrintRoot{display:block!important}#quotePrintRoot .quote-document{border:0;padding:0;margin:0;font:11pt/1.35 Arial;print-color-adjust:exact;-webkit-print-color-adjust:exact}#quotePrintRoot .qtable thead{display:table-header-group}#quotePrintRoot tr,#quotePrintRoot .qhead,#quotePrintRoot .qtotals,#quotePrintRoot .qsig{break-inside:avoid}}
 </style>
 </head>
 <body>
@@ -421,7 +420,7 @@ textarea {min-height:100px;resize:vertical}
       <p>Build itemized documents with accurate totals and optional AI wording.</p>
       <label for="quoteType">Document type</label><select id="quoteType"><option>Quote</option><option>Estimate</option><option>Invoice</option></select>
       <label for="businessName">Business name and contact information</label><textarea id="businessName" placeholder="Your business name, phone, email"></textarea>
-      <label for="quoteCustomer">Customer name</label><input id="quoteCustomer" placeholder="Customer name">
+      <label for="quoteLogo">Optional business logo (PNG/JPEG/WebP, max 2 MB)</label><input id="quoteLogo" type="file" accept="image/png,image/jpeg,image/webp"><label for="quoteCustomer">Customer name</label><input id="quoteCustomer" placeholder="Customer name">
       <label for="quoteNumber">Document number (optional)</label><input id="quoteNumber" placeholder="Example: 1001">
       <label for="quoteDue">Due or expiration date (optional)</label><input id="quoteDue" type="date">
       <h3>Itemized charges</h3>
@@ -893,7 +892,7 @@ function quoteCents(value) {
   if (!/^\d+(?:\.\d{1,2})?$/.test(value) || Number(value)>10000000) throw new Error('Enter valid nonnegative amounts with up to two decimal places.');
   return Math.round(Number(value)*100);
 }
-function makeQuote() {
+async function makeQuote() {
   const get = id => document.getElementById(id).value.trim();
   const result = document.getElementById('quoteResult'), profit = document.getElementById('quoteProfit'), print = document.getElementById('quotePrint');
   result.classList.add('hidden'); profit.classList.add('hidden'); print.classList.add('hidden');
@@ -909,15 +908,33 @@ function makeQuote() {
       if (!desc || qty<=0 || qty>10000000) throw new Error('Each item needs a description and valid positive quantity.');
       const total = Math.round(qty*price/100);
       subtotal += total;
-      return desc+' ('+val('.qi-type')+')\n'+qty/100+' × '+money(price)+' = '+money(total);
+      return {desc:desc+' ('+val('.qi-type')+')',qty:qty/100,price:money(price),total:money(total)};
     });
     const discount = quoteCents(get('quoteDiscount') || '0'), rate = quoteCents(get('quoteTax') || '0'), deposit = quoteCents(get('quoteDeposit') || '0');
     if (discount>subtotal || rate>10000) throw new Error('Check the discount and tax rate.');
     const net = subtotal-discount, tax = Math.round(net*rate/10000), total = net+tax;
     if (deposit>total) throw new Error('Deposit cannot exceed the total.');
     const cost = get('quoteCost') ? quoteCents(get('quoteCost')) : null;
-    const doc = [get('quoteType').toUpperCase()+(get('quoteNumber')?' #'+get('quoteNumber'):''),'Issued: '+new Date().toLocaleDateString(),'From: '+get('businessName'),'To: '+get('quoteCustomer'),get('quoteDue')?'Due / expires: '+get('quoteDue'):'',items.join('\n\n'),'Subtotal: '+money(subtotal)+'\nDiscount: '+money(discount)+'\nTax ('+rate/100+'%): '+money(tax)+'\nTOTAL: '+money(total)+'\nDeposit paid: '+money(deposit)+'\nBalance due: '+money(total-deposit),get('quoteService')?'Scope / notes:\n'+get('quoteService'):'',get('quoteTerms')?'Payment terms:\n'+get('quoteTerms'):''].filter(Boolean).join('\n\n');
-    output('quoteResult',doc);
+    const type=get('quoteType'), number=get('quoteNumber'), due=get('quoteDue'), business=get('businessName'), customer=get('quoteCustomer'), scope=get('quoteService'), terms=get('quoteTerms');
+    const logo=document.getElementById('quoteLogo').files[0];
+    let logoData='';
+    if(logo){if(!['image/png','image/jpeg','image/webp'].includes(logo.type)||logo.size>2097152)throw new Error('Choose a supported logo under 2 MB.');logoData=await new Promise((resolve,reject)=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=()=>reject(new Error('Could not read logo.'));reader.readAsDataURL(logo);});}
+    result.replaceChildren();result.classList.add('quote-document');
+    const el=(tag,cls,text,parent)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text!==null)node.textContent=text;parent.appendChild(node);return node;};
+    const header=el('div','qhead',null,result), title=el('div','',null,header);
+    el('h2','',type.toUpperCase()+(number?' #'+number:''),title);el('div','','Issued: '+new Date().toLocaleDateString(),title);if(due)el('div','',(type==='Invoice'?'Due: ':'Valid until: ')+due,title);
+    if(logoData){const img=el('img','qlogo',null,header);img.src=logoData;img.alt='Business logo';}
+    const parties=el('div','qparties',null,result);
+    for(const [label,value] of [['From',business],['Prepared for',customer]]){const block=el('div','',null,parties);el('div','qlabel',label,block);el('div','qtext',value,block);}
+    const table=el('table','qtable',null,result),thead=el('thead','',null,table),tr=el('tr','',null,thead);
+    for(const h of ['Description','Qty','Unit price','Amount'])el('th','',h,tr);
+    const tbody=el('tbody','',null,table);
+    for(const item of items){const row=el('tr','',null,tbody);for(const v of [item.desc,item.qty,item.price,item.total])el('td','',String(v),row);}
+    const totals=el('div','qtotals',null,result);
+    for(const [label,value] of [['Subtotal',subtotal],['Discount',-discount],['Tax ('+rate/100+'%)',tax],['Total',total],['Deposit paid',deposit],['Balance due',total-deposit]]){const row=el('div','qrow'+(label==='Balance due'?' qbalance':''),null,totals);el('span','',label,row);el(label==='Total'?'strong':'span','',money(value),row);}
+    for(const [label,value] of [['Scope of work / notes',scope],['Payment terms',terms]])if(value){const section=el('div','qsection',null,result);el('div','qlabel',label,section);el('div','qtext',value,section);}
+    if(type==='Quote'){const section=el('div','qsection',null,result);el('div','qlabel','Customer acceptance',section);const sig=el('div','qsig',null,section);el('span','','Customer signature',sig);el('span','','Date',sig);}
+    result.classList.remove('hidden');
     if (cost!==null) output('quoteProfit','Internal estimate (not printed)\nEstimated profit: '+money(net-cost)+'\nProfit margin: '+(net>0?((net-cost)/net*100).toFixed(1)+'%':'N/A'));
     print.classList.remove('hidden');
     addActivity('Quote / Invoice created');
@@ -925,8 +942,10 @@ function makeQuote() {
 }
 function printQuote() {
   if (document.getElementById('quoteResult').classList.contains('hidden')) return;
+  const root=document.createElement('div');root.id='quotePrintRoot';root.style.display='none';
+  const copy=document.getElementById('quoteResult').cloneNode(true);copy.removeAttribute('id');copy.classList.remove('result','hidden');root.appendChild(copy);document.body.appendChild(root);
   document.body.classList.add('quote-print');
-  try { window.print(); } finally { document.body.classList.remove('quote-print'); }
+  try { window.print(); } finally { document.body.classList.remove('quote-print');root.remove(); }
 }
 async function polishQuote() {
   const field = document.getElementById('quoteService'), button = document.getElementById('quoteAI'), status = document.getElementById('quoteAIStatus');
