@@ -308,12 +308,25 @@ textarea {min-height:100px;resize:vertical}
   <section id="marketing" class="hidden">
     <div class="panel">
      <h2><img src="bc-marketing.webp" alt="" style="width:32px;height:32px;object-fit:contain;vertical-align:middle;margin-right:8px;">Marketing Assistant</h2>
-      <label>What service do you offer?</label>
-      <input id="marketService" placeholder="Example: House cleaning">
-      <label>What are you promoting?</label>
-      <input id="marketOffer" placeholder="Example: New customer discount">
-      <button class="action" onclick="makeMarketing()">Create marketing draft</button>
-      <div id="marketResult" class="result hidden"></div>
+      <p style="color:#64748b;">Create tailored campaigns and marketing content with AI.</p>
+      <label for="marketService">Business or service</label>
+      <input id="marketService" maxlength="100" placeholder="Example: Landscaping in Somerset, KY">
+      <label for="marketOffer">Offer or marketing goal</label>
+      <input id="marketOffer" maxlength="120" placeholder="Example: Get five new mowing customers">
+      <label for="marketAudience">Target audience (optional)</label>
+      <input id="marketAudience" maxlength="80" placeholder="Example: Local homeowners">
+      <label for="marketBudget">Budget (optional)</label>
+      <input id="marketBudget" maxlength="40" placeholder="Example: $0 or $100/month">
+      <label for="marketType">What would you like to create?</label>
+      <select id="marketType" style="width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:8px;margin-bottom:12px;background:white;color:#334155;">
+        <option>Marketing campaign</option><option>Facebook post</option><option>Instagram post</option><option>Advertisement</option><option>Promotional offer</option><option>Customer acquisition strategy</option><option>Marketing email</option><option>Marketing text message</option><option>Competitor and market research</option><option>30-day marketing plan</option>
+      </select>
+      <label style="display:flex;align-items:center;gap:8px;"><input id="marketWeb" type="checkbox" style="width:auto;margin:0;"> Include live web research</label>
+      <p style="font-size:12px;color:#64748b;">Optional research sends your business details to Tavily. Do not include private information. Research uses your shared search allowance.</p>
+      <button id="marketGenerate" class="action" onclick="makeMarketing()">Generate with AI</button>
+      <div id="marketResult" class="result hidden" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere;"></div>
+      <div id="marketSources" style="overflow-wrap:anywhere;"></div>
+      <button id="marketCopy" type="button" class="action hidden" onclick="copyMarketing()">Copy marketing content</button>
     </div>
   </section>
 
@@ -743,13 +756,62 @@ async function assistantDemo() {
     input.focus();
   }
 }
-function makeMarketing() {
-  const service=document.getElementById('marketService').value.trim();
-  const offer=document.getElementById('marketOffer').value.trim();
-  if(!service||!offer) return alert('Please complete both fields.');
-  output('marketResult',
-    'MARKETING DRAFT\n\nLooking for reliable '+service+'?\n\nWe are here to help! '+offer+'. Get in touch today to find out more and discuss how we can help you.\n\nContact us today!\n\nRemember to add your business contact details before publishing.');
-addActivity('Marketing draft created');
+let marketingBusy = false;
+let marketingAnswer = '';
+async function copyMarketing() {
+  try { await navigator.clipboard.writeText(marketingAnswer); document.getElementById('marketCopy').textContent = 'Copied'; }
+  catch { document.getElementById('marketCopy').textContent = 'Copy unavailable'; }
+}
+async function makeMarketing() {
+  if (marketingBusy) return;
+  const get = id => document.getElementById(id).value.trim();
+  const service = get('marketService'), offer = get('marketOffer');
+  if (!service || !offer) return alert('Please enter your business and marketing goal.');
+  const webSearch = document.getElementById('marketWeb').checked;
+  const message = 'Create ' + get('marketType') + ' for ' + service + '. Goal: ' + offer + '. Audience: ' + (get('marketAudience') || 'suggest one') + '. Budget: ' + (get('marketBudget') || 'unspecified') + '. Give actionable, truthful content and next steps.';
+  if (webSearch && message.length > 400) return alert('Please shorten your business details for live research.');
+  const password = prompt('Enter your AI test password:');
+  if (!password) return;
+  marketingBusy = true;
+  const button = document.getElementById('marketGenerate');
+  const copy = document.getElementById('marketCopy');
+  const sources = document.getElementById('marketSources');
+  button.disabled = true;
+  copy.classList.add('hidden');
+  sources.replaceChildren();
+  marketingAnswer = '';
+  output('marketResult', webSearch ? 'Researching and creating your marketing content...' : 'Creating your marketing content...');
+  try {
+    const response = await fetch('/api/chat', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message,password,webSearch,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'})});
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Marketing request failed.');
+    if (typeof data.response !== 'string' || !data.response.trim()) throw new Error('No response received.');
+    marketingAnswer = data.response;
+    output('marketResult', marketingAnswer);
+    if (Array.isArray(data.sources) && data.sources.length) {
+      const heading = document.createElement('strong');
+      heading.textContent = 'Web research sources';
+      sources.appendChild(heading);
+      data.sources.slice(0,5).forEach((source,i) => {
+        try {
+          const url = new URL(source.url);
+          if (!['http:','https:'].includes(url.protocol)) return;
+          const line = document.createElement('div'), link = document.createElement('a');
+          link.href = url.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+          link.textContent = '[' + (i+1) + '] ' + String(source.title || url.hostname);
+          line.appendChild(link); sources.appendChild(line);
+        } catch {}
+      });
+    }
+    copy.textContent = 'Copy marketing content';
+    copy.classList.remove('hidden');
+    addActivity('AI marketing content created');
+  } catch (error) {
+    output('marketResult', 'Error: ' + error.message);
+  } finally {
+    marketingBusy = false;
+    button.disabled = false;
+  }
 }
 function makeReply() {
   const message=document.getElementById('customerMessage').value.trim();
