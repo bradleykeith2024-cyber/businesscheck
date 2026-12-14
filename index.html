@@ -170,12 +170,47 @@ textarea {min-height:100px;resize:vertical}
 .qtotals{width:min(100%,320px);margin:12px 0 12px auto}.qrow{display:flex;justify-content:space-between;gap:10px;padding:3px}.qbalance{border-top:2px solid #36ad79;font-weight:bold;font-size:18px;color:#176b9e}.qsection{margin-top:10px}.qsig{display:flex;gap:24px;margin-top:22px}.qsig span{flex:1;border-top:1px solid #64748b;font-size:12px}
 @media print{@page{margin:12mm}body.quote-print{margin:0;background:white}body.quote-print > :not(#quotePrintRoot){display:none!important}#quotePrintRoot{display:block!important}#quotePrintRoot .quote-document{border:0;padding:0;margin:0;font:11pt/1.35 Arial;print-color-adjust:exact;-webkit-print-color-adjust:exact}#quotePrintRoot .qtable thead{display:table-header-group}#quotePrintRoot tr,#quotePrintRoot .qhead,#quotePrintRoot .qtotals,#quotePrintRoot .qsig{break-inside:avoid}}
 .ins-metric-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;overflow-wrap:anywhere}@media(max-width:650px){.ins-metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}@media(max-width:360px){.ins-metric-grid{grid-template-columns:1fr}}
+#bcMenuToggle,#bcMenuClose,#bcMenuShade{display:none}
+.bc-page-heading{display:flex;align-items:center;gap:12px;min-width:0}
+.main,.panel,.result{min-width:0;overflow-wrap:anywhere}
+@media screen and (max-width:900px){
+ .layout{display:block}
+ .sidebar{display:none;position:fixed;inset:0 auto 0 0;width:min(300px,85vw);height:100%;overflow-y:auto;overscroll-behavior:contain;z-index:101;padding:20px 16px;box-shadow:4px 0 24px #24344733}
+ body.bc-menu-open .sidebar{display:block}
+ body.bc-menu-open{overflow:hidden}
+ #bcMenuShade{position:fixed;inset:0;border:0;background:#24344780;z-index:100;width:100%;height:100%;padding:0}
+ body.bc-menu-open #bcMenuShade{display:block}
+ #bcMenuToggle,#bcMenuClose{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:8px 12px;border:1px solid #dce5ed;border-radius:8px;background:white;color:#176b9e;font-weight:bold;cursor:pointer;flex-shrink:0}
+ #bcMenuClose{margin:8px 0}
+ .sidebar .nav{display:block;overflow:visible}
+ .sidebar .nav-label{display:block}
+ .sidebar .nav button{width:100%;white-space:normal;min-height:44px}
+ .main{padding:20px 18px}
+ .topbar{gap:10px;flex-wrap:wrap;margin-bottom:18px}
+ .topbar h1{font-size:21px}
+ .panel{padding:16px}
+ .action{min-height:44px}
+ .quote-grid{grid-template-columns:repeat(auto-fit,minmax(min(150px,100%),1fr))}
+}
+@media screen and (max-width:480px){
+ .main{padding:12px}
+ .panel{padding:12px}
+ .welcome{padding:18px}
+ .profile{display:none}
+ .quote-document{padding:10px}
+ .qtable{font-size:11px}
+ .qtable th,.qtable td{padding:5px 3px}
+ .qhead h2{font-size:21px}
+ .qlogo{max-width:90px}
+ input,textarea,select{font-size:16px}
+ #chatHistory{padding:10px!important}
+}
 </style>
 </head>
 <body>
 <div class="layout">
-<aside class="sidebar">
-  <div class="logo">BusinessCheck<span> AI</span></div>
+<aside class="sidebar" id="bcSidebar">
+  <div class="logo">BusinessCheck<span> AI</span></div><button type="button" id="bcMenuClose" onclick="bcCloseMenu(true)" aria-label="Close navigation">✕ Close</button>
   <div class="tagline">YOUR BUSINESS. YOUR GROWTH.</div>
   <div class="nav-label">MAIN MENU</div>
   <nav class="nav">
@@ -198,10 +233,10 @@ textarea {min-height:100px;resize:vertical}
   <button onclick="showPage('settings',this)"><img src="bc-settings.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Settings</button>
   </nav>
 </aside>
-
+<button type="button" id="bcMenuShade" aria-label="Close navigation" onclick="bcCloseMenu(true)"></button>
 <main class="main">
   <div class="topbar">
-    <h1 id="pageTitle">Dashboard</h1>
+    <div class="bc-page-heading"><button type="button" id="bcMenuToggle" aria-controls="bcSidebar" aria-expanded="false" onclick="bcToggleMenu()">☰ Menu</button><h1 id="pageTitle" tabindex="-1">Dashboard</h1></div>
     <div class="profile">Business owner</div>
   </div>
 
@@ -528,6 +563,24 @@ textarea {min-height:100px;resize:vertical}
 </div>
 
 <script>
+const bcNarrow=window.matchMedia('(max-width:900px)');
+function bcCloseMenu(restoreFocus=false){
+  const wasOpen=document.body.classList.contains('bc-menu-open');
+  document.body.classList.remove('bc-menu-open');
+  document.getElementById('bcMenuToggle').setAttribute('aria-expanded','false');
+  document.querySelector('main').inert=false;
+  if(wasOpen&&restoreFocus&&bcNarrow.matches)document.getElementById('bcMenuToggle').focus();
+}
+function bcToggleMenu(){
+  if(document.body.classList.contains('bc-menu-open')){bcCloseMenu(true);return;}
+  if(!bcNarrow.matches)return;
+  document.body.classList.add('bc-menu-open');
+  document.getElementById('bcMenuToggle').setAttribute('aria-expanded','true');
+  document.querySelector('main').inert=true;
+  document.getElementById('bcMenuClose').focus();
+}
+bcNarrow.addEventListener('change',()=>bcCloseMenu());
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.body.classList.contains('bc-menu-open'))bcCloseMenu(true);});
 function bcScrollToTop() {
   window.scrollTo({top:0,left:0,behavior:'instant'});
 }
@@ -551,6 +604,9 @@ page==='insights'?'Business Insights':'Settings';
   else document.querySelectorAll('.nav button').forEach(b=>{
     if(b.getAttribute('onclick').includes("'"+page+"'")) b.classList.add('active');
   });
+  const menuWasOpen=document.body.classList.contains("bc-menu-open");
+  bcCloseMenu();
+  if(menuWasOpen)document.getElementById("pageTitle").focus({preventScroll:true});
   bcScrollToTop();
 }
 function output(id,text) {
