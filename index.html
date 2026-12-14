@@ -991,13 +991,31 @@ async function makePlan() {
     const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password,message,webSearch:false,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})});
     const data=await response.json();
     if(!response.ok||typeof data.response!=='string'||!data.response.trim())throw Error(data.error||'No plan received.');
-    output('planResult',data.response);copy.classList.remove('hidden');status.textContent='Plan ready. Review estimates and assumptions before acting.';
+    renderBusinessPlan(result,data.response);copy.classList.remove('hidden');status.textContent='Plan ready. Review estimates and assumptions before acting.';
     addActivity('AI business plan created');
   }catch(error){status.textContent='Error: '+error.message;}finally{button.disabled=false;}
 }
+function renderBusinessPlan(container,raw){
+  container.replaceChildren();container.style.whiteSpace='normal';
+  container.dataset.rawPlan=raw;
+  const inline=(node,value)=>{for(const part of value.split(/(\*\*[^*]+\*\*)/g)){if(part.startsWith('**')&&part.endsWith('**')&&part.length>4){const bold=document.createElement('strong');bold.textContent=part.slice(2,-2);node.appendChild(bold);}else node.appendChild(document.createTextNode(part));}};
+  const lines=raw.split(/\r?\n/);
+  let list=null;
+  for(let i=0;i<lines.length;i++){
+    const line=lines[i].trim();if(!line){list=null;continue;}
+    if(/^(={3,}|-{3,})$/.test(line)){list=null;continue;}
+    const heading=line.match(/^#{1,6}\s+(.+)$/);
+    const underlined=i+1<lines.length&&/^={3,}$/.test(lines[i+1].trim());
+    if(heading||underlined||/^\*\*[^*]+\*\*$/.test(line)){list=null;const h=document.createElement('h3');h.style.cssText='color:#176b9e;margin:18px 0 8px;font-size:17px';inline(h,heading?heading[1]:line);container.appendChild(h);continue;}
+    const bullet=line.match(/^([-*]|\d+[.)])\s+(.+)$/);
+    if(bullet){const tag=/^\d/.test(bullet[1])?'ol':'ul';if(!list||list.tagName.toLowerCase()!==tag){list=document.createElement(tag);list.style.cssText='padding-left:24px;margin:8px 0 12px';if(tag==='ol')list.start=parseInt(bullet[1],10);container.appendChild(list);}const li=document.createElement('li');li.style.marginBottom='6px';inline(li,bullet[2]);list.appendChild(li);continue;}
+    list=null;const p=document.createElement('p');p.style.cssText='margin:8px 0;line-height:1.6';inline(p,line);container.appendChild(p);
+  }
+  container.classList.remove('hidden');
+}
 async function copyBusinessPlan(){
   const status=document.getElementById('planStatus');
-  try{await navigator.clipboard.writeText(document.getElementById('planResult').textContent);status.textContent='Plan copied.';}catch{status.textContent='Copy unavailable. Select and copy the plan manually.';}
+  try{await navigator.clipboard.writeText(document.getElementById('planResult').dataset.rawPlan || document.getElementById('planResult').innerText);status.textContent='Plan copied.';}catch{status.textContent='Copy unavailable. Select and copy the plan manually.';}
 }
 
 function addBusinessCustomer() {
