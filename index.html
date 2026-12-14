@@ -482,9 +482,9 @@ textarea {min-height:100px;resize:vertical}
       <div id="cmResult" class="result hidden" role="status"></div>
       <label for="cmSearch">Search customers</label><input id="cmSearch" oninput="displayBusinessCustomers()" placeholder="Name, service or contact">
       <label for="cmFilter">Filter records</label><select id="cmFilter" onchange="displayBusinessCustomers()"><option>All</option><option>Lead</option><option>Active</option><option>Recurring</option><option>Inactive</option><option>Follow-up due</option></select>
-      <div id="cmList" class="result">No customers saved yet.</div>
       <h3>AI customer follow-up</h3><p>Draft a message or retention strategy for a selected customer. Only the service and status are sent to AI, not names, contact details, notes or history.</p>
       <label for="cmSender">Your business name (optional, inserted locally)</label><input id="cmSender" maxlength="150" placeholder="Example: Somerset Lawn Care"><label for="cmAIType">AI task</label><select id="cmAIType"><option>Follow-up message</option><option>Retention strategy</option><option>Win-back message</option><option>Review request</option></select>
+      <div id="cmList" class="result">No customers saved yet.</div>
       <p id="cmAIStatus" role="status"></p><div id="cmAIResult" class="result hidden"></div><button id="cmAICopy" class="action hidden" onclick="cmCopyAI()">Copy AI draft</button>
       <p class="footer">Prototype: records stay in this browser. No automatic messages or notifications. Avoid sensitive information; clearing browser storage removes records.</p>
     </div>
