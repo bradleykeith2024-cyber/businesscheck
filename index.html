@@ -161,7 +161,16 @@ textarea {min-height:100px;resize:vertical}
   .quick-actions-grid {
     grid-template-columns:1fr;
   }
-}</style>
+}.quote-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.quote-item {border:1px solid #dce5ed;border-radius:10px;padding:12px;margin:10px 0}
+@media print {
+  body.quote-print * {visibility:hidden}
+  body.quote-print #quoteResult,body.quote-print #quoteResult * {visibility:visible}
+  body.quote-print #quoteResult {position:absolute;left:0;top:0;width:100%;margin:0;background:white;color:black;overflow:visible;}
+  body.quote-print .layout,body.quote-print .main,body.quote-print .panel {display:block;overflow:visible;min-height:0;}
+  body.quote-print .sidebar {display:none}
+}
+</style>
 </head>
 <body>
 <div class="layout">
@@ -409,16 +418,30 @@ textarea {min-height:100px;resize:vertical}
   <section id="quotes" class="hidden">
     <div class="panel">
       <h2><img src="bc-quotes.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Quote & Invoice Builder</h2>
-      <label>Business name</label>
-      <input id="businessName" placeholder="Your business name">
-      <label>Customer name</label>
-      <input id="quoteCustomer" placeholder="Customer name">
-      <label>Service provided</label>
-      <input id="quoteService" placeholder="Describe the service">
-      <label>Amount ($)</label>
-      <input id="quoteAmount" type="number" min="0" step="0.01" placeholder="0.00">
+      <p>Build itemized documents with accurate totals and optional AI wording.</p>
+      <label for="quoteType">Document type</label><select id="quoteType"><option>Quote</option><option>Estimate</option><option>Invoice</option></select>
+      <label for="businessName">Business name and contact information</label><textarea id="businessName" placeholder="Your business name, phone, email"></textarea>
+      <label for="quoteCustomer">Customer name</label><input id="quoteCustomer" placeholder="Customer name">
+      <label for="quoteNumber">Document number (optional)</label><input id="quoteNumber" placeholder="Example: 1001">
+      <label for="quoteDue">Due or expiration date (optional)</label><input id="quoteDue" type="date">
+      <h3>Itemized charges</h3>
+      <div id="quoteItems"></div>
+      <button type="button" class="action" onclick="addQuoteItem()">+ Add item</button>
+      <div class="quote-grid">
+        <div><label for="quoteDiscount">Discount ($)</label><input id="quoteDiscount" type="number" min="0" step="0.01" value="0"></div>
+        <div><label for="quoteTax">Tax rate (%)</label><input id="quoteTax" type="number" min="0" max="100" step="0.01" value="0"></div>
+        <div><label for="quoteDeposit">Deposit already paid ($)</label><input id="quoteDeposit" type="number" min="0" step="0.01" value="0"></div>
+        <div><label for="quoteCost">Internal job cost ($, optional)</label><input id="quoteCost" type="number" min="0" step="0.01" placeholder="Labor, materials and overhead"></div>
+      </div>
+      <p style="font-size:12px;color:#64748b;">Tax is calculated on the entire discounted subtotal. Confirm the applicable tax rules before issuing.</p>
+      <label for="quoteService">Scope of work / notes</label><textarea id="quoteService" placeholder="Describe the work and exclusions"></textarea>
+      <button id="quoteAI" class="action" onclick="polishQuote()">Improve scope with AI</button>
+      <p id="quoteAIStatus" role="status" style="font-size:12px;"></p>
+      <label for="quoteTerms">Payment terms</label><textarea id="quoteTerms" placeholder="Example: Payment due within 15 days"></textarea>
       <button class="action" onclick="makeQuote()">Create document</button>
-      <div id="quoteResult" class="result hidden"></div>
+      <div id="quoteResult" class="result hidden" style="overflow-wrap:anywhere;"></div>
+      <div id="quoteProfit" class="result hidden"></div>
+      <button id="quotePrint" class="action hidden" onclick="printQuote()">Print / Save as PDF</button>
     </div>
   </section>
 
@@ -859,17 +882,69 @@ async function makeReply() {
   } catch (error) { output('customerResult','Error: '+error.message); }
   finally { replyBusy = false; button.disabled = false; }
 }
-function makeQuote() {
-  const business=document.getElementById('businessName').value.trim();
-  const customer=document.getElementById('quoteCustomer').value.trim();
-  const service=document.getElementById('quoteService').value.trim();
-  const amount=document.getElementById('quoteAmount').value;
-  if(!business||!customer||!service||amount===''||Number(amount)<0)
-    return alert('Please complete all fields with a valid amount.');
-  output('quoteResult',
-    'QUOTE / INVOICE\n\nFrom: '+business+'\nTo: '+customer+'\n\nService: '+service+'\nAmount: $'+Number(amount).toFixed(2)+'\n\nThank you for your business!\n\nPlease add your business contact information and payment terms before using this document.');
-addActivity('Quote / Invoice created');
+function addQuoteItem() {
+  const row = document.createElement('div');
+  row.className = 'quote-item';
+  row.innerHTML = '<label>Item description<input class="qi-desc" maxlength="200" placeholder="Example: Lawn mowing"></label><div class="quote-grid"><label>Category<select class="qi-type"><option>Service</option><option>Labor</option><option>Materials</option><option>Other</option></select></label><label>Quantity<input class="qi-qty" type="number" min="0.01" step="0.01" value="1"></label><label>Unit price ($)<input class="qi-price" type="number" min="0" step="0.01" placeholder="0.00"></label></div><button type="button" class="action">Remove item</button>';
+  row.querySelector('button').onclick = () => row.remove();
+  document.getElementById('quoteItems').appendChild(row);
 }
+function quoteCents(value) {
+  if (!/^\d+(?:\.\d{1,2})?$/.test(value) || Number(value)>10000000) throw new Error('Enter valid nonnegative amounts with up to two decimal places.');
+  return Math.round(Number(value)*100);
+}
+function makeQuote() {
+  const get = id => document.getElementById(id).value.trim();
+  const result = document.getElementById('quoteResult'), profit = document.getElementById('quoteProfit'), print = document.getElementById('quotePrint');
+  result.classList.add('hidden'); profit.classList.add('hidden'); print.classList.add('hidden');
+  try {
+    if (!get('businessName') || !get('quoteCustomer')) throw new Error('Enter your business and customer names.');
+    const rows = [...document.querySelectorAll('#quoteItems .quote-item')];
+    if (!rows.length || rows.length>100) throw new Error('Add between 1 and 100 items.');
+    const money = cents => (cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
+    let subtotal = 0;
+    const items = rows.map(row => {
+      const val = cls => row.querySelector(cls).value.trim();
+      const desc = val('.qi-desc'), qty = quoteCents(val('.qi-qty')), price = quoteCents(val('.qi-price'));
+      if (!desc || qty<=0 || qty>10000000) throw new Error('Each item needs a description and valid positive quantity.');
+      const total = Math.round(qty*price/100);
+      subtotal += total;
+      return desc+' ('+val('.qi-type')+')\n'+qty/100+' × '+money(price)+' = '+money(total);
+    });
+    const discount = quoteCents(get('quoteDiscount') || '0'), rate = quoteCents(get('quoteTax') || '0'), deposit = quoteCents(get('quoteDeposit') || '0');
+    if (discount>subtotal || rate>10000) throw new Error('Check the discount and tax rate.');
+    const net = subtotal-discount, tax = Math.round(net*rate/10000), total = net+tax;
+    if (deposit>total) throw new Error('Deposit cannot exceed the total.');
+    const cost = get('quoteCost') ? quoteCents(get('quoteCost')) : null;
+    const doc = [get('quoteType').toUpperCase()+(get('quoteNumber')?' #'+get('quoteNumber'):''),'Issued: '+new Date().toLocaleDateString(),'From: '+get('businessName'),'To: '+get('quoteCustomer'),get('quoteDue')?'Due / expires: '+get('quoteDue'):'',items.join('\n\n'),'Subtotal: '+money(subtotal)+'\nDiscount: '+money(discount)+'\nTax ('+rate/100+'%): '+money(tax)+'\nTOTAL: '+money(total)+'\nDeposit paid: '+money(deposit)+'\nBalance due: '+money(total-deposit),get('quoteService')?'Scope / notes:\n'+get('quoteService'):'',get('quoteTerms')?'Payment terms:\n'+get('quoteTerms'):''].filter(Boolean).join('\n\n');
+    output('quoteResult',doc);
+    if (cost!==null) output('quoteProfit','Internal estimate (not printed)\nEstimated profit: '+money(net-cost)+'\nProfit margin: '+(net>0?((net-cost)/net*100).toFixed(1)+'%':'N/A'));
+    print.classList.remove('hidden');
+    addActivity('Quote / Invoice created');
+  } catch(error) { alert(error.message); }
+}
+function printQuote() {
+  if (document.getElementById('quoteResult').classList.contains('hidden')) return;
+  document.body.classList.add('quote-print');
+  try { window.print(); } finally { document.body.classList.remove('quote-print'); }
+}
+async function polishQuote() {
+  const field = document.getElementById('quoteService'), button = document.getElementById('quoteAI'), status = document.getElementById('quoteAIStatus');
+  const original = field.value.trim();
+  if (!original || original.length>3500) return alert('Enter a scope of work under 3500 characters.');
+  const password = prompt('Enter your AI test password:');
+  if (!password) return;
+  button.disabled=true; status.textContent='Improving scope...';
+  try {
+    const response = await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password,webSearch:false,message:'Rewrite only this scope of work professionally. Preserve all facts. Do not add services, prices, guarantees or obligations. Return only the rewritten scope:\n'+original})});
+    const data = await response.json();
+    if (!response.ok || typeof data.response!=='string' || !data.response.trim()) throw new Error(data.error || 'No response received.');
+    if (field.value.trim()===original) {field.value=data.response;status.textContent='Review the AI wording before creating your document.';}
+    else status.textContent='Scope changed during generation; your edits were preserved.';
+  } catch(error) {status.textContent='Error: '+error.message;}
+  finally {button.disabled=false;}
+}
+addQuoteItem();
 function makePlan() {
   const goal=document.getElementById('planGoal').value.trim();
   const action=document.getElementById('planAction').value.trim();
