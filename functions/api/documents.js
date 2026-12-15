@@ -17,7 +17,9 @@ export async function onRequestGet({request,env}){
  }catch{return reply({error:'Document service unavailable.'},503);}
 }
 
-export async function onRequestPut({request,env}){
+export async function onRequestPut(context){return writeDocument(context,false);}
+export async function onRequestPost(context){return writeDocument(context,true);}
+async function writeDocument({request,env},create){
  if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({error:'Origin denied.'},403);
  if(env.CUSTOMER_AUTH_ENABLED!=='true'||!env.DB)return reply({error:'Customer authentication is not enabled.'},503);
  try{
@@ -33,8 +35,13 @@ export async function onRequestPut({request,env}){
   while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>1000100){await reader.cancel();return reply({error:'Document too large.'},413);}body+=decoder.decode(value,{stream:true});}
   body+=decoder.decode();
   let data;try{data=JSON.parse(body);}catch{return reply({error:'Invalid JSON.'},400);}
-  if(!data||typeof data!=='object'||!Object.hasOwn(data,'payload')||!Number.isSafeInteger(data.revision)||data.revision<1||data.revision>=Number.MAX_SAFE_INTEGER)return reply({error:'Invalid revision or payload.'},400);
+  if(!data||typeof data!=='object'||!Object.hasOwn(data,'payload')||!Number.isSafeInteger(data.revision)||data.revision<(create?0:1)||(create&&data.revision!==0)||data.revision>=Number.MAX_SAFE_INTEGER)return reply({error:'Invalid revision or payload.'},400);
   if(new TextEncoder().encode(JSON.stringify(data.payload)).length>1000000)return reply({error:'Document too large.'},413);
+  if(create){
+   const result=await env.DB.prepare("INSERT INTO workspace_documents(workspace_id,document_key,payload) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role IN ('owner','admin')) ON CONFLICT(workspace_id,document_key) DO NOTHING").bind(workspace,key,JSON.stringify(data.payload),workspace,account).run();
+   if(result.meta?.changes!==1)return reply({error:'Document unavailable or already exists.'},409);
+   return reply({revision:1},201);
+  }
   const updated=await updateDocument(env.DB,account,workspace,key,data.payload,data.revision);
   if(!updated)return reply({error:'Document unavailable or revision conflict.'},409);
   return reply({revision:data.revision+1});
