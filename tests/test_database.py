@@ -33,3 +33,18 @@ class DatabaseTests(unittest.TestCase):
     def test_foreign_key(self):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO memberships VALUES('missing','a','owner')")
+
+    def test_atomic_guard(self):
+        q="INSERT INTO guarded_requests VALUES(?,?,?,?,?,?,?,?,?)"
+        self.db.execute(q,("w1","r1","2026-12",1,5,10,10,100,8))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,("w1","r1","2026-12",1,5,10,10,100,8))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,("w2","r2","2026-12",0,4,10,10,100,8))
+        self.assertIsNone(self.db.execute("SELECT * FROM usage_periods WHERE workspace_id='w2'").fetchone())
+        self.assertEqual(self.db.execute("SELECT reserved_cost_micros FROM platform_usage").fetchone(),(5,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM guarded_requests").fetchone(),(1,))
+        self.assertEqual(self.db.execute("SELECT ai_requests,search_requests,reserved_cost_micros FROM usage_periods WHERE workspace_id='w1'").fetchone(),(1,1,5))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,("w1","r3","2026-12",0,1,1,10,100,8))
+        self.assertEqual(self.db.execute("SELECT reserved_cost_micros FROM platform_usage").fetchone(),(5,))
