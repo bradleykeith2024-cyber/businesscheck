@@ -47,7 +47,7 @@ const safeHistory = Array.isArray(history)
     }))
   : [];
 
-    if (!env.TEST_PASSWORD || password !== env.TEST_PASSWORD) {
+    if (env.CUSTOMER_AI_ENABLED !== "true" && (!env.TEST_PASSWORD || password !== env.TEST_PASSWORD)) {
       return Response.json(
         { error: "Unauthorized access." },
         { status: 401 }
@@ -66,6 +66,12 @@ const safeHistory = Array.isArray(history)
     }
 
     if (!env.AI || typeof env.AI.run !== 'function') return Response.json({error:"AI service is not configured."},{status:503});
+    if (webSearch === true && (!env.TAVILY_API_KEY || message.length > 400)) return Response.json({error:"Web search unavailable or question too long."},{status:!env.TAVILY_API_KEY?503:400});
+    if (env.CUSTOMER_AI_ENABLED === "true") {
+      const {authorizeCustomerAI} = await import("../../server-preparation/customer-ai-guard.js");
+      const status = await authorizeCustomerAI({request,env,workspace:parsed.workspace,withSearch:webSearch});
+      if(status!==200)return Response.json({error:status===429?"AI allowance or request limit reached.":status===503?"Customer AI unavailable.":"Customer AI request denied."},{status});
+    }
     let sources = [];
     let evidence = "";
     if (webSearch === true) {
