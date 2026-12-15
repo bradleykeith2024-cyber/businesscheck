@@ -645,7 +645,7 @@ textarea {min-height:100px;resize:vertical}
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
       <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
-      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><p>Missing setup, preferences and customer records can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
+      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><button class="action" onclick="bcRestoreHistory('finance')">Recover missing financial history</button><button class="action" onclick="bcRestoreHistory('chat')">Recover missing AI conversations</button><p>Missing setup, preferences, customer records, monthly financial history and AI conversations can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
     </div>
   </section>
 
@@ -738,6 +738,52 @@ async function bcRestoreCustomers(){
  status.textContent='Customer records recovered. Refresh the page if the customer list is not updated.';
  displayBusinessCustomers();updateBusinessOverview();
  }catch{status.textContent='Recovery could not be completed. Check the customer list before retrying.';}
+}
+
+
+function bcValidateFinance(raw){
+ const p=JSON.parse(raw),out=Object.create(null),num=v=>Number.isSafeInteger(v)&&v>=0&&v<=1000000000000;
+ if(!p||typeof p!=='object'||Array.isArray(p))throw Error('Invalid history');
+ for(const [k,r] of Object.entries(p)){
+ if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(k)||!r||r.month!==k||!num(r.revenue)||!num(r.expenses)||!num(r.customers)||r.customers>10000000||!(r.goal===null||num(r.goal))||!(r.variable===null||num(r.variable)&&r.variable<=r.expenses))throw Error('Invalid month');
+ out[k]={month:k,revenue:r.revenue,expenses:r.expenses,customers:r.customers,goal:r.goal,variable:r.variable};
+ }
+ return out;
+}
+function bcValidateChatBackup(raw){
+ const p=JSON.parse(raw),ids=new Set();
+ if(!p||!Array.isArray(p.chats)||p.chats.length>10000)throw Error('Invalid chats');
+ const chats=p.chats.map(c=>{
+ if(!c||typeof c.id!=='string'||!c.id||c.id.length>128||ids.has(c.id)||typeof c.title!=='string'||c.title.length>200||!Array.isArray(c.messages))throw Error('Invalid chat');
+ ids.add(c.id);
+ return {id:c.id,title:c.title,messages:c.messages.map(m=>{
+ if(!m||!['user','assistant'].includes(m.role)||typeof m.content!=='string'||m.content.length>100000)throw Error('Invalid message');
+ const sources=Array.isArray(m.sources)?m.sources.slice(0,5).filter(x=>x&&typeof x.url==='string'&&/^https?:\/\//i.test(x.url)&&x.url.length<=4096).map(x=>({url:x.url,title:typeof x.title==='string'?x.title.slice(0,500):''})):[];
+ return {role:m.role,content:m.content,sources};
+ })};
+ });
+ return {chats,active:ids.has(p.active)?p.active:null};
+}
+async function bcRestoreHistory(kind){
+ const status=document.getElementById('bcRecoveryStatus'),file=document.getElementById('bcRecoveryFile').files[0];
+ try{
+ if(!file||file.size>12000000||!['finance','chat'].includes(kind))throw Error('Invalid selection');
+ const finance=kind==='finance',key=finance?'bcMonthlyInsightsV1':'bcSavedChatsV1';
+ const entry=bcValidateBackup(await file.text()).find(([k])=>k===key);
+ if(!entry)throw Error('Missing history');
+ const data=finance?bcValidateFinance(entry[1]):bcValidateChatBackup(entry[1]);
+ const existing=localStorage.getItem(key);
+ if(finance?(existing!==null||localStorage.getItem('bcRevenue')!==null||localStorage.getItem('bcExpenses')!==null):(assistantBusy||bcChats.length||existing!==null&&JSON.parse(existing).chats?.length!==0)){status.textContent='Existing history or active work detected. No records replaced.';return;}
+ if(!confirm('Recover '+kind+' history? Save any unsaved work first.'))return;
+ if(localStorage.getItem(key)!==existing)throw Error('Storage changed');
+ const pending=[[key,JSON.stringify(data)]];
+ if(finance){const latest=data[Object.keys(data).sort().pop()];if(latest)pending.push(['bcRevenue',String(latest.revenue/100)],['bcExpenses',String(latest.expenses/100)]);}
+ const written=[];
+ try{for(const [k,v] of pending){const old=localStorage.getItem(k);if(old!==(k===key?existing:null))throw Error('Storage changed');localStorage.setItem(k,v);written.push([k,old,v]);}}
+ catch(e){for(const [k,old,v] of written.reverse()){if(localStorage.getItem(k)===v){if(old===null)localStorage.removeItem(k);else localStorage.setItem(k,old);}}throw e;}
+ if(finance){insRenderHistory();updateBusinessOverview();}else bcInitChats();
+ status.textContent='History recovered. Existing nonempty records were not replaced.';
+ }catch{status.textContent='Recovery could not be completed. Check saved history before retrying.';}
 }
 
 function bcExportBackup(){
