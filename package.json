@@ -1,0 +1,11 @@
+{
+  "name": "businesscheck-ai",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "openid-client": "^6.8.1"
+  }
+}
