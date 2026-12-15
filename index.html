@@ -251,7 +251,7 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
 #bcAIWindowContent #bcChatList{max-height:90px!important}
 @media(max-width:600px){#bcAIWindow{right:8px;width:calc(100vw - 16px)}}
 @media print{#bcAIWindow{display:none!important}}
-</style></head>
+</style><style>#home [data-bc-dashboard][hidden]{display:none!important}</style></head>
 <body>
 <div class="layout">
 <aside class="sidebar" id="bcSidebar">
@@ -301,7 +301,7 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
       <h2 id="obWelcome">Welcome to BusinessCheck AI</h2><p id="obSummary"></p><button class="action" id="obStart" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Personalize your workspace</button>
       <p>Your business support centre. Find tools, organize your work and take the next step towards growing your business.</p>
     </div>
-<div class="panel">
+<div class="panel" data-bc-dashboard="overview">
   <h2><img src="bc-insights.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Business Overview</h2>
   <div class="cards overview-grid">
     <div class="card">
@@ -323,7 +323,7 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
   </div>
   <p class="footer">Your figures will update from the information saved in BusinessCheck.</p>
 </div>
-    <div class="panel">
+    <div class="panel" data-bc-dashboard="quick">
   <h2><img src="bc-dashboard.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Quick Actions</h2>
   <div class="quick-actions-grid">
 
@@ -353,7 +353,7 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
 
   </div>
 </div>
-<div class="panel">
+<div class="panel" data-bc-dashboard="finance">
   <h2><img src="bc-insights.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Financial Performance</h2>
 
   <label>Monthly Revenue</label>
@@ -379,13 +379,13 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
   <h3>Profit Margin</h3>
   <p id="profitMargin" style="font-size:32px;font-weight:800;color:#36ad79;">0%</p>
 </div>
-    <div class="panel">
+    <div class="panel" data-bc-dashboard="activity">
   <h2><img src="bc-dashboard.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Recent Activity</h2>
   <div id="recentActivity">
     <p>No recent activity yet.</p>
   </div>
   <p class="footer">Your latest business activities will appear here.</p>
-</div><div class="panel"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button></div>
+</div><div class="panel" data-bc-dashboard="social"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button></div>
     <details class="bc-tool-library"><summary>Your business tools</summary>
     <div class="cards">
       
@@ -697,7 +697,7 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
       <p><strong>Platform:</strong> BusinessCheck AI</p>
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
-      <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>AI assistant preferences</h3><label><input type="checkbox" id="bcFloatingPreference" style="width:auto"> Keep AI assistant accessible on every page</label><p id="bcFloatingStatus" role="status">Optional shortcut to the full AI assistant.</p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
+      <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Dashboard preferences</h3><p>Choose which sections appear on your dashboard. Your tools and saved records are unchanged.</p><div id="bcDashboardChoices"></div><button type="button" class="action" id="bcDashboardReset">Restore default dashboard</button><p id="bcDashboardStatus" role="status"></p><h3>AI assistant preferences</h3><label><input type="checkbox" id="bcFloatingPreference" style="width:auto"> Keep AI assistant accessible on every page</label><p id="bcFloatingStatus" role="status">Optional shortcut to the full AI assistant.</p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
       <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><button class="action" onclick="bcRestoreHistory('finance')">Recover missing financial history</button><button class="action" onclick="bcRestoreHistory('chat')">Recover missing AI conversations</button><button class="action" onclick="bcRestoreJobs()">Recover missing Job Intelligence records</button><button class="action" onclick="bcRestoreBrand()">Recover missing social media brand profile</button><button class="action" onclick="bcRestoreSocialLibrary()">Recover missing posts and publishing schedules</button><p>Missing setup, preferences, customer records, monthly financial history, AI conversations, Job Intelligence records can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
     </div>
   </section>
@@ -2063,5 +2063,7 @@ bcInitChats();wsInit();obInit();draftInit();
 <script>
 (()=>{const toggle=document.getElementById('bcDesktopNav');let collapsed=false;try{collapsed=localStorage.getItem('bcNavCollapsed')==='true';}catch{}for(const button of document.querySelectorAll('#bcSidebar .nav button')){const label=button.textContent.trim();button.setAttribute('aria-label',label);button.title=label;}function apply(){document.body.classList.toggle('bc-nav-collapsed',collapsed);toggle.textContent=collapsed?'Show sidebar':'Hide sidebar';toggle.setAttribute('aria-expanded',String(!collapsed));}toggle.addEventListener('click',()=>{collapsed=!collapsed;apply();try{localStorage.setItem('bcNavCollapsed',String(collapsed));}catch{}});apply();})();
 </script>
-</body>
+<script>
+(()=>{const groups=[["overview","Business overview"],["quick","Quick actions"],["finance","Financial performance"],["activity","Recent activity"],["social","Social media reminders"]];const root=document.getElementById('bcDashboardChoices'),status=document.getElementById('bcDashboardStatus');let prefs={};try{prefs=JSON.parse(localStorage.getItem('bcDashboardPrefsV1')||'{}')||{};}catch{}function apply(){for(const [key] of groups){const panel=document.querySelector('[data-bc-dashboard="'+key+'"]');if(panel)panel.hidden=prefs[key]===false;}}function save(){apply();try{localStorage.setItem('bcDashboardPrefsV1',JSON.stringify(prefs));status.textContent='Dashboard preferences saved on this device.';}catch{status.textContent='Preferences apply until reload.';}}function render(){root.replaceChildren();for(const [key,name] of groups){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.style.width='auto';check.checked=prefs[key]!==false;check.onchange=()=>{prefs[key]=check.checked;save();};label.append(check,document.createTextNode(' '+name));root.appendChild(label);}}document.getElementById('bcDashboardReset').onclick=()=>{prefs={};render();save();};render();apply();})();
+</script></body>
 </html>
