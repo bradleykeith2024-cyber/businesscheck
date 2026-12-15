@@ -2,7 +2,22 @@ export async function onRequestPost(context) {
   const { request, env } = context;
 
   try {
-   const { message, password, history = [], timeZone, webSearch = false } = await request.json();
+    const reader=request.body?.getReader();
+    if(!reader)return Response.json({error:"Missing request body."},{status:400});
+    const decoder=new TextDecoder();
+    let size=0,body="";
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)break;
+      size+=value.byteLength;
+      if(size>131072){await reader.cancel();return Response.json({error:"Request too large."},{status:413});}
+      body+=decoder.decode(value,{stream:true});
+    }
+    body+=decoder.decode();
+    let parsed;
+    try{parsed=JSON.parse(body);}catch{return Response.json({error:"Invalid JSON."},{status:400});}
+    if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return Response.json({error:"Invalid request."},{status:400});
+    const { message, password, history = [], timeZone, webSearch = false } = parsed;
 
 const safeHistory = Array.isArray(history)
   ? history.filter(item =>
@@ -94,7 +109,7 @@ const safeHistory = Array.isArray(history)
     });
 
   } catch (error) {
-    console.error("BusinessCheck AI error:", error);
+    console.error("BusinessCheck AI request failed");
     return Response.json(
       { error: "The AI assistant is temporarily unavailable." },
       { status: 500 }
