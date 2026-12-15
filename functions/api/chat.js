@@ -11,6 +11,14 @@ async function handleChat(context) {
   const { request, env } = context;
 
   try {
+    // Reject cross-origin browser requests; same-origin and non-browser tests remain supported.
+    const origin = request.headers.get("Origin");
+    if (origin && origin !== new URL(request.url).origin) {
+      return Response.json({error:"Cross-origin request denied."},{status:403});
+    }
+    if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get("Content-Type") || "")) {
+      return Response.json({error:"Content-Type must be application/json."},{status:415});
+    }
     const reader=request.body?.getReader();
     if(!reader)return Response.json({error:"Missing request body."},{status:400});
     const decoder=new TextDecoder();
@@ -57,6 +65,7 @@ const safeHistory = Array.isArray(history)
       );
     }
 
+    if (!env.AI || typeof env.AI.run !== 'function') return Response.json({error:"AI service is not configured."},{status:503});
     let sources = [];
     let evidence = "";
     if (webSearch === true) {
@@ -113,6 +122,7 @@ const safeHistory = Array.isArray(history)
       }
     );
 
+    if (typeof result?.response !== 'string' || !result.response.trim()) return Response.json({error:"AI service returned no response."},{status:502});
     return Response.json({
       response: result.response, sources
     });
