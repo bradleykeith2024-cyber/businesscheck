@@ -645,7 +645,7 @@ textarea {min-height:100px;resize:vertical}
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
       <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
-      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><button class="action" onclick="bcRestoreHistory('finance')">Recover missing financial history</button><button class="action" onclick="bcRestoreHistory('chat')">Recover missing AI conversations</button><button class="action" onclick="bcRestoreJobs()">Recover missing Job Intelligence records</button><p>Missing setup, preferences, customer records, monthly financial history, AI conversations, Job Intelligence records can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
+      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><button class="action" onclick="bcRestoreHistory('finance')">Recover missing financial history</button><button class="action" onclick="bcRestoreHistory('chat')">Recover missing AI conversations</button><button class="action" onclick="bcRestoreJobs()">Recover missing Job Intelligence records</button><button class="action" onclick="bcRestoreBrand()">Recover missing social media brand profile</button><p>Missing setup, preferences, customer records, monthly financial history, AI conversations, Job Intelligence records can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
     </div>
   </section>
 
@@ -834,6 +834,27 @@ async function bcRestoreJobs(){
  catch(e){for(const [k,v] of written.reverse())if(localStorage.getItem(k)===v)localStorage.removeItem(k);throw e;}
  location.reload();
  }catch{status.textContent='Job recovery failed. Check saved records before retrying.';}
+}
+
+
+function bcValidateBrand(raw){
+ const p=JSON.parse(raw),keys=['Name','Industry','Audience','Location','Voice','Rules'];
+ if(!p||typeof p!=='object'||Array.isArray(p)||!keys.every(k=>typeof p[k]==='string'&&p[k].length<=12000)||!['Name','Industry','Audience','Voice'].every(k=>p[k].trim()))throw Error('Invalid brand profile');
+ return Object.fromEntries(keys.map(k=>[k,p[k]]));
+}
+async function bcRestoreBrand(){
+ const status=document.getElementById('bcRecoveryStatus'),file=document.getElementById('bcRecoveryFile').files[0],key='bcSocialBrandV1';
+ try{
+ if(!file||file.size>12000000)throw Error('Invalid file');
+ const entry=bcValidateBackup(await file.text()).find(([k])=>k===key);
+ if(!entry)throw Error('Missing brand profile');
+ const p=bcValidateBrand(entry[1]);
+ if(localStorage.getItem(key)!==null){status.textContent='Existing brand profile protected.';return;}
+ if(!confirm('Recover missing brand profile? Unsaved brand profile inputs will be replaced.'))return;
+ if(localStorage.getItem(key)!==null)throw Error('Existing profile');
+ localStorage.setItem(key,JSON.stringify(p));smLoad();
+ status.textContent='Brand profile recovered.';
+ }catch{status.textContent='Brand recovery could not be completed. Check saved profile before retrying.';}
 }
 
 function bcExportBackup(){
