@@ -643,8 +643,8 @@ textarea {min-height:100px;resize:vertical}
       <h2><img src="bc-settings.webp" alt="" style="width:32px;height:32px;vertical-align:middle;margin-right:8px;">Platform Settings</h2>
       <p><strong>Platform:</strong> BusinessCheck AI</p>
       <p><strong>Version:</strong> Early dashboard prototype</p>
-      <p><strong>AI connection:</strong> Not connected yet</p>
-      <p><strong>Customer accounts:</strong> Not yet enabled</p>
+      <p><strong>AI connection:</strong> Password-protected test endpoint</p>
+      <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Customize your workspace</h3><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
       <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p>
     </div>
   </section>
@@ -1744,7 +1744,15 @@ function taRender(){taProgress();const root=slEl('taLibrary'),select=slEl('taMod
 smLoad();slInit();campInit();perfInit();pubRefresh();taInit();for(const opt of slEl('smPlatform').options)slEl('spPlatform').appendChild(opt.cloneNode(true));scRefresh();window.addEventListener('focus',scRender);setInterval(scRender,60000);
 jiFields();jiRender();jmSources();jmRender();jlSources();jlRender();jcSources();jcRender();jaRender();
 displayRecentActivity();
-bcInitChats();
+const wsTools={marketing:'Marketing Tools',customer:'Customer Replies',quotes:'Quotes & Invoices',planner:'Business Planner',customerManager:'Customer Manager',insights:'Business Insights',creator:'Business Creator',jobIntelligence:'Job Intelligence',social:'Social Media Manager',academy:'Training Academy'};
+function wsNormalize(raw){return Object.fromEntries(Object.keys(wsTools).map(k=>[k,raw?.[k]!==false]));}
+let wsPrefs=wsNormalize(null);
+function wsApply(){for(const b of document.querySelectorAll('.nav button')){const k=Object.keys(wsTools).find(k=>(b.getAttribute('onclick')||'').includes("'"+k+"'"));if(k)b.hidden=!wsPrefs[k];}}
+function wsSave(next){try{localStorage.setItem('bcWorkspaceV1',JSON.stringify(next));wsPrefs=next;wsApply();wsRender();slEl('wsStatus').textContent='Workspace preferences saved.';}catch{slEl('wsStatus').textContent='Unable to save preferences.';wsRender();}}
+function wsAll(value){wsSave(Object.fromEntries(Object.keys(wsTools).map(k=>[k,value])));}
+function wsRender(){const root=slEl('wsChoices');root.replaceChildren();for(const [k,label] of Object.entries(wsTools)){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.style.width='auto';c.checked=wsPrefs[k];c.onchange=()=>wsSave({...wsPrefs,[k]:c.checked});l.append(c,document.createTextNode(' '+label));root.appendChild(l);}}
+function wsInit(){try{wsPrefs=wsNormalize(JSON.parse(localStorage.getItem('bcWorkspaceV1')||'null'));}catch{}wsApply();wsRender();}
+bcInitChats();wsInit();
 </script>
 </body>
 </html>
