@@ -225,6 +225,19 @@ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f7f
 }
 @media print{#bcFloatingAI{display:none!important}}
 </style>
+<style>
+#bcDesktopNav{display:none}
+@media screen and (min-width:901px){
+#bcDesktopNav{display:inline-flex;align-items:center;justify-content:center;min-height:40px;padding:8px 12px;border:1px solid #dce5ed;border-radius:9px;background:white;color:#176b9e;cursor:pointer}
+.sidebar{position:sticky;top:0;height:100vh;overflow-y:auto;overscroll-behavior:contain}
+body.bc-nav-collapsed .sidebar{width:76px;padding:18px 10px}
+body.bc-nav-collapsed .sidebar .logo,body.bc-nav-collapsed .sidebar .tagline,body.bc-nav-collapsed .sidebar .nav-label{display:none}
+body.bc-nav-collapsed .sidebar .nav button{font-size:0;padding:10px 0;text-align:center}
+body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
+.main{max-width:1600px;margin:0 auto}
+}
+@media screen{#home .panel{margin-top:24px}#home .cards{gap:18px}#home .welcome{margin-top:12px}#home .overview-grid .card{padding:18px}}
+</style>
 </head>
 <body>
 <div class="layout">
@@ -267,7 +280,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f7f
   <div class="bc-guarantee-banner" role="note"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><div><strong>14-Day Money-Back Guarantee</strong><span>Planned for initial paid subscriptions at launch. Eligibility and refund terms will apply.</span></div></div>
   <div class="bc-dashboard-brand" style="display:flex;align-items:center;justify-content:center;gap:10px;margin:18px 0;color:#2563eb;font-size:clamp(22px,4vw,32px);font-weight:800;letter-spacing:-.7px;"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2563eb"/><path d="M10 20l7 7 13-14" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>BusinessCheck<span style="color:#16a34a"> AI</span></span></div>
   <div class="topbar">
-    <div class="bc-page-heading"><button type="button" id="bcMenuToggle" aria-controls="bcSidebar" aria-expanded="false" onclick="bcToggleMenu()">☰ Menu</button><h1 id="pageTitle" tabindex="-1">Dashboard</h1></div>
+    <div class="bc-page-heading"><button type="button" id="bcMenuToggle" aria-controls="bcSidebar" aria-expanded="false" onclick="bcToggleMenu()">☰ Menu</button><button type="button" id="bcDesktopNav" aria-controls="bcSidebar" aria-expanded="true">Hide sidebar</button><h1 id="pageTitle" tabindex="-1">Dashboard</h1></div>
     <div class="profile">Business owner</div>
   </div>
 
@@ -2033,5 +2046,8 @@ bcInitChats();wsInit();obInit();draftInit();
 </script>
 <button type="button" id="bcFloatingAI" hidden><img src="bc-assistant.webp" width="24" height="24" alt=""> Ask AI</button><script>
 (()=>{const pref=document.getElementById('bcFloatingPreference'),button=document.getElementById('bcFloatingAI'),status=document.getElementById('bcFloatingStatus');try{pref.checked=localStorage.getItem('bcFloatingAIEnabled')==='true';}catch{}button.hidden=!pref.checked;pref.addEventListener('change',()=>{button.hidden=!pref.checked;try{localStorage.setItem('bcFloatingAIEnabled',String(pref.checked));status.textContent='Assistant preference saved on this device.';}catch{status.textContent='Preference applies until this page is closed.';}});button.addEventListener('click',()=>{showPage('assistant');document.getElementById('question').focus();});})();</script>
+<script>
+(()=>{const toggle=document.getElementById('bcDesktopNav');let collapsed=false;try{collapsed=localStorage.getItem('bcNavCollapsed')==='true';}catch{}for(const button of document.querySelectorAll('#bcSidebar .nav button')){const label=button.textContent.trim();button.setAttribute('aria-label',label);button.title=label;}function apply(){document.body.classList.toggle('bc-nav-collapsed',collapsed);toggle.textContent=collapsed?'Show sidebar':'Hide sidebar';toggle.setAttribute('aria-expanded',String(!collapsed));}toggle.addEventListener('click',()=>{collapsed=!collapsed;apply();try{localStorage.setItem('bcNavCollapsed',String(collapsed));}catch{}});apply();})();
+</script>
 </body>
 </html>
