@@ -37,3 +37,18 @@ export async function workspaceRole(db,accountId,workspaceId){
  const r=await db.prepare("SELECT role FROM memberships WHERE account_id=? AND workspace_id=?").bind(accountId,workspaceId).first();
  return ['owner','admin','member'].includes(r?.role)?r.role:null;
 }
+
+// Accept exactly one well-formed session cookie; ambiguous cookies fail closed.
+export function readSessionToken(request){
+ const header=request.headers.get('Cookie')||'';
+ const matches=header.split(';').map(part=>part.trim()).filter(part=>part.startsWith('__Host-bc_session='));
+ if(matches.length!==1)return null;
+ const token=matches[0].slice('__Host-bc_session='.length);
+ return /^[a-f0-9]{64}$/.test(token)?token:null;
+}
+export async function authenticatedAccount(db,request,now){
+ const token=readSessionToken(request);
+ if(!token)return null;
+ const session=await verifySession(db,token,now);
+ return typeof session?.account_id==='string'&&session.account_id?session.account_id:null;
+}
