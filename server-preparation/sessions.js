@@ -22,3 +22,18 @@ export function sessionCookie(token,maxAge){
  return '__Host-bc_session='+token+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+maxAge;
 }
 export const clearSessionCookie='__Host-bc_session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
+
+ // Issue only after verified login; never accept accountId from an untrusted client.
+export async function issueSession(db,accountId,now,ttl=3600){
+ if(typeof accountId!=='string'||!accountId||!Number.isSafeInteger(now)||now<0||!Number.isSafeInteger(ttl)||ttl<1||ttl>86400||!Number.isSafeInteger(now+ttl))throw Error('Invalid session');
+ const token=Array.from(crypto.getRandomValues(new Uint8Array(32)),b=>b.toString(16).padStart(2,'0')).join('');
+ const hash=await sessionHash(token);
+ const r=await db.prepare("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,?,?,?)").bind(hash,accountId,now,now+ttl).run();
+ if(r.meta?.changes!==1)throw Error('Session creation failed');
+ return {cookie:sessionCookie(token,ttl),expiresAt:now+ttl};
+}
+export async function workspaceRole(db,accountId,workspaceId){
+ if(!accountId||!workspaceId)return null;
+ const r=await db.prepare("SELECT role FROM memberships WHERE account_id=? AND workspace_id=?").bind(accountId,workspaceId).first();
+ return ['owner','admin','member'].includes(r?.role)?r.role:null;
+}
