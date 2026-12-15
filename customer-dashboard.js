@@ -1,15 +1,16 @@
-import {customerSession,customerWorkspaces,customerLogout} from './customer-api.js';
+import {customerSession,customerWorkspaces,customerLogout,customerDocument,saveCustomerDocument} from './customer-api.js';
 export async function mountCustomerDashboard(root){
  try{await customerSession();}catch{return;}
  const status=document.createElement('p'),select=document.createElement('select'),logout=document.createElement('button');
  status.setAttribute('role','status');select.setAttribute('aria-label','Customer workspace');logout.type='button';logout.textContent='Sign out';
- root.replaceChildren(status,select,logout);
+ const editor=document.createElement('form');editor.hidden=true;const label=document.createElement('label'),name=document.createElement('input'),save=document.createElement('button'),notice=document.createElement('p');label.textContent='Business display name ';name.maxLength=120;name.required=true;label.append(name);save.type='submit';save.textContent='Save business profile';notice.setAttribute('role','status');editor.append(label,save,notice);root.replaceChildren(status,select,logout,editor);let generation=0,revision=0,active='',payload={};
  try{
  const {workspaces}=await customerWorkspaces();
  const placeholder=new Option('Choose a cloud workspace','');placeholder.disabled=true;placeholder.selected=true;select.add(placeholder);
  for(const workspace of workspaces)select.add(new Option(workspace.name+' ('+workspace.role+')',workspace.id));
  status.textContent='Signed in. Local prototype records are not synced.';
- select.onchange=()=>root.dispatchEvent(new CustomEvent('bc:workspace-selected',{detail:{workspace:select.value},bubbles:true}));
+ select.onchange=async()=>{const ticket=++generation;active=select.value;editor.hidden=true;save.disabled=true;name.value='';notice.textContent='';revision=0;payload={};const role=workspaces.find(w=>w.id===active)?.role;try{const doc=await customerDocument(active,'profile');if(ticket!==generation)return;if(!doc.payload||typeof doc.payload!=='object'||Array.isArray(doc.payload))throw Error('Invalid profile');payload=doc.payload;revision=doc.revision;name.value=typeof payload.name==='string'?payload.name:'';}catch(error){if(ticket!==generation)return;if(error.status!==404){status.textContent='Unable to load profile. Choose the workspace again.';return;}}editor.hidden=false;name.disabled=save.disabled=!['owner','admin'].includes(role);status.textContent='Cloud workspace selected.';root.dispatchEvent(new CustomEvent('bc:workspace-selected',{detail:{workspace:active},bubbles:true}));};
+ editor.onsubmit=async event=>{event.preventDefault();if(save.disabled||!name.value.trim())return;const ticket=generation,workspace=active;save.disabled=true;select.disabled=true;name.disabled=true;try{const next={...payload,name:name.value.trim()};const result=await saveCustomerDocument(workspace,'profile',next,revision);if(ticket!==generation)return;revision=result.revision;payload=next;notice.textContent='Business profile saved.';}catch(error){notice.textContent=error.status===409?'Profile changed elsewhere or access denied. Select the workspace again before saving.':'Unable to save profile. Retry.';}finally{if(ticket===generation){select.disabled=false;name.disabled=false;save.disabled=false;}}};
  }catch{status.textContent='Unable to load cloud workspaces.';select.disabled=true;}
  logout.onclick=async()=>{logout.disabled=true;try{await customerLogout();location.reload();}catch{status.textContent='Sign out failed. Retry.';logout.disabled=false;}};
 }
