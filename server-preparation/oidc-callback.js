@@ -12,6 +12,6 @@ export async function finishAuthorization({db,request,now,exchangeVerifiedIdenti
  if(!/^[a-f0-9]{64}$/.test(states[0])||!/^[a-f0-9]{64}$/.test(browserToken))return null;
  const transaction=await consumeLoginState(db,states[0],browserToken,now);
  if(!transaction)return null;
- const identity=await exchangeVerifiedIdentity({code:codes[0],verifier:transaction.verifier,nonce:transaction.nonce});
+ const identity=await exchangeVerifiedIdentity({code:codes[0],verifier:transaction.verifier,nonce:transaction.nonce,state:states[0],callbackUrl:request.url});
  return completeVerifiedLogin(db,identity,now);
 }
