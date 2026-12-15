@@ -247,7 +247,7 @@ textarea {min-height:100px;resize:vertical}
 
   <section id="home"><div class="panel"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button></div>
     <div class="welcome">
-      <h2>Welcome to BusinessCheck AI</h2>
+      <h2 id="obWelcome">Welcome to BusinessCheck AI</h2><p id="obSummary"></p><button class="action" id="obStart" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Personalize your workspace</button>
       <p>Your business support centre. Find tools, organize your work and take the next step towards growing your business.</p>
     </div>
     <div class="panel">
@@ -644,7 +644,7 @@ textarea {min-height:100px;resize:vertical}
       <p><strong>Platform:</strong> BusinessCheck AI</p>
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
-      <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
+      <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
       <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p>
     </div>
   </section>
@@ -1752,7 +1752,11 @@ function wsSave(next){try{localStorage.setItem('bcWorkspaceV1',JSON.stringify(ne
 function wsAll(value){wsSave(Object.fromEntries(Object.keys(wsTools).map(k=>[k,value])));}
 function wsRender(){const root=slEl('wsChoices');root.replaceChildren();for(const [k,label] of Object.entries(wsTools)){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.style.width='auto';c.checked=wsPrefs[k];c.onchange=()=>wsSave({...wsPrefs,[k]:c.checked});l.append(c,document.createTextNode(' '+label));root.appendChild(l);}}
 function wsInit(){try{wsPrefs=wsNormalize(JSON.parse(localStorage.getItem('bcWorkspaceV1')||'null'));}catch{}wsApply();wsRender();}
-bcInitChats();wsInit();
+function obValidate(name,industry,stage,goal){const clean=[name,industry,goal].map(x=>x.trim());return clean.every(Boolean)&&clean[0].length<=120&&clean[1].length<=120&&clean[2].length<=500&&['startup','solo','crew','online'].includes(stage)?{name:clean[0],industry:clean[1],stage,goal:clean[2]}:null;}
+function obRender(p){slEl('obWelcome').textContent=p?'Welcome, '+p.name:'Welcome to BusinessCheck AI';slEl('obSummary').textContent=p?'Your goal: '+p.goal:'Set up your business whenever you are ready.';slEl('obStart').textContent=p?'Edit business setup':'Personalize your workspace';}
+function obInit(){let p=null;try{const d=JSON.parse(localStorage.getItem('bcOnboardingV1')||'null');if(d)p=obValidate(d.name,d.industry,d.stage,d.goal);}catch{}if(p){slEl('obName').value=p.name;slEl('obIndustry').value=p.industry;slEl('obStage').value=p.stage;slEl('obGoal').value=p.goal;}obRender(p);}
+function obSave(){const p=obValidate(slEl('obName').value,slEl('obIndustry').value,slEl('obStage').value,slEl('obGoal').value);if(!p){slEl('obStatus').textContent='Enter your business name, industry and goal.';return;}try{localStorage.setItem('bcOnboardingV1',JSON.stringify(p));obRender(p);slEl('obStatus').textContent='Business setup saved.';if(slEl('obRecommend').checked){wsSave(wsPresetValues(p.stage));slEl('obRecommend').checked=false;}}catch{slEl('obStatus').textContent='Unable to save business setup.';}}
+bcInitChats();wsInit();obInit();
 </script>
 </body>
 </html>
