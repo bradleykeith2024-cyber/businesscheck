@@ -645,7 +645,7 @@ textarea {min-height:100px;resize:vertical}
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
       <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
-      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><button class="action" onclick="bcRestoreHistory('finance')">Recover missing financial history</button><button class="action" onclick="bcRestoreHistory('chat')">Recover missing AI conversations</button><button class="action" onclick="bcRestoreJobs()">Recover missing job measurements and material estimates</button><p>Missing setup, preferences, customer records, monthly financial history, AI conversations, job measurements and material estimates can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
+      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><button class="action" onclick="bcRestoreHistory('finance')">Recover missing financial history</button><button class="action" onclick="bcRestoreHistory('chat')">Recover missing AI conversations</button><button class="action" onclick="bcRestoreJobs()">Recover missing Job Intelligence records</button><p>Missing setup, preferences, customer records, monthly financial history, AI conversations, Job Intelligence records can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
     </div>
   </section>
 
@@ -796,6 +796,26 @@ function bcValidateJobRecords(key,raw){
  if(!txt(r.name)||!txt(r.description)||!['area','volume','length'].includes(r.kind)||!num(r.amount)||!(r.perimeter===null||num(r.perimeter)&&r.perimeter>=0))throw Error('Invalid measurement');
  return {name:r.name,description:r.description,kind:r.kind,amount:r.amount,perimeter:r.perimeter};
  }
+
+ if(['bcJobLaborV1','bcJobCostingV1','bcJobActualV1'].includes(key)){
+ const labor=key==='bcJobLaborV1',costing=key==='bcJobCostingV1';
+ const strings=labor?['job','kind','task']:costing?['job']:['name','date','job','unit'];
+ const numbers=labor?'base rate crew hours wage exp equip site weather down deadline effective productive paid duration days cost needed':costing?'materials labor equipment travel overhead other contingency margin reserve total recommended price profit markup':'estimatedCost reserve estimatedRevenue estimatedMaterials estimatedLabor estimatedOther materials labor other cost revenue profit estimatedProfit';
+ const nullable=labor?[]:costing?['actualMargin']:['estHours','hours','estDays','days','estUsage','usage'];
+ const fields=numbers.split(' ');
+ if(!strings.every(k=>txt(r[k]))||!fields.every(k=>num(r[k]))||!nullable.every(k=>r[k]===null||num(r[k])))throw Error('Invalid job snapshot');
+ const out=Object.fromEntries([...strings,...fields,...nullable].map(k=>[k,r[k]]));
+ const near=(a,b)=>Math.abs(a-b)<=0.005;
+ if(labor){
+ if(!['area','length','volume','yards','count'].includes(r.kind)||fields.some(k=>r[k]<0)||r.base<=0||r.rate<=0||!Number.isInteger(r.crew)||r.crew<1||r.crew>10000||r.hours<=0||r.hours>24||r.down>=100||r.deadline<=0||['exp','equip','site','weather'].some(k=>r[k]<=0||r[k]>300)||!near(r.cost,Math.round(r.paid*r.wage*100)/100))throw Error('Invalid labor');
+ }else if(costing){
+ if(fields.some(k=>!['profit','markup'].includes(k)&&r[k]<0)||r.total<=0||r.margin>=100||r.contingency>100||!near(r.price-r.total,r.profit)||!Array.isArray(r.items)||r.items.length>1000)throw Error('Invalid costing');
+ out.items=r.items.map(x=>{if(!x||!['Material','Labor'].includes(x.type)||!txt(x.name)||!num(x.cost)||x.cost<0)throw Error('Invalid item');return {type:x.type,name:x.name,cost:x.cost};});
+ }else{
+ if(!/^\d{4}-\d{2}-\d{2}$/.test(r.date)||!r.name.trim()||fields.some(k=>!['profit','estimatedProfit'].includes(k)&&r[k]<0)||nullable.some(k=>r[k]!==null&&r[k]<0)||!near(r.materials+r.labor+r.other,r.cost)||!near(r.revenue-r.cost,r.profit)||!near(r.estimatedRevenue-r.estimatedCost,r.estimatedProfit))throw Error('Invalid actuals');
+ }
+ return out;
+ }
  if(key!=='bcJobMaterialsV1'||!txt(r.job)||!txt(r.name)||!['area','length','volume','yards','count'].includes(r.kind)||!['base','required','coverage','waste','price','units','cost'].every(k=>num(r[k])&&r[k]>=0)||r.base<=0||r.coverage<=0||r.units<=0||r.waste>100)throw Error('Invalid material estimate');
  const required=r.base*(1+r.waste/100),cost=Math.round(r.units*r.price*100)/100;
  if(Math.abs(required-r.required)>1e-8*Math.max(1,required)||Math.abs(cost-r.cost)>0.005)throw Error('Inconsistent estimate');
@@ -806,7 +826,7 @@ async function bcRestoreJobs(){
  const status=document.getElementById('bcRecoveryStatus'),file=document.getElementById('bcRecoveryFile').files[0];
  try{
  if(!file||file.size>12000000)throw Error('Invalid file');
- const pending=bcValidateBackup(await file.text()).filter(([k])=>['bcJobMeasurementsV1','bcJobMaterialsV1'].includes(k)&&localStorage.getItem(k)===null).map(([k,v])=>[k,JSON.stringify(bcValidateJobRecords(k,v))]);
+ const pending=bcValidateBackup(await file.text()).filter(([k])=>['bcJobMeasurementsV1','bcJobMaterialsV1','bcJobLaborV1','bcJobCostingV1','bcJobActualV1'].includes(k)&&localStorage.getItem(k)===null).map(([k,v])=>[k,JSON.stringify(bcValidateJobRecords(k,v))]);
  if(!pending.length){status.textContent='No missing supported job records found.';return;}
  if(!confirm('Recover missing job records? Save unsaved work first. Reload this page immediately after recovery.'))return;
  const written=[];
