@@ -1,0 +1,24 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
+const encode=s=>'data:text/javascript;base64,'+Buffer.from(s).toString('base64');
+async function source(path){return readFile(new URL(path,import.meta.url),'utf8');}
+const sessions=encode(await source('../server-preparation/sessions.js'));
+const access=encode(await source('../server-preparation/workspace-access.js'));
+const api=await import(encode((await source('../functions/api/documents.js')).replace('../../server-preparation/sessions.js',sessions).replace('../../server-preparation/workspace-access.js',access)));
+const url='https://example.com/api/documents?workspace=w&key=customers';
+function env(changes=1,doc={payload:'[]',revision:1}){
+ return {CUSTOMER_AUTH_ENABLED:'true',DB:{prepare(sql){return {bind(...args){return {first:async()=>sql.includes('account_sessions')?{account_id:'a'}:doc,run:async()=>({meta:{changes}})};}};}}};
+}
+function req(method='GET',body,headers={},target=url){
+ return new Request(target,{method,headers:{Origin:'https://example.com',Cookie:'__Host-bc_session='+'a'.repeat(64),'Content-Type':'application/json',...headers},...(body===undefined?{}:{body:JSON.stringify(body)})});
+}
+test('document read',async()=>{const r=await api.onRequestGet({request:req(),env:env()});assert.equal(r.status,200);assert.deepEqual(await r.json(),{payload:[],revision:1});});
+test('missing document',async()=>assert.equal((await api.onRequestGet({request:req(),env:env(1,null)})).status,404));
+test('invalid document key',async()=>assert.equal((await api.onRequestGet({request:req('GET',undefined,{},url.replace('customers','unknown')),env:env()})).status,400));
+test('create document',async()=>assert.equal((await api.onRequestPost({request:req('POST',{payload:[],revision:0}),env:env()})).status,201));
+test('duplicate or unauthorized creation',async()=>assert.equal((await api.onRequestPost({request:req('POST',{payload:[],revision:0}),env:env(0)})).status,409));
+test('update revision',async()=>{const r=await api.onRequestPut({request:req('PUT',{payload:[],revision:1}),env:env()});assert.equal(r.status,200);assert.deepEqual(await r.json(),{revision:2});});
+test('stale update rejected',async()=>assert.equal((await api.onRequestPut({request:req('PUT',{payload:[],revision:1}),env:env(0)})).status,409));
+test('cross-origin update rejected',async()=>assert.equal((await api.onRequestPut({request:req('PUT',{payload:[],revision:1},{Origin:'https://other.example'}),env:env()})).status,403));
+test('invalid create revision',async()=>assert.equal((await api.onRequestPost({request:req('POST',{payload:[],revision:1}),env:env()})).status,400));
