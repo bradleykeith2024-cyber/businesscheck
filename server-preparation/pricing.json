@@ -3,14 +3,32 @@
   "billingInterval": "month",
   "plans": {
     "free": {
-      "priceMinor": 0
+      "priceMinor": 0,
+      "maxUsers": 1
     },
-    "paid": {
-      "priceMinor": 1500
+    "professional": {
+      "priceMinor": 1500,
+      "maxUsers": 1
+    },
+    "business": {
+      "priceMinor": 3900,
+      "maxUsers": 5
+    },
+    "business_plus": {
+      "priceMinor": 7900,
+      "maxUsers": 20
+    },
+    "enterprise": {
+      "priceMinor": null,
+      "maxUsers": null,
+      "customQuote": true
     }
   },
   "usageLimits": null,
   "voluntaryTips": true,
   "overageCharges": false,
-  "checkoutEnabled": false
+  "checkoutEnabled": false,
+  "legacyPlanMapping": {
+    "paid": "professional"
+  }
 }
