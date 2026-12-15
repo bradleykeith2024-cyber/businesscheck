@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {Script} from 'node:vm';
+const html=readFileSync(new URL('../index.html',import.meta.url),'utf8');
+test('inline dashboard scripts compile',()=>{for(const match of html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g))new Script(match[1]);});
+test('static element ids are unique',()=>{const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(new Set(ids).size,ids.length);});
+test('all navigation targets exist',()=>{for(const m of html.matchAll(/onclick="showPage\('([^']+)',this\)"/g))assert.ok(html.includes('id="'+m[1]+'"'),m[1]);});
+test('dashboard preferences have all five panels',()=>{for(const key of ['overview','quick','finance','activity','social'])assert.equal(html.split('data-bc-dashboard="'+key+'"').length,2);});
+test('floating assistant is opt-in and uses original chat',()=>{assert.match(html,/<button type="button" id="bcFloatingAI" hidden>/);assert.match(html,/slot\.appendChild\(panel\)/);assert.match(html,/home\.appendChild\(panel\)/);assert.equal(html.split('id="question"').length,2);});
