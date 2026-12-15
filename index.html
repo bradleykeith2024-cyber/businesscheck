@@ -645,7 +645,7 @@ textarea {min-height:100px;resize:vertical}
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
       <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
-      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
+      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><p>Only missing setup and preference records can be recovered at this stage. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
     </div>
   </section>
 
@@ -679,6 +679,40 @@ async function bcInspectBackup(){
  const conflicts=entries.filter(([k])=>localStorage.getItem(k)!==null).length;
  status.textContent='Backup format recognized: '+entries.length+' saved record groups, '+conflicts+' already present on this device. No records changed. Full record validation and restoration are not yet enabled.';
  }catch{status.textContent='Backup could not be validated. No records changed.';}
+}
+
+
+function bcRecoverPreferences(storage,entries,tools,validate){
+ const pending=[];
+ for(const [key,raw] of entries){
+ if(!['bcWorkspaceV1','bcOnboardingV1'].includes(key)||storage.getItem(key)!==null)continue;
+ const p=JSON.parse(raw);
+ if(!p||typeof p!=='object'||Array.isArray(p))throw Error('Invalid preferences');
+ if(key==='bcWorkspaceV1'){
+ if(Object.keys(p).some(k=>!Object.hasOwn(tools,k)||typeof p[k]!=='boolean'))throw Error('Invalid workspace');
+ pending.push([key,JSON.stringify(p)]);
+ }else{
+ if(!['name','industry','stage','goal'].every(k=>typeof p[k]==='string'))throw Error('Invalid profile');
+ const clean=validate(p.name,p.industry,p.stage,p.goal);
+ if(!clean)throw Error('Invalid profile');
+ pending.push([key,JSON.stringify(clean)]);
+ }
+ }
+ const written=[];
+ try{for(const [k,v] of pending){if(storage.getItem(k)!==null)throw Error('Existing record');storage.setItem(k,v);written.push([k,v]);}}
+ catch(e){for(const [k,v] of written){if(storage.getItem(k)===v)storage.removeItem(k);}throw e;}
+ return written.length;
+}
+async function bcRestorePreferences(){
+ const status=document.getElementById('bcRecoveryStatus'),file=document.getElementById('bcRecoveryFile').files[0];
+ if(!file||file.size>12000000){status.textContent='Select a supported backup file.';return;}
+ try{
+ const entries=bcValidateBackup(await file.text());
+ if(!confirm('Recover missing business setup and workspace preferences only? Existing saved records will not be replaced.'))return;
+ const count=bcRecoverPreferences(localStorage,entries,wsTools,obValidate);
+ if(count){wsInit();obInit();}
+ status.textContent=count+' missing setup or preference groups recovered. Other saved records were not replaced.';
+ }catch{status.textContent='Recovery failed. Check your saved preferences before retrying.';}
 }
 
 function bcExportBackup(){
