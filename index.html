@@ -238,7 +238,9 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
 }
 @media screen{#home .panel{margin-top:24px}#home .cards{gap:18px}#home .welcome{margin-top:12px}#home .overview-grid .card{padding:18px}}
 </style>
-</head>
+<style>
+@media screen{.bc-tool-library{margin-top:24px;border:1px solid #e0e7ef;border-radius:13px;background:white;padding:18px}.bc-tool-library summary{cursor:pointer;font-weight:700;color:#203248;padding:8px 0}.bc-tool-library[open] summary{margin-bottom:16px}#home .overview-grid .card{min-height:104px}#home .overview-grid .card p{margin-bottom:0}#home .welcome p{margin-top:8px}}
+</style></head>
 <body>
 <div class="layout">
 <aside class="sidebar" id="bcSidebar">
@@ -288,6 +290,28 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
       <h2 id="obWelcome">Welcome to BusinessCheck AI</h2><p id="obSummary"></p><button class="action" id="obStart" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Personalize your workspace</button>
       <p>Your business support centre. Find tools, organize your work and take the next step towards growing your business.</p>
     </div>
+<div class="panel">
+  <h2><img src="bc-insights.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Business Overview</h2>
+  <div class="cards overview-grid">
+    <div class="card">
+      <h3>Total Customers</h3>
+      <p id="overviewCustomers">0</p>
+    </div>
+    <div class="card">
+      <h3>Monthly Revenue</h3>
+      <p id="overviewRevenue">$0.00</p>
+    </div>
+    <div class="card">
+      <h3>Monthly Expenses</h3>
+      <p id="overviewExpenses">$0.00</p>
+    </div>
+    <div class="card">
+  <h3>Estimated Profit</h3>
+  <p id="overviewProfit">$0.00</p>
+</div>
+  </div>
+  <p class="footer">Your figures will update from the information saved in BusinessCheck.</p>
+</div>
     <div class="panel">
   <h2><img src="bc-dashboard.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Quick Actions</h2>
   <div class="quick-actions-grid">
@@ -317,28 +341,6 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
     </button>
 
   </div>
-</div>
-<div class="panel">
-  <h2><img src="bc-insights.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Business Overview</h2>
-  <div class="cards overview-grid">
-    <div class="card">
-      <h3>Total Customers</h3>
-      <p id="overviewCustomers">0</p>
-    </div>
-    <div class="card">
-      <h3>Monthly Revenue</h3>
-      <p id="overviewRevenue">$0.00</p>
-    </div>
-    <div class="card">
-      <h3>Monthly Expenses</h3>
-      <p id="overviewExpenses">$0.00</p>
-    </div>
-    <div class="card">
-  <h3>Estimated Profit</h3>
-  <p id="overviewProfit">$0.00</p>
-</div>
-  </div>
-  <p class="footer">Your figures will update from the information saved in BusinessCheck.</p>
 </div>
 <div class="panel">
   <h2><img src="bc-insights.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Financial Performance</h2>
@@ -373,7 +375,7 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
   </div>
   <p class="footer">Your latest business activities will appear here.</p>
 </div><div class="panel"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button></div>
-    <h2 class="section-title">Your business tools</h2>
+    <details class="bc-tool-library"><summary>Your business tools</summary>
     <div class="cards">
       
 <div class="card"><div class="card-icon"><img src="bc-assistant.webp" alt="" style="width:48px;height:48px;border-radius:6px;object-fit:contain;"></div><h3>AI Assistant</h3><p>Your central place for business questions, ideas and planning.</p><button onclick="showPage('assistant')">Open assistant</button></div>
@@ -390,7 +392,8 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
 <div class="card"><h3>Job Intelligence</h3><p>Estimate materials, labor and job profitability.</p><button onclick="showPage('jobIntelligence')">Open tool</button></div><div class="card"><h3>Social Media Manager</h3><p>Plan content and track marketing results.</p><button onclick="showPage('social')">Open tool</button></div><div class="card"><h3>Training Academy</h3><p>Create training modules and track completion.</p><button onclick="showPage('academy')">Open tool</button></div><div class="card"><div class="card-icon"><img src="bc-settings.webp" alt="" style="width:48px;height:48px;border-radius:6px;object-fit:contain;"></div><h3>Settings</h3><p>View platform information and future options.</p><button onclick="showPage('settings')">Open settings</button></div>
 
     </div>
-  </section>
+  </details>
+</section>
 
 
 
