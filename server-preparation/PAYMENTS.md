@@ -1,0 +1,3 @@
+# Payment integration prerequisites
+
+Use provider-hosted checkout and customer billing portal. No card data enters BusinessCheck. Select provider and verify fees before setting prices. Server selects approved price IDs and verified workspace identity; never trust client price or entitlement. Verify webhook signatures against raw request body, reconcile current provider state, and atomically record event IDs with ledger and entitlement updates. Handle retries, out-of-order events, refunds, disputes and cancellation. Tips use a separate optional checkout and never change entitlements. Test in sandbox before live activation. No provider account, credentials, prices or checkout routes configured yet.
