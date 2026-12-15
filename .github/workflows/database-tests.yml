@@ -1,0 +1,20 @@
+name: Database regression tests
+on:
+  push:
+    paths:
+      - 'database/**'
+      - 'tests/**'
+      - '.github/workflows/database-tests.yml'
+  pull_request:
+    paths:
+      - 'database/**'
+      - 'tests/**'
+permissions:
+  contents: read
+jobs:
+  sqlite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s tests -p 'test_database.py' -v
