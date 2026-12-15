@@ -645,7 +645,7 @@ textarea {min-height:100px;resize:vertical}
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
       <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
-      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Restore is not yet available.</p><button class="action" onclick="bcExportBackup()">Download backup</button><p id="bcBackupStatus" role="status"></p>
+      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
     </div>
   </section>
 
@@ -661,6 +661,26 @@ function bcBackupSnapshot(storage,now){
  for(const key of bcBackupKeys){const value=storage.getItem(key);if(value!==null)records[key]=value;}
  return {format:'businesscheck-local-backup',version:1,createdAt:now,records};
 }
+
+function bcValidateBackup(raw){
+ if(typeof raw!=='string'||raw.length>12000000)throw Error('Backup too large');
+ const b=JSON.parse(raw);
+ if(!b||b.format!=='businesscheck-local-backup'||b.version!==1||!b.records||typeof b.records!=='object'||Array.isArray(b.records))throw Error('Unsupported backup format');
+ const entries=Object.entries(b.records);
+ if(!entries.length||entries.some(([k,v])=>!bcBackupKeys.includes(k)||typeof v!=='string'))throw Error('Unsupported or empty records');
+ return entries;
+}
+async function bcInspectBackup(){
+ const status=document.getElementById('bcRecoveryStatus'),file=document.getElementById('bcRecoveryFile').files[0];
+ if(!file){status.textContent='Select a backup file first.';return;}
+ try{
+ if(file.size>12000000)throw Error('Backup too large');
+ const entries=bcValidateBackup(await file.text());
+ const conflicts=entries.filter(([k])=>localStorage.getItem(k)!==null).length;
+ status.textContent='Backup format recognized: '+entries.length+' saved record groups, '+conflicts+' already present on this device. No records changed. Full record validation and restoration are not yet enabled.';
+ }catch{status.textContent='Backup could not be validated. No records changed.';}
+}
+
 function bcExportBackup(){
  const status=document.getElementById('bcBackupStatus');
  if(!confirm('Download a private backup containing saved business records? Keep the file secure.'))return;
