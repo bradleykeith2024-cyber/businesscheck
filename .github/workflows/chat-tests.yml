@@ -13,4 +13,6 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test tests/*.test.mjs
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: node -e "import('./functions/api/auth-callback.js')"
+      - run: npm test
