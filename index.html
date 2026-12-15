@@ -645,7 +645,7 @@ textarea {min-height:100px;resize:vertical}
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
       <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
-      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p>
+      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Restore is not yet available.</p><button class="action" onclick="bcExportBackup()">Download backup</button><p id="bcBackupStatus" role="status"></p>
     </div>
   </section>
 
@@ -654,6 +654,24 @@ textarea {min-height:100px;resize:vertical}
 </div>
 
 <script>
+
+const bcBackupKeys=['bcSavedChatsV1','bcCustomers','bcMonthlyInsightsV1','bcRevenue','bcExpenses','bcActivities','bcJobMeasurementsV1','bcJobMaterialsV1','bcJobLaborV1','bcJobCostingV1','bcJobActualV1','bcSocialBrandV1','bcSocialLibraryV1','bcCampaignsV1','bcCampaignDraftV1','bcSocialPerformanceV1','bcTrainingV1','bcWorkspaceV1','bcOnboardingV1',...['marketing','replies','planner','advisor','training','creator','scheduler','efficiency'].map(k=>'bcDraftV1:'+k)];
+function bcBackupSnapshot(storage,now){
+ const records=Object.create(null);
+ for(const key of bcBackupKeys){const value=storage.getItem(key);if(value!==null)records[key]=value;}
+ return {format:'businesscheck-local-backup',version:1,createdAt:now,records};
+}
+function bcExportBackup(){
+ const status=document.getElementById('bcBackupStatus');
+ if(!confirm('Download a private backup containing saved business records? Keep the file secure.'))return;
+ try{
+ const snapshot=bcBackupSnapshot(localStorage,new Date().toISOString());
+ const url=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download='businesscheck-backup-'+snapshot.createdAt.slice(0,10)+'.json';document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+ status.textContent='Backup download requested. Keep the file private.';
+ }catch{status.textContent='Backup could not be created. Existing records were not changed.';}
+}
+
 const bcNarrow=window.matchMedia('(max-width:900px)');
 function bcCloseMenu(restoreFocus=false){
   const wasOpen=document.body.classList.contains('bc-menu-open');
