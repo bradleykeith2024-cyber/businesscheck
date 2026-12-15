@@ -238,16 +238,25 @@ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f7f
 <button onclick="showPage('assistant',this)"><img src="bc-assistant.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">AI Assistant</button>
 
   </nav>
-  <div class="nav-label">SPECIALIST TOOLS</div>
+  <div class="nav-label">CUSTOMERS & SALES</div>
   <nav class="nav">
-    <button onclick="showPage('marketing',this)"><img src="bc-marketing.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Marketing</button>
-    <button onclick="showPage('customer',this)"><img src="bc-customer-replies.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Customer Replies</button>
-    <button onclick="showPage('quotes',this)"><img src="bc-quotes.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Quotes & Invoices</button>
-    <button onclick="showPage('planner',this)"><img src="bc-planner.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Planner</button>
-  <button onclick="showPage('customerManager',this)"><img src="bc-customer-manager.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Customer Manager</button>
+<button onclick="showPage('customerManager',this)"><img src="bc-customer-manager.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Customer Manager</button>
+<button onclick="showPage('customer',this)"><img src="bc-customer-replies.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Customer Replies</button>
+<button onclick="showPage('quotes',this)"><img src="bc-quotes.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Quotes & Invoices</button>
+  </nav>
+  <div class="nav-label">MARKETING & GROWTH</div>
+  <nav class="nav">
+<button onclick="showPage('marketing',this)"><img src="bc-marketing.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Marketing</button>
+<button onclick="showPage('social',this)"><img src="bc-social-media.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Social Media Manager</button>
+<button onclick="showPage('planner',this)"><img src="bc-planner.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Planner</button>
+<button onclick="showPage('creator',this)"><img src="bc-business-creator.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Creator</button>
+  </nav>
+  <div class="nav-label">OPERATIONS & FINANCE</div>
+  <nav class="nav">
+<button onclick="showPage('jobIntelligence',this)"><img src="bc-job-intelligence.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Job Intelligence</button>
+<button onclick="showPage('academy',this)"><img src="bc-training-academy.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Training Academy</button>
 <button onclick="showPage('insights',this)"><img src="bc-insights.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Insights</button>
   </nav>
-  <div class="nav-label">ADVANCED TOOLS</div><nav class="nav"><button onclick="showPage('creator',this)"><img src="bc-business-creator.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Creator</button><button onclick="showPage('jobIntelligence',this)"><img src="bc-job-intelligence.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Job Intelligence</button><button onclick="showPage('social',this)"><img src="bc-social-media.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Social Media Manager</button><button onclick="showPage('academy',this)"><img src="bc-training-academy.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Training Academy</button></nav>
   <div class="nav-label">ACCOUNT</div>
   <nav class="nav">
   <button onclick="showPage('settings',this)"><img src="bc-settings.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Settings</button>
@@ -262,8 +271,7 @@ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f7f
     <div class="profile">Business owner</div>
   </div>
 
-  <section id="home"><div class="panel"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button></div>
-    <div class="welcome">
+  <section id="home"><div class="welcome">
       <h2 id="obWelcome">Welcome to BusinessCheck AI</h2><p id="obSummary"></p><button class="action" id="obStart" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Personalize your workspace</button>
       <p>Your business support centre. Find tools, organize your work and take the next step towards growing your business.</p>
     </div>
@@ -351,7 +359,8 @@ body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:#f5f7f
     <p>No recent activity yet.</p>
   </div>
   <p class="footer">Your latest business activities will appear here.</p>
-</div><h2 class="section-title">Your business tools</h2>
+</div><div class="panel"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button></div>
+    <h2 class="section-title">Your business tools</h2>
     <div class="cards">
       
 <div class="card"><div class="card-icon"><img src="bc-assistant.webp" alt="" style="width:48px;height:48px;border-radius:6px;object-fit:contain;"></div><h3>AI Assistant</h3><p>Your central place for business questions, ideas and planning.</p><button onclick="showPage('assistant')">Open assistant</button></div>
