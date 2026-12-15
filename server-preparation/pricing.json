@@ -1,0 +1,16 @@
+{
+  "currency": "USD",
+  "billingInterval": "month",
+  "plans": {
+    "free": {
+      "priceMinor": 0
+    },
+    "paid": {
+      "priceMinor": 1500
+    }
+  },
+  "usageLimits": null,
+  "voluntaryTips": true,
+  "overageCharges": false,
+  "checkoutEnabled": false
+}
