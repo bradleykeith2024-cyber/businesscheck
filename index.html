@@ -645,7 +645,7 @@ textarea {min-height:100px;resize:vertical}
       <p><strong>Version:</strong> Early dashboard prototype</p>
       <p><strong>AI connection:</strong> Password-protected test endpoint</p>
       <p><strong>Customer accounts:</strong> Not yet enabled</p><h3>Business setup</h3><p>Personalize your workspace. This setup is saved on this device, not in a customer account.</p><label for="obName">Business name</label><input id="obName" maxlength="120"><label for="obIndustry">Industry or service</label><input id="obIndustry" maxlength="120"><label for="obStage">Business type</label><select id="obStage"><option value="startup">Starting a business</option><option value="solo">Solo service business</option><option value="crew">Business with employees</option><option value="online">Online service business</option></select><label for="obGoal">Primary business goal</label><textarea id="obGoal" maxlength="500" rows="3"></textarea><label><input type="checkbox" id="obRecommend" style="width:auto"> Apply suggested workspace tools (replaces visibility preferences only)</label><button class="action" onclick="obSave()">Save business setup</button><p id="obStatus" role="status"></p><h3>Customize your workspace</h3><label for="wsPreset">Suggested workspace</label><select id="wsPreset"><option value="all">All tools</option><option value="solo">Solo service business</option><option value="crew">Service business with employees</option><option value="online">Online service business</option><option value="startup">Starting a business</option></select><button class="action" onclick="wsPresetApply()">Apply suggested tools</button><p>Choose optional tools to display in your navigation. Hidden tools retain their data. Preferences are saved on this browser.</p><div id="wsChoices"></div><button class="action" onclick="wsAll(true)">Select all</button><button class="action" onclick="wsAll(false)">Deselect all</button><p id="wsStatus" role="status"></p>
-      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><button class="action" onclick="bcRestoreHistory('finance')">Recover missing financial history</button><button class="action" onclick="bcRestoreHistory('chat')">Recover missing AI conversations</button><button class="action" onclick="bcRestoreJobs()">Recover missing Job Intelligence records</button><button class="action" onclick="bcRestoreBrand()">Recover missing social media brand profile</button><p>Missing setup, preferences, customer records, monthly financial history, AI conversations, Job Intelligence records can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
+      <p><strong>Data storage:</strong> This prototype does not save customer information to a server.</p><h3>Local data backup</h3><p>Export saved BusinessCheck records from this browser. The file may contain confidential customer, financial and chat information. Keep it private. Unsaved inputs are not included. Recovery preview checks which saved records are present without changing your data.</p><button class="action" onclick="bcExportBackup()">Download backup</button><label for="bcRecoveryFile">Inspect a backup file</label><input id="bcRecoveryFile" type="file" accept=".json,application/json"><button class="action" onclick="bcInspectBackup()">Validate backup</button><button class="action" onclick="bcRestorePreferences()">Recover missing business setup and preferences</button><button class="action" onclick="bcRestoreCustomers()">Recover missing customer records</button><button class="action" onclick="bcRestoreHistory('finance')">Recover missing financial history</button><button class="action" onclick="bcRestoreHistory('chat')">Recover missing AI conversations</button><button class="action" onclick="bcRestoreJobs()">Recover missing Job Intelligence records</button><button class="action" onclick="bcRestoreBrand()">Recover missing social media brand profile</button><button class="action" onclick="bcRestoreSocialLibrary()">Recover missing posts and publishing schedules</button><p>Missing setup, preferences, customer records, monthly financial history, AI conversations, Job Intelligence records can be recovered. Other records remain inspection-only.</p><p id="bcRecoveryStatus" role="status"></p><p id="bcBackupStatus" role="status"></p>
     </div>
   </section>
 
@@ -677,7 +677,7 @@ async function bcInspectBackup(){
  if(file.size>12000000)throw Error('Backup too large');
  const entries=bcValidateBackup(await file.text());
  const conflicts=entries.filter(([k])=>localStorage.getItem(k)!==null).length;
- status.textContent='Backup format recognized: '+entries.length+' saved record groups, '+conflicts+' already present on this device. No records changed. Full record validation and restoration are not yet enabled.';
+ status.textContent='Backup format recognized: '+entries.length+' saved record groups, '+conflicts+' already present on this device. No records changed. Use the recovery buttons for supported record groups.';
  }catch{status.textContent='Backup could not be validated. No records changed.';}
 }
 
@@ -855,6 +855,36 @@ async function bcRestoreBrand(){
  localStorage.setItem(key,JSON.stringify(p));smLoad();
  status.textContent='Brand profile recovered.';
  }catch{status.textContent='Brand recovery could not be completed. Check saved profile before retrying.';}
+}
+
+
+function bcValidateSocialLibrary(raw){
+ const a=JSON.parse(raw),seen=new Set(),enums={"smPlatform":["Facebook","Instagram","LinkedIn","TikTok","YouTube Shorts","Google Business Profile","X"],"smType":["Social media post","Promotional post","Educational post","Customer engagement post","Short video script","Caption and hashtags","Seasonal campaign idea"],"slState":["Draft","Approved","Published"]};
+ if(!Array.isArray(a)||a.length>200)throw Error('Invalid library');
+ return a.map(r=>{
+ const keys=['id','title','body','platform','type','state','goal','cta','created','updated'];
+ if(!r||!keys.every(k=>typeof r[k]==='string'&&r[k].length<=100000)||!r.title.trim()||!r.body.trim()||!/^[a-zA-Z0-9_-]{1,128}$/.test(r.id)||seen.has(r.id)||!enums.smPlatform.includes(r.platform)||!enums.smType.includes(r.type)||!enums.slState.includes(r.state)||!['created','updated'].every(k=>Number.isFinite(Date.parse(r[k]))))throw Error('Invalid post');
+ seen.add(r.id);const clean=Object.fromEntries(keys.map(k=>[k,r[k]]));
+ if(r.schedule!==undefined){
+ const d=r.schedule;
+ if(!d||r.state!=='Approved'||typeof d.date!=='string'||typeof d.time!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(d.date)||!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(d.time)||!Number.isFinite(Date.parse(d.date+'T'+d.time))||new Date(d.date+'T00:00:00Z').toISOString().slice(0,10)!==d.date)throw Error('Invalid schedule');
+ clean.schedule={date:d.date,time:d.time};
+ }
+ return clean;
+ });
+}
+async function bcRestoreSocialLibrary(){
+ const status=document.getElementById('bcRecoveryStatus'),file=document.getElementById('bcRecoveryFile').files[0],key='bcSocialLibraryV1';
+ try{
+ if(!file||file.size>12000000)throw Error('Invalid file');
+ const entry=bcValidateBackup(await file.text()).find(([k])=>k===key);
+ if(!entry)throw Error('Missing library');
+ const records=bcValidateSocialLibrary(entry[1]);
+ if(localStorage.getItem(key)!==null){status.textContent='Existing library protected.';return;}
+ if(!confirm('Recover '+records.length+' posts and their schedules? Save all unsaved work before continuing. This reloads the page and does not publish anything.'))return;
+ if(localStorage.getItem(key)!==null)throw Error('Existing library');
+ localStorage.setItem(key,JSON.stringify(records));location.reload();
+ }catch{status.textContent='Library recovery could not be completed. Check existing records before retrying.';}
 }
 
 function bcExportBackup(){
