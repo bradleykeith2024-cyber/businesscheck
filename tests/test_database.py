@@ -48,3 +48,29 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute(q,("w1","r3","2026-12",0,1,1,10,100,8))
         self.assertEqual(self.db.execute("SELECT reserved_cost_micros FROM platform_usage").fetchone(),(5,))
+
+    def test_search_exhaustion_rolls_back(self):
+        q="INSERT INTO guarded_requests VALUES(?,?,?,?,?,?,?,?,?)"
+        self.db.execute(q,("w1","s1","2026-12",1,5,10,1,100,100))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,("w1","s2","2026-12",1,5,10,1,100,100))
+        self.assertEqual(self.db.execute("SELECT ai_requests,search_requests,reserved_cost_micros FROM usage_periods").fetchone(),(1,1,5))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM guarded_requests").fetchone(),(1,))
+
+    def test_workspace_cost_ceiling(self):
+        q="INSERT INTO guarded_requests VALUES(?,?,?,?,?,?,?,?,?)"
+        self.db.execute(q,("w1","c1","2026-12",0,5,10,10,8,100))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,("w1","c2","2026-12",0,4,10,10,8,100))
+        self.assertEqual(self.db.execute("SELECT reserved_cost_micros FROM platform_usage").fetchone(),(5,))
+
+    def test_monthly_allowance_resets(self):
+        q="INSERT INTO guarded_requests VALUES(?,?,?,?,?,?,?,?,?)"
+        self.db.execute(q,("w1","m1","2026-12",0,5,1,0,5,5))
+        self.db.execute(q,("w1","m2","2027-01",0,5,1,0,5,5))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM usage_periods").fetchone(),(2,))
+
+    def test_member_cannot_read_owner_documents(self):
+        self.db.execute("INSERT INTO memberships VALUES('w1','b','member')")
+        q="SELECT d.payload FROM workspace_documents d JOIN memberships m ON m.workspace_id=d.workspace_id WHERE m.account_id=? AND d.workspace_id=? AND d.document_key=? AND m.role IN ('owner','admin')"
+        self.assertIsNone(self.db.execute(q,("b","w1","customers")).fetchone())
