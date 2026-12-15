@@ -251,7 +251,24 @@ body.bc-nav-collapsed .sidebar .nav button img{margin:0!important}
 #bcAIWindowContent #bcChatList{max-height:90px!important}
 @media(max-width:600px){#bcAIWindow{right:8px;width:calc(100vw - 16px)}}
 @media print{#bcAIWindow{display:none!important}}
-</style><style>#home [data-bc-dashboard][hidden]{display:none!important}</style></head>
+</style><style>#home [data-bc-dashboard][hidden]{display:none!important}</style><style>
+@media screen and (max-width:900px){
+.main{padding:18px 16px 96px}
+.bc-dashboard-brand{margin:12px 0!important;font-size:clamp(20px,5vw,28px)!important}
+#home .panel{padding:16px;margin-top:18px}
+#home .cards{gap:12px}
+#home .welcome{padding:18px}
+#home .overview-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+#home .overview-grid .card{padding:12px;min-height:100px}
+#home .overview-grid .card p{font-size:clamp(18px,5vw,28px)}
+#home .quick-actions-grid .action{min-height:48px;white-space:normal}
+#bcFloatingAI{bottom:calc(14px + env(safe-area-inset-bottom,0px));right:14px}
+#bcAIWindow{bottom:calc(74px + env(safe-area-inset-bottom,0px));max-height:calc(100dvh - 100px - env(safe-area-inset-bottom,0px))}
+body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
+}
+@media screen and (max-width:360px){#home .overview-grid{grid-template-columns:1fr}}
+@media screen and (max-width:600px){input,textarea,select{font-size:16px}.bc-tool-library{padding:14px}.bc-ai-window-header button{min-height:44px}}
+</style></head>
 <body>
 <div class="layout">
 <aside class="sidebar" id="bcSidebar">
