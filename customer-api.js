@@ -9,4 +9,6 @@ export async function customerRequest(path,{method='GET',body}={}){
 export const customerSession=()=>customerRequest('session');
 export const customerWorkspaces=()=>customerRequest('workspaces');
 export const customerDocument=(workspace,key)=>customerRequest('documents?'+new URLSearchParams({workspace,key}));
-export const saveCustomerDocument=(workspace,key,payload,revision)=>customerRequest('documents',{method:revision===0?'POST':'PUT',body:{workspace,key,payload,revision}});
+export const saveCustomerDocument=(workspace,key,payload,revision)=>customerRequest('documents?'+new URLSearchParams({workspace,key}),{method:revision===0?'POST':'PUT',body:{payload,revision}});
+
+export const customerLogout=()=>customerRequest('logout',{method:'POST'});
