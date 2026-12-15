@@ -1,4 +1,13 @@
+// AI conversations may contain private business information. Never cache responses.
 export async function onRequestPost(context) {
+  const response = await handleChat(context);
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
+  return new Response(response.body, {status: response.status, headers});
+}
+
+async function handleChat(context) {
   const { request, env } = context;
 
   try {
