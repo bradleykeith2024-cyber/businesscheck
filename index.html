@@ -245,7 +245,7 @@ textarea {min-height:100px;resize:vertical}
     <div class="profile">Business owner</div>
   </div>
 
-  <section id="home"><div class="panel"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social')">Open Social Media Manager</button></div>
+  <section id="home"><div class="panel"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button></div>
     <div class="welcome">
       <h2>Welcome to BusinessCheck AI</h2>
       <p>Your business support centre. Find tools, organize your work and take the next step towards growing your business.</p>
@@ -693,7 +693,7 @@ page==='insights'?'Business Insights':page==='creator'?'Business Creator':page==
   document.querySelectorAll('.nav button').forEach(b=>b.classList.remove('active'));
   if(button) button.classList.add('active');
   else document.querySelectorAll('.nav button').forEach(b=>{
-    if(b.getAttribute('onclick').includes("'"+page+"'")) b.classList.add('active');
+    if((b.getAttribute('onclick')||'').includes("'"+page+"'")) b.classList.add('active');
   });
   const menuWasOpen=document.body.classList.contains("bc-menu-open");
   bcCloseMenu();
