@@ -1,0 +1,83 @@
+import {customerRequest} from './customer-api.js';
+const statuses=['new','contacted','quoted','won','closed'];
+const labels={new:'New',contacted:'Contacted',quoted:'Quoted',won:'Won',closed:'Closed'};
+export function mountWebsiteLeads(root,workspace){
+ const el=(tag,text)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;return node;};
+ const button=text=>{const b=el('button',text);b.type='button';return b;};
+ const field=(title,input)=>{const l=el('label',title);l.style.display='block';l.style.margin='10px 0';input.style.display='block';input.style.width='100%';input.style.boxSizing='border-box';l.append(input);return l;};
+ const api=(query={},options)=>customerRequest('website-leads?'+new URLSearchParams({workspace,...query}),options);
+ const pagePanel=el('details'),inboxPanel=el('details'),form=el('form'),pageNotice=el('p'),inboxNotice=el('p'),publicLink=el('a'),refreshPage=button('Reload saved settings'),save=el('button','Save quote page');
+ pagePanel.append(el('summary','Quote page settings'));inboxPanel.append(el('summary','Private lead inbox'));pageNotice.setAttribute('role','status');inboxNotice.setAttribute('role','status');
+ const defs=[['slug','Page address (lowercase letters, numbers and hyphens)','text',80],['businessName','Public business name','text',120],['serviceSummary','Services offered','textarea',500],['serviceArea','Service area','text',160],['phone','Public phone (optional)','tel',30],['trustStatement','Verified credibility statement (optional)','textarea',300],['privacyUrl','Public HTTPS privacy policy URL','url',500]];
+ const inputs={};
+ for(const [key,title,type,max] of defs){const input=el(type==='textarea'?'textarea':'input');if(type!=='textarea')input.type=type;else input.rows=3;input.maxLength=max;input.required=['slug','businessName'].includes(key);input.autocomplete='off';if(key==='slug'){input.minLength=3;input.pattern='[a-z0-9][a-z0-9\\-]{1,78}[a-z0-9]';}inputs[key]=input;form.append(field(title,input));}
+ const enabled=el('input');enabled.type='checkbox';const enabledLabel=el('label');enabledLabel.append(enabled,document.createTextNode(' Publish this page and accept quote requests'));
+ save.type='submit';publicLink.hidden=true;publicLink.target='_blank';publicLink.rel='noopener noreferrer';form.append(enabledLabel,el('p','Only enter information you want to make public. Use truthful claims and a privacy policy that covers this form. Publishing is optional.'),save);
+ pagePanel.append(el('p','Create a shareable, mobile-friendly quote page. Your private profile is not published automatically.'),refreshPage,form,pageNotice,publicLink);
+ const filter=el('select');filter.setAttribute('aria-label','Filter leads by status');filter.add(new Option('All statuses',''));for(const s of statuses)filter.add(new Option(labels[s],s));
+ const refresh=button('Refresh leads'),list=el('div');
+ inboxPanel.append(el('p','Requests are private to this workspace. Contact leads only about their requested service unless they separately consent to marketing.'),field('Lead status',filter),refresh,inboxNotice,list);
+ root.replaceChildren(el('h2','Website leads'),pagePanel,inboxPanel);
+ let revision=0,ready=false,pageBusy=false,publicEnabled=false,pageLoaded=false,inboxLoaded=false,inboxTicket=0,inboxBusy=false,dirty=false;
+ const live=()=>root.isConnected;
+ function controls(){for(const input of Object.values(inputs))input.disabled=!ready||pageBusy;enabled.disabled=!ready||pageBusy||!publicEnabled;save.disabled=!ready||pageBusy;refreshPage.disabled=pageBusy;}
+ function link(page){publicLink.hidden=true;publicLink.removeAttribute('href');if(publicEnabled&&page?.enabled&&/^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$/.test(page.slug)){publicLink.href='/quote/'+page.slug;publicLink.textContent='Open published quote page';publicLink.hidden=false;}}
+ function pageError(error){return error.status===409?'Settings changed elsewhere or this page address is taken. Reload before editing again.':error.status===503?'Quote page service is not configured or is temporarily unavailable.':'Unable to load or save quote page settings.';}
+ async function loadPage(){
+  if(pageBusy)return;if(dirty&&!confirm('Discard unsaved quote page changes?'))return;
+  pageBusy=true;ready=false;controls();pageNotice.textContent='Loading saved settings…';link(null);
+  try{const data=await api({view:'page'});if(!live())return;
+   const p=data.page;publicEnabled=data.publicIntakeEnabled===true;revision=p?.revision??0;
+   const keys={slug:'slug',businessName:'business_name',serviceSummary:'service_summary',serviceArea:'service_area',phone:'phone',trustStatement:'trust_statement',privacyUrl:'privacy_url'};
+   for(const [key,col] of Object.entries(keys))inputs[key].value=typeof p?.[col]==='string'?p[col]:'';
+   enabled.checked=p?.enabled===1;inputs.privacyUrl.required=enabled.checked;ready=true;dirty=false;pageLoaded=true;link(p);
+   pageNotice.textContent=publicEnabled?'Ready. Saving does not publish unless you opt in.':'Public intake is disabled by the platform. You can save an unpublished draft.';
+  }catch(error){if(live())pageNotice.textContent=pageError(error);}finally{pageBusy=false;if(live())controls();}
+ }
+ form.addEventListener('input',()=>{dirty=true;inputs.privacyUrl.required=enabled.checked;});
+ form.onsubmit=async event=>{
+  event.preventDefault();if(!ready||pageBusy)return;
+  const body={revision,enabled:enabled.checked};for(const [key,input] of Object.entries(inputs))body[key]=input.value.trim();
+  if(body.enabled&&!publicEnabled){pageNotice.textContent='Public intake is disabled. Uncheck publishing to save a draft.';return;}
+  if(body.enabled&&!confirm('Publish these details publicly and accept quote requests?'))return;
+  pageBusy=true;controls();pageNotice.textContent='Saving…';
+  try{const result=await api({}, {method:'PUT',body});if(!live())return;revision=result.revision;dirty=false;link({slug:body.slug,enabled:body.enabled});pageNotice.textContent=body.enabled?'Saved and published. Test your public page before sharing.':'Saved as unpublished.';}
+  catch(error){if(live()){pageNotice.textContent=pageError(error);if(error.status===409){ready=false;dirty=false;link(null);}}}
+  finally{pageBusy=false;if(live())controls();}
+ };
+ refreshPage.onclick=loadPage;pagePanel.ontoggle=()=>{if(pagePanel.open&&!pageLoaded&&!pageBusy)void loadPage();};
+ function renderLeads(data,ticket){
+  list.replaceChildren();
+  if(!Array.isArray(data.leads))throw Error('Invalid inbox response');
+  inboxNotice.textContent=data.truncated?'Showing the latest 200 matching leads. Refine the status filter to view other leads.':data.leads.length+' matching lead(s).';
+  if(!data.leads.length){list.append(el('p','No matching quote requests yet.'));return;}
+  for(const lead of data.leads){
+   const card=el('article');card.style.cssText='border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin:10px 0;overflow-wrap:anywhere;';
+   const heading=el('h3',String(lead.name??''));const desc=el('p',String(lead.service_request??''));desc.style.whiteSpace='pre-wrap';
+   const date=new Date(Number(lead.created_at)*1000);
+   card.append(heading,el('p','Received: '+(Number.isFinite(date.getTime())?date.toLocaleString():'Unknown')),desc,el('p','Preferred contact: '+(lead.preferred_contact==='email'?'Email':'Phone')));
+   if(/^\+[1-9]\d{6,14}$/.test(lead.phone??'')){const a=el('a',lead.phone);a.href='tel:'+lead.phone;card.append(a,el('p'));}
+   if(typeof lead.email==='string'&&lead.email){card.append(el('p','Email: '+lead.email));}
+   const status=el('select');status.setAttribute('aria-label','Status for '+String(lead.name??'lead'));for(const s of statuses)status.add(new Option(labels[s],s));status.value=lead.status;
+   const update=button('Save status'),remove=button('Delete lead'),notice=el('p');notice.setAttribute('role','status');let busy=false;
+   async function mutate(method,body){
+    if(busy||inboxBusy||ticket!==inboxTicket||!live())return;
+    busy=true;inboxBusy=true;filter.disabled=refresh.disabled=true;status.disabled=update.disabled=remove.disabled=true;notice.textContent='Saving…';
+    try{await api({id:lead.id,...(method==='DELETE'?{revision:lead.revision}:{})},{method,body});if(live()&&ticket===inboxTicket)notice.textContent='Saved.';}
+    catch(error){if(live()&&ticket===inboxTicket)inboxNotice.textContent=error.status===409?'Lead changed elsewhere. Reloading is required.':'Could not save lead changes.';return;}
+    finally{busy=false;inboxBusy=false;if(live()&&ticket===inboxTicket){filter.disabled=refresh.disabled=false;status.disabled=update.disabled=remove.disabled=false;}}
+    if(live()&&ticket===inboxTicket)void loadInbox();
+   }
+   update.onclick=()=>{if(statuses.includes(status.value))void mutate('PATCH',{status:status.value,revision:lead.revision});};
+   remove.onclick=()=>{if(!busy&&!inboxBusy&&confirm('Permanently delete this lead and its contact information?'))void mutate('DELETE');};
+   card.append(field('Lead status',status),update,remove,notice);list.append(card);
+  }
+ }
+ async function loadInbox(){
+  if(inboxBusy)return;const ticket=++inboxTicket;inboxBusy=true;filter.disabled=refresh.disabled=true;list.replaceChildren();inboxNotice.textContent='Loading private leads…';
+  try{const data=await api({view:'inbox',status:filter.value});if(!live()||ticket!==inboxTicket)return;renderLeads(data,ticket);inboxLoaded=true;}
+  catch{if(live()&&ticket===inboxTicket)inboxNotice.textContent='Unable to load leads. Verify the service is configured and refresh.';}
+  finally{inboxBusy=false;if(live()&&ticket===inboxTicket)filter.disabled=refresh.disabled=false;}
+ }
+ refresh.onclick=loadInbox;filter.onchange=loadInbox;inboxPanel.ontoggle=()=>{if(inboxPanel.open&&!inboxLoaded&&!inboxBusy)void loadInbox();};controls();
+}
