@@ -1,0 +1,42 @@
+import {customerRequest} from './customer-api.js';
+export function mountLeadAutomation(root,workspace){
+ const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
+ const button=text=>{const b=el('button',text);b.type='button';return b;};
+ const heading=el('h2','Notifications & CRM sync'),summary=el('p','Loading lead activity…'),notice=el('p'),toggle=button('Enable CRM sync'),refresh=button('Refresh activity'),desktop=button('Enable desktop alerts');
+ summary.setAttribute('role','status');notice.setAttribute('role','status');toggle.disabled=true;
+ root.replaceChildren(heading,summary,toggle,refresh,desktop,notice,el('p','Checks every 60 seconds while this workspace is open and visible. CRM sync is optional and imports open website leads as prospective customers without overwriting existing records. No emails or texts are sent. Desktop alerts, if supported, contain counts only.'));
+ let enabled=false,ready=false,busy=false,stopped=false,last=null,desktopEnabled=false,timer;
+ const api=(action)=>customerRequest('lead-automation?'+new URLSearchParams({workspace,...(action?{action}:{})}),action?{method:'POST'}:undefined);
+ function controls(){toggle.disabled=busy||!ready;refresh.disabled=busy;toggle.textContent=enabled?'Disable CRM sync':'Enable CRM sync';}
+ function notify(data){
+  if(!desktopEnabled||!last||typeof Notification==='undefined'||Notification.permission!=='granted')return;
+  if(data.newCount>last.newCount||data.dueCount>last.dueCount){
+   try{new Notification('BusinessCheck AI',{body:data.newCount+' new lead(s) and '+data.dueCount+' other follow-up(s) due.'});}catch{notice.textContent='Desktop alerts are unavailable on this device. In-app notifications remain available.';}
+  }
+ }
+ async function run(action){
+  if(busy||stopped||!root.isConnected)return;busy=true;controls();
+  try{
+   if(action){const result=await api(action);if(stopped||!root.isConnected)return;enabled=result.enabled;}
+   const data=await api();if(stopped||!root.isConnected)return;
+   enabled=data.enabled===true;ready=true;summary.textContent=data.newCount+' new lead(s) · '+data.dueCount+' other follow-up(s) due';notify(data);last=data;
+   if(enabled){
+    const result=await api('sync');if(stopped||!root.isConnected)return;
+    enabled=result.enabled===true;
+    if(result.added){root.dispatchEvent(new CustomEvent('bc:customers-synced',{bubbles:true,detail:{workspace}}));}
+    notice.textContent=result.paused?'CRM sync paused at a storage limit. Review customer records.':result.added||result.matched?'CRM sync: '+result.added+' added, '+result.matched+' matched existing customers.':'CRM sync enabled. No new unmatched leads.';
+   }else notice.textContent='CRM sync is disabled. Lead notifications remain available.';
+  }catch(error){if(!stopped&&root.isConnected)notice.textContent=error.status===409?'Customer records changed during sync. Will retry on the next check.':'Lead automation is unavailable. Check configuration or refresh.';}
+  finally{busy=false;if(!stopped&&root.isConnected)controls();}
+ }
+ toggle.onclick=()=>{if(!ready||busy)return;if(!enabled&&!confirm('Automatically import open website leads into this workspace CRM? Existing customer records will not be overwritten.'))return;void run(enabled?'disable':'enable');};
+ refresh.onclick=()=>void run();
+ if(typeof Notification==='undefined')desktop.hidden=true;
+ desktop.onclick=async()=>{
+  if(desktopEnabled){desktopEnabled=false;desktop.textContent='Enable desktop alerts';return;}
+  try{if(await Notification.requestPermission()!=='granted'){notice.textContent='Desktop permission was not granted.';return;}if(stopped||!root.isConnected)return;desktopEnabled=true;desktop.textContent='Disable desktop alerts';notice.textContent='Desktop alerts enabled for this open workspace.';}catch{notice.textContent='Desktop alerts not supported here.';}
+ };
+ const tick=()=>{if(!root.isConnected){stop();return;}if(document.visibilityState==='visible')void run();};
+ function stop(){stopped=true;clearInterval(timer);document.removeEventListener('visibilitychange',tick);}
+ timer=setInterval(tick,60000);document.addEventListener('visibilitychange',tick);void run();return stop;
+}
