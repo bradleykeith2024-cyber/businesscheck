@@ -1,0 +1,61 @@
+import {customerRequest} from './customer-api.js';
+
+export function mountJobManager(root,workspace,role){
+ const manager=['owner','admin'].includes(role),owner=role==='owner';
+ const el=(tag,label)=>{const n=document.createElement(tag);if(label!==undefined)n.textContent=label;return n;};
+ const route=params=>'jobs?'+new URLSearchParams({workspace,...params});
+ const refresh=el('button','Refresh schedule'),status=el('p'),list=el('div'),form=el('form'),title=el('input'),date=el('input'),location=el('input'),instructions=el('textarea'),assignee=el('select'),save=el('button','Schedule job'),month=el('input');
+ refresh.type='button';save.type='submit';status.setAttribute('role','status');
+ title.required=true;title.maxLength=160;date.type='date';date.required=true;location.maxLength=300;instructions.maxLength=2000;instructions.rows=3;month.type='month';
+ const field=(label,input)=>{const wrapper=el('label',label+' ');wrapper.style.display='block';wrapper.append(input);return wrapper;};
+ assignee.add(new Option('Unassigned',''));
+ form.append(field('Job title',title),field('Scheduled date',date),field('Job location',location),field('Employee instructions',instructions));
+ if(owner)form.append(field('Assign to',assignee));
+ form.append(save);
+ root.replaceChildren(el('h2',manager?'Job scheduling':'My assigned jobs'),el('p',manager?'Schedule work and track job progress. Keep confidential financial details out of employee instructions.':'View your assignments and mark work started or completed.'),...(manager?[form]:[]),field('Filter month (optional)',month),refresh,status,list);
+ let busy=false,records=[],people=new Map(),truncated=false;
+ function setBusy(value){busy=value;refresh.disabled=save.disabled=month.disabled=title.disabled=date.disabled=location.disabled=instructions.disabled=assignee.disabled=value;for(const b of list.querySelectorAll('button'))b.disabled=value;}
+ function render(){
+  list.replaceChildren();
+  const visible=records.filter(job=>!month.value||job.scheduled_date.startsWith(month.value+'-')).sort((a,b)=>a.scheduled_date.localeCompare(b.scheduled_date)||a.title.localeCompare(b.title));
+  for(const job of visible){
+   const article=el('article'),heading=el('h3',job.title),details=el('p',job.scheduled_date+' · '+job.status.replaceAll('_',' '));
+   article.style.border='1px solid #dce6ef';article.style.borderRadius='10px';article.style.padding='12px';article.style.margin='10px 0';
+   article.append(heading,details);
+   if(job.location)article.append(el('p','Location: '+job.location));
+   if(job.instructions){const note=el('p',job.instructions);note.style.whiteSpace='pre-wrap';article.append(note);}
+   if(manager)article.append(el('p','Assigned: '+(job.assigned_account_id?(people.get(job.assigned_account_id)||'Team member'):'Unassigned')));
+   const actions=manager?['scheduled','in_progress','completed','cancelled'].filter(s=>s!==job.status):job.status==='scheduled'?['in_progress']:job.status==='in_progress'?['completed']:[];
+   for(const next of actions){
+    const labels={scheduled:'Mark scheduled',in_progress:'Start job',completed:'Complete job',cancelled:'Cancel job'};
+    const b=el('button',labels[next]);b.type='button';b.setAttribute('aria-label',labels[next]+' — '+job.title);
+    b.onclick=()=>void update(job,next);article.append(b);
+   }
+   list.append(article);
+  }
+  status.textContent=(visible.length?visible.length+' job(s) shown.':'No jobs in this view.')+(truncated?' Only the latest 200 jobs were loaded.':'');
+ }
+ async function load(){
+  records=[];people=new Map();list.replaceChildren();assignee.replaceChildren(new Option('Unassigned',''));
+  const result=await customerRequest(route({}));
+  if(!Array.isArray(result.jobs))throw Error('Invalid jobs');
+  records=result.jobs;truncated=result.truncated===true;
+  if(owner){
+   try{const team=await customerRequest('team?'+new URLSearchParams({workspace}));for(const m of team.members){people.set(m.id,m.email);assignee.add(new Option(m.email+' ('+m.role+')',m.id));}}
+   catch{status.textContent='Team roster unavailable. Jobs may still be scheduled unassigned.';}
+  }
+  render();
+ }
+ async function perform(action){
+  if(busy)return;setBusy(true);status.textContent='Updating schedule…';
+  try{if(action)await action();await load();}
+  catch{records=[];list.replaceChildren();status.textContent='Unable to confirm job operation. Refresh before retrying.';}
+  finally{setBusy(false);}
+ }
+ async function update(job,next){
+  if(busy||!window.confirm('Change '+job.title+' to '+next.replaceAll('_',' ')+'?'))return;
+  await perform(()=>customerRequest(route({id:job.id,revision:String(job.revision),status:next}),{method:'PATCH'}));
+ }
+ form.onsubmit=e=>{e.preventDefault();if(!manager||busy||!form.reportValidity())return;void perform(async()=>{await customerRequest(route({}),{method:'POST',body:{title:title.value.trim(),scheduled_date:date.value,location:location.value.trim(),instructions:instructions.value.trim(),assigned_account_id:owner?assignee.value||null:null}});form.reset();});};
+ month.onchange=()=>{if(!busy)render();};refresh.onclick=()=>void perform();void perform();
+}
