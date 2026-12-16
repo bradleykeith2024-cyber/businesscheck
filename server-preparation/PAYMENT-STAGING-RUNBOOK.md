@@ -7,8 +7,9 @@ Status: repository implementation only. No external services have been configure
 - Create a separate Cloudflare Pages staging project connected to this repository. Do not turn payment flags on at businesscheck.pages.dev.
 - Choose a staging *.pages.dev hostname (the examples below use businesscheck-staging.pages.dev; availability is unverified).
 - Create a dedicated staging D1 database. Apply every numbered migration in database/ in ascending order, recording versions. Never copy production customer records.
-- Bind the staging database as DB for login and the application. Bind the same *staging* database as PAYMENT_SANDBOX_DB for the sandbox payment APIs, using the separate binding name. Never bind a production database to this project. The runtime object comparison is only a fail-closed guard, not proof of physical database isolation. If the platform presents both bindings as the same object, the current API will refuse activation; resolve the binding design before testing.
-- Confirm both bindings refer to the intended isolated database and that the auth callback writes sessions visible to the payment API. Do not manually fabricate browser session cookies or reuse production sessions.
+- Bind only the dedicated staging database as DB, for both login and payments. Do not configure PAYMENT_SANDBOX_DB.
+- Verify the database ID in the Cloudflare console before provisioning the marker. Only in the isolated staging database, execute: INSERT INTO payment_sandbox_environment (id,origin,purpose) VALUES (1,'https://businesscheck-staging.pages.dev','isolated_test_only'); Replace the example origin with the exact staging origin. The migration leaves this table empty by default. Never insert the marker in production. The marker and origin are defense in depth, not proof of physical isolation.
+- Confirm staging login creates sessions in this same database. Never reuse production sessions or customer data.
 
 ## 2. Identity and environment
 
