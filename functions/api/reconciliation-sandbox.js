@@ -1,3 +1,4 @@
+import {recoverExpiredCheckout} from '../../server-preparation/checkout-expiry-recovery.js';
 import {inspectCheckout} from '../../server-preparation/stripe-checkout-inspection.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
@@ -40,4 +41,30 @@ export async function onRequestGet({request,env}){
   }
   return reply({testMode:true,readOnly:true,observedAt:now,queues,providerStateVerified:false});
  }catch{return reply({error:'Reconciliation unavailable.'},503);}
+}
+
+export async function onRequestPost({request,env}){
+ const origin=new URL(request.url).origin;
+ if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||env.PAYMENT_SANDBOX_INSPECTION_ENABLED!=='true'||env.PAYMENT_SANDBOX_RECOVERY_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||origin==='https://businesscheck.pages.dev'||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin)||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return reply({error:'Recovery unavailable.'},503);
+ if(request.headers.get('Origin')!==origin)return reply({error:'Origin denied.'},403);
+ try{
+  const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();
+  if(marker?.origin!==origin)return reply({error:'Recovery unavailable.'},503);
+  const now=Math.floor(Date.now()/1000),account=await authenticatedAccount(env.DB,request,now);
+  if(!account)return reply({error:'Unauthorized.'},401);
+  let admins;try{admins=JSON.parse(env.PAYMENT_SANDBOX_ADMIN_ACCOUNTS||'[]');}catch{return reply({error:'Forbidden.'},403);}
+  if(!Array.isArray(admins)||!admins.every(valid)||!admins.includes(account)||env.PAYMENT_SANDBOX_ADMIN_ENABLED!=='true')return reply({error:'Forbidden.'},403);
+  let body;
+  try{
+   if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type')||'')||!request.body)throw Error('Invalid body');
+   const reader=request.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});let bytes=0,s='';
+   try{while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>2048){await reader.cancel();throw Error('Too large');}s+=decoder.decode(value,{stream:true});}body=JSON.parse(s+decoder.decode());}finally{reader.releaseLock();}
+  }catch{return reply({error:'Invalid request.'},400);}
+  if(body?.action!=='recover_expired'||!['subscription','tip'].includes(body.kind)||!valid(body.attemptId)||body.confirm!==true)return reply({error:'Explicit recovery confirmation required.'},400);
+  try{
+   const r=await recoverExpiredCheckout({db:env.DB,kind:body.kind,attemptId:body.attemptId,actor:account,secret:env.STRIPE_TEST_SECRET,now});
+   if(!r.recovered)return reply({error:'Recovery requires individual review.'},409);
+   return reply({testMode:true,recovered:true,charged:false,entitlementsChanged:false});
+  }catch{return reply({error:'Recovery not recorded; refresh and review.'},409);}
+ }catch{return reply({error:'Recovery unavailable.'},503);}
 }
