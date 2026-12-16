@@ -55,3 +55,26 @@ export function estimateJob(input){
  const profitCents=revenueCents-totalCostCents;
  return {measurements,crewSize:crew,elapsedHours,paidWorkerHours,productiveWorkerHours,materials,laborCents,materialCents,otherCents,totalCostCents,revenueCents,profitCents,marginPercent:revenueCents?profitCents/revenueCents*100:null};
 }
+
+export function compareCrews(input,maxCrew,targetHours=null){
+ number(maxCrew,'maximum crew size',1,100);
+ if(!Number.isInteger(maxCrew))throw Error('Maximum crew size must be a whole number');
+ if(targetHours!==null)number(targetHours,'target duration',0.001,1e9);
+ const scenarios=Array.from({length:maxCrew},(_,i)=>{
+  const e=estimateJob({...input,crewSize:i+1});
+  return {crewSize:e.crewSize,elapsedHours:e.elapsedHours,paidWorkerHours:e.paidWorkerHours,laborCents:e.laborCents,totalCostCents:e.totalCostCents,profitCents:e.profitCents,meetsTarget:targetHours===null?null:e.elapsedHours<=targetHours};
+ });
+ const eligible=targetHours===null?scenarios:scenarios.filter(s=>s.meetsTarget);
+ const lowestCost=eligible.reduce((best,s)=>!best||s.totalCostCents<best.totalCostCents||(s.totalCostCents===best.totalCostCents&&s.crewSize<best.crewSize)?s:best,null);
+ return {scenarios,lowestCost,targetHours};
+}
+export function priceForMargin(totalCostCents,targetMarginPercent){
+ if(!Number.isSafeInteger(totalCostCents)||totalCostCents<0)throw Error('Invalid total cost');
+ number(targetMarginPercent,'target margin',0,99.99);
+ // Use basis points and integer ceiling to guarantee the requested margin.
+ const bp=Math.round(targetMarginPercent*100);
+ if(Math.abs(bp/100-targetMarginPercent)>1e-9)throw Error('Use at most two decimal places for margin');
+ const divisor=BigInt(10000-bp),price=(BigInt(totalCostCents)*10000n+divisor-1n)/divisor;
+ if(price>BigInt(Number.MAX_SAFE_INTEGER))throw Error('Price exceeds supported range');
+ return {priceCents:Number(price),profitCents:Number(price)-totalCostCents,marginPercent:price===0n?null:(Number(price)-totalCostCents)/Number(price)*100};
+}
