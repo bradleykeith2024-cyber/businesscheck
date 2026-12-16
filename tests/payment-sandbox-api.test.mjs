@@ -276,3 +276,31 @@ test('dispute event cannot create observation for unknown or mismatched provider
  assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_dispute_observations').get().n,0);
  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
 });
+
+test('administrator checkout inspection verifies stored test session without releasing reservation',async t=>{
+ const {sql,now,reconciliation}=await fixture(t);
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('inspect1','w1','a','professional','price_test',1500,'open','cs_test_inspect',?,?)").run(now-120,now-120);
+ const base={id:'cs_test_inspect',object:'checkout.session',livemode:false,mode:'subscription',metadata:{purpose:'subscription',checkout_id:'inspect1',workspace_id:'w1'},client_reference_id:'inspect1',amount_total:1500,currency:'usd',status:'expired',payment_status:'unpaid',expires_at:now-10,subscription:null,payment_intent:null};
+ let snapshot=base,reads=0;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{reads++;assert.ok(url.endsWith('/checkout/sessions/cs_test_inspect'));assert.equal(options.method,'GET');return Response.json(snapshot);});
+ const query='?kind=subscription&attempt=inspect1',override={PAYMENT_SANDBOX_INSPECTION_ENABLED:'true'};
+ assert.equal((await reconciliation({query})).status,503);
+ assert.equal((await reconciliation({query,override,account:'a'})).status,403);
+ assert.equal(reads,0);
+ const r=await reconciliation({query,override});assert.equal(r.status,200);
+ const d=await r.json();assert.equal(d.inspection.assessment,'expired_unpaid_observed');assert.equal(d.inspection.readOnly,true);
+ assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'open');
+ snapshot={...base,metadata:{...base.metadata,workspace_id:'w2'}};
+ assert.equal((await (await reconciliation({query,override})).json()).inspection.providerVerified,false);
+ snapshot={...base,status:'complete',payment_status:'paid',subscription:'sub_paid'};
+ assert.equal((await (await reconciliation({query,override})).json()).inspection.assessment,'paid_reconciliation_required');
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+});
+test('inspection never searches Stripe by guessing an unknown checkout session',async t=>{
+ const {sql,now,reconciliation}=await fixture(t);
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,created_at,updated_at) VALUES('unknown1','w1','a','professional','price_test',1500,'uncertain',?,?)").run(now-120,now-120);
+ t.mock.method(globalThis,'fetch',async()=>assert.fail('Unexpected provider lookup'));
+ const r=await reconciliation({query:'?kind=subscription&attempt=unknown1',override:{PAYMENT_SANDBOX_INSPECTION_ENABLED:'true'}});
+ assert.equal(r.status,200);assert.equal((await r.json()).inspection.assessment,'manual_review_missing_session');
+ assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
+});
