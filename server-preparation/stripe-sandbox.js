@@ -1,10 +1,12 @@
+import {sandboxReturnUrl} from './stripe-return-url.js';
 // Sandbox-only Stripe Checkout adapter. No live keys or browser credentials.
 // API reference: https://docs.stripe.com/api/checkout/sessions/create?api-version=2025-08-27.basil
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 const root='https://api.stripe.com/v1/';
-const returnUrl='https://businesscheck.pages.dev/membership-management-preview.html';
-export function createStripeSandbox({secret,enabled,fetcher=fetch}){
+
+export function createStripeSandbox({secret,enabled,origin,fetcher=fetch}){
  if(enabled!==true||typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)||typeof fetcher!=='function')throw Error('Stripe sandbox unavailable');
+ const returnUrl=sandboxReturnUrl(origin);
  async function request(path,body,key){
   const response=await fetcher(root+path,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil',...(body?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},...(body?{body:body.toString()}:{}),signal:AbortSignal.timeout(10000)});
   if(!response.ok)throw Error('Stripe sandbox request requires reconciliation');
