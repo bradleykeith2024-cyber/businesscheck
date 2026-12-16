@@ -1,11 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile} from 'node:fs/promises';
-const encode=s=>'data:text/javascript;base64,'+Buffer.from(s).toString('base64');
-async function source(path){return readFile(new URL(path,import.meta.url),'utf8');}
-const sessions=encode(await source('../server-preparation/sessions.js'));
-const access=encode(await source('../server-preparation/workspace-access.js'));
-const api=await import(encode((await source('../functions/api/documents.js')).replace('../../server-preparation/sessions.js',sessions).replace('../../server-preparation/workspace-access.js',access)));
+import * as api from '../functions/api/documents.js';
 const url='https://example.com/api/documents?workspace=w&key=customers';
 function env(changes=1,doc={payload:'[]',revision:1}){
  return {CUSTOMER_AUTH_ENABLED:'true',DB:{prepare(sql){return {bind(...args){return {first:async()=>sql.includes('account_sessions')?{account_id:'a'}:doc,run:async()=>({meta:{changes}})};}};}}};
@@ -22,3 +17,25 @@ test('update revision',async()=>{const r=await api.onRequestPut({request:req('PU
 test('stale update rejected',async()=>assert.equal((await api.onRequestPut({request:req('PUT',{payload:[],revision:1}),env:env(0)})).status,409));
 test('cross-origin update rejected',async()=>assert.equal((await api.onRequestPut({request:req('PUT',{payload:[],revision:1},{Origin:'https://other.example'}),env:env()})).status,403));
 test('invalid create revision',async()=>assert.equal((await api.onRequestPost({request:req('POST',{payload:[],revision:1}),env:env()})).status,400));
+
+test('invalid financial and expense payloads rejected on creation and update',async()=>{
+ for(const key of ['drafts','performance']){
+  const target=url.replace('customers',key);
+  for(const [method,revision,handler] of [['POST',0,api.onRequestPost],['PUT',1,api.onRequestPut]]){
+   const response=await handler({request:req(method,{payload:[],revision},{},target),env:env()});
+   assert.equal(response.status,400);
+  }
+ }
+});
+test('empty valid financial documents accepted',async()=>{
+ for(const key of ['drafts','performance']){
+  const response=await api.onRequestPost({request:req('POST',{payload:{},revision:0},{},url.replace('customers',key)),env:env()});
+  assert.equal(response.status,201);
+ }
+});
+test('missing or ambiguous session cannot read or write',async()=>{
+ for(const cookie of ['', '__Host-bc_session='+'a'.repeat(64)+'; __Host-bc_session='+'b'.repeat(64)]){
+  assert.equal((await api.onRequestGet({request:req('GET',undefined,{Cookie:cookie}),env:env()})).status,401);
+  assert.equal((await api.onRequestPost({request:req('POST',{payload:[],revision:0},{Cookie:cookie}),env:env()})).status,401);
+ }
+});
