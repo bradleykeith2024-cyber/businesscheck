@@ -218,3 +218,68 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self._record_renewal()
         self.assertEqual(self.db.execute("SELECT count(*) FROM subscription_renewals").fetchone(),(0,))
+
+    def _approve_refund(self, review='review1', payment='pay1', requested=130, approved=140, workspace='w1'):
+        self.db.execute("INSERT INTO refund_reviews(id,workspace_id,provider_payment_id,reason_category) VALUES(?,?,?,'satisfaction')",(review,workspace,payment))
+        self.db.execute("INSERT INTO satisfaction_refund_approvals(review_id,approved_by,requested_at,approved_at) VALUES(?,'platform-admin',?,?)",(review,requested,approved))
+
+    def _complete_refund(self, review='review1', payment='pay1', event='refund-event1', refund='refund1', account='a', amount=1500, completed=150, recorded=160):
+        self.db.execute("INSERT INTO satisfaction_refund_completions(review_id,event_id,provider_refund_id,payment_id,account_id,amount_minor,completed_at,recorded_at) VALUES(?,?,?,?,?,?,?,?)",(review,event,refund,payment,account,amount,completed,recorded))
+
+    def test_first_refund_preserves_session_and_restricts_paid_access(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self.db.execute("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'a',120,1000)",('a'*64,))
+        self._approve_refund()
+        self._complete_refund()
+        self.assertEqual(self.db.execute("SELECT plan_key,status,provider_subscription_id FROM billing_accounts WHERE workspace_id='w1'").fetchone(),('free','free',None))
+        self.assertEqual(self.db.execute("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pay1'").fetchone(),(1500,))
+        self.assertEqual(self.db.execute("SELECT kind,starts_at,ends_at FROM account_restrictions WHERE account_id='a'").fetchone(),('paid_cooldown',160,5097760))
+        self.assertEqual(self.db.execute("SELECT revoked_at FROM account_sessions WHERE account_id='a'").fetchone(),(None,))
+        self.assertEqual(self.db.execute("SELECT status FROM refund_reviews WHERE id='review1'").fetchone(),('completed',))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM admin_audit").fetchone(),(2,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._complete_refund(event='refund-event2')
+        self.assertEqual(self.db.execute("SELECT count(*) FROM account_restrictions").fetchone(),(1,))
+
+    def test_second_refund_permanently_restricts_account_and_revokes_sessions(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self._approve_refund()
+        self._complete_refund()
+        # A fresh subscription after the first cooldown has expired.
+        start=6000000
+        self.db.execute("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('attempt2','w1','a','professional','price_test',1500,'open','session2',?,?)",(start,start))
+        self.db.execute("INSERT INTO initial_subscription_activations(attempt_id,event_id,payment_id,customer_id,subscription_id,paid_at,period_end,activated_at) VALUES('attempt2','evt2','pay2','cus1','sub2',?,?,?)",(start+10,start+2592010,start+20))
+        self.db.execute("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'a',?,?)",('a'*64,start,start+3600))
+        self.db.execute("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'b',?,?)",('b'*64,start,start+3600))
+        self._approve_refund('review2','pay2',start+30,start+40)
+        self._complete_refund('review2','pay2','refund-event2','refund2',completed=start+50,recorded=start+60)
+        self.assertEqual(self.db.execute("SELECT kind,ends_at FROM account_restrictions WHERE review_id='review2'").fetchone(),('permanent',None))
+        self.assertIsNotNone(self.db.execute("SELECT revoked_at FROM account_sessions WHERE account_id='a'").fetchone()[0])
+        self.assertIsNone(self.db.execute("SELECT revoked_at FROM account_sessions WHERE account_id='b'").fetchone()[0])
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'a',?,?)",('c'*64,start+61,start+3600))
+
+    def test_invalid_refund_does_not_change_ledger_or_restrict_account(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self._approve_refund()
+        for kwargs in [{'amount':1499},{'account':'b'},{'completed':139},{'payment':'other'},{'event':'evt1'}]:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self._complete_refund(**kwargs)
+        self.assertEqual(self.db.execute("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pay1'").fetchone(),(0,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM account_restrictions").fetchone(),(0,))
+        self.assertEqual(self.db.execute("SELECT status FROM billing_accounts WHERE workspace_id='w1'").fetchone(),('active',))
+
+    def test_guarantee_approval_rejects_late_and_non_satisfaction_requests(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self.db.execute("INSERT INTO refund_reviews(id,workspace_id,provider_payment_id,reason_category) VALUES('review1','w1','pay1','satisfaction')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO satisfaction_refund_approvals VALUES('review1','platform-admin',1209711,1209712)")
+        self.db.execute("UPDATE refund_reviews SET reason_category='billing_error' WHERE id='review1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO satisfaction_refund_approvals VALUES('review1','platform-admin',130,140)")
+        self.assertEqual(self.db.execute("SELECT status FROM refund_reviews WHERE id='review1'").fetchone(),('pending',))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM admin_audit").fetchone(),(0,))
