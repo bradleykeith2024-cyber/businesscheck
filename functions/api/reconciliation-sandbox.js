@@ -1,0 +1,34 @@
+import {authenticatedAccount} from '../../server-preparation/sessions.js';
+const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
+const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
+// Read-only queue, available to an authorized staging administrator even when
+// checkout creation is disabled. No provider requests or billing mutations.
+export async function onRequestGet({request,env}){
+ const origin=new URL(request.url).origin;
+ if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||origin==='https://businesscheck.pages.dev'||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin))return reply({error:'Reconciliation unavailable.'},503);
+ try{
+  const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();
+  if(marker?.origin!==origin)return reply({error:'Reconciliation unavailable.'},503);
+  const now=Math.floor(Date.now()/1000),account=await authenticatedAccount(env.DB,request,now);
+  if(!account)return reply({error:'Unauthorized.'},401);
+  let admins;try{admins=JSON.parse(env.PAYMENT_SANDBOX_ADMIN_ACCOUNTS||'[]');}catch{return reply({error:'Forbidden.'},403);}
+  if(!Array.isArray(admins)||!admins.every(valid)||!admins.includes(account))return reply({error:'Forbidden.'},403);
+  const workspace=new URL(request.url).searchParams.get('workspace');
+  if(workspace!==null&&!valid(workspace))return reply({error:'Invalid workspace reference.'},400);
+  const filter=workspace===null?'':' AND workspace_id=?',params=workspace===null?[]:[workspace];
+  const queries=[
+   ["subscriptions","SELECT id,workspace_id,account_id,amount_minor,state,provider_session_id,created_at,updated_at FROM checkout_attempts WHERE state IN ('creating','open','uncertain')"+filter+" ORDER BY CASE state WHEN 'uncertain' THEN 0 WHEN 'creating' THEN 1 ELSE 2 END,created_at,id LIMIT 101"],
+   ["tips","SELECT id,workspace_id,account_id,amount_minor,state,provider_session_id,created_at,updated_at FROM tip_attempts WHERE state IN ('creating','open','uncertain')"+filter+" ORDER BY CASE state WHEN 'uncertain' THEN 0 WHEN 'creating' THEN 1 ELSE 2 END,created_at,id LIMIT 101"],
+   ["refunds","SELECT id,workspace_id,provider_payment_id,reason_category,status,created_at FROM refund_reviews WHERE status IN ('pending','approved')"+filter+" ORDER BY created_at,id LIMIT 101"],
+   ["cancelledSubscriptions","SELECT workspace_id,provider_subscription_id,plan_key,period_end FROM billing_accounts WHERE status='cancelled' AND provider_subscription_id IS NOT NULL"+filter+" ORDER BY period_end,workspace_id LIMIT 101"],
+   ["disputes","SELECT provider_payment_id,workspace_id,purpose,gross_minor,currency,status FROM payment_ledger WHERE status='disputed'"+filter+" ORDER BY provider_payment_id LIMIT 101"]
+  ];
+  const results=await Promise.all(queries.map(([,sql])=>env.DB.prepare(sql).bind(...params).all()));
+  const queues={};
+  for(let i=0;i<queries.length;i++){
+   const r=results[i];if(!r.success||!Array.isArray(r.results))throw Error('Query failed');
+   queues[queries[i][0]]={records:r.results.slice(0,100),truncated:r.results.length>100};
+  }
+  return reply({testMode:true,readOnly:true,observedAt:now,queues,providerStateVerified:false});
+ }catch{return reply({error:'Reconciliation unavailable.'},503);}
+}
