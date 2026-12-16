@@ -143,5 +143,9 @@ Keep confidential; use required reporting channels where applicable.`}
 export function populateTemplate(id,values={}){
  const template=documentTemplates.find(t=>t.id===id);
  if(!template)throw Error('Unknown template');
- return template.body.replace(/\{\{([a-z]+)\}\}/g,(_,key)=>typeof values[key]==='string'&&values[key].trim()?values[key].trim():'['+key+']');
+ return populateTemplateBody(template.body,values);
+}
+export function populateTemplateBody(body,values={}){
+ if(typeof body!=='string')throw Error('Invalid template');
+ return body.replace(/\{\{([a-z]+)\}\}/g,(_,key)=>typeof values[key]==='string'&&values[key].trim()?values[key].trim():'['+key+']');
 }
