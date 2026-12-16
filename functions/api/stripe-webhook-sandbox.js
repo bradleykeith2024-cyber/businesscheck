@@ -1,3 +1,4 @@
+import {reconcileStripeDispute} from '../../server-preparation/stripe-disputes.js';
 import {reconcileStripeExpiry} from '../../server-preparation/stripe-expiry.js';
 import {sandboxConfig} from './payment-sandbox.js';
 import {verifyStripeSandboxEvent} from '../../server-preparation/stripe-webhook-signature.js';
@@ -55,6 +56,11 @@ export async function onRequestPost({request,env}){
    case 'invoice.payment_failed':
    case 'customer.subscription.updated':
    case 'customer.subscription.deleted':result=await reconcileStripeNotice(args);break;
+   case 'charge.dispute.created':
+   case 'charge.dispute.updated':
+   case 'charge.dispute.closed':
+   case 'charge.dispute.funds_withdrawn':
+   case 'charge.dispute.funds_reinstated':result=await reconcileStripeDispute(args);break;
    case 'refund.created':
    case 'refund.updated':result=await reconcileStripeSatisfactionRefund(args);break;
    default:return reply({received:true,ignored:true});
