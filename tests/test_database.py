@@ -192,3 +192,29 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self._activate_subscription()
         self.assertEqual(self.db.execute("SELECT count(*) FROM billing_events").fetchone(),(0,))
+
+    def _record_renewal(self, event='evt2', payment='pay2', workspace='w1', amount=1500, previous=2592110):
+        self.db.execute("INSERT INTO subscription_renewals(event_id,payment_id,workspace_id,customer_id,subscription_id,plan_key,price_id,amount_minor,previous_end,period_end,paid_at,recorded_at) VALUES(?,?,?,'cus1','sub1','professional','price_test',?,?,?,?,?)",(event,payment,workspace,amount,previous,previous+2592000,previous,previous+10))
+
+    def test_paid_renewal_is_atomic_and_idempotent(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self._record_renewal()
+        self.assertEqual(self.db.execute("SELECT period_end FROM billing_accounts WHERE workspace_id='w1'").fetchone(),(5184110,))
+        self.assertEqual(self.db.execute("SELECT gross_minor,status FROM payment_ledger WHERE provider_payment_id='pay2'").fetchone(),(1500,'succeeded'))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._record_renewal()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM payment_ledger").fetchone(),(2,))
+
+    def test_invalid_renewal_cannot_change_billing_or_ledger(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        for kwargs in [{'event':'evt1'},{'payment':'pay1'},{'workspace':'w2'},{'amount':1},{'previous':2592111}]:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self._record_renewal(**kwargs)
+        self.assertEqual(self.db.execute("SELECT period_end FROM billing_accounts WHERE workspace_id='w1'").fetchone(),(2592110,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM payment_ledger").fetchone(),(1,))
+        self.db.execute("UPDATE billing_accounts SET status='cancelled' WHERE workspace_id='w1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._record_renewal()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM subscription_renewals").fetchone(),(0,))
