@@ -1,9 +1,11 @@
+import {sandboxReturnUrl} from './stripe-return-url.js';
 // Sandbox only. Portal configuration is fetched and checked before each session.
 // Subscription plan changes and immediate cancellation are not supported.
 const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_-]{1,200}$/.test(v);
-const returnUrl='https://businesscheck.pages.dev/membership-management-preview.html';
-export async function createStripeBillingPortal({db,account,workspace,now,secret,configurationId,enabled,fetcher=fetch}){
+
+export async function createStripeBillingPortal({db,account,workspace,now,secret,configurationId,enabled,origin,fetcher=fetch}){
  if(enabled!==true||!db||typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)||!valid(configurationId,'bpc_')||!valid(account,'')||!valid(workspace,'')||!Number.isSafeInteger(now))return {allowed:false};
+ const returnUrl=sandboxReturnUrl(origin);
  // The session customer is selected exclusively from the owner's server record.
  const billing=await db.prepare("SELECT b.provider_customer_id FROM billing_accounts b JOIN memberships m ON m.workspace_id=b.workspace_id WHERE b.workspace_id=? AND m.account_id=? AND m.role='owner' AND NOT EXISTS(SELECT 1 FROM account_restrictions r WHERE r.account_id=m.account_id AND r.kind='permanent' AND r.revoked_at IS NULL AND r.starts_at<=?)").bind(workspace,account,now).first();
  if(!valid(billing?.provider_customer_id,'cus_'))return {allowed:false};
