@@ -54,6 +54,10 @@ function render(){
       if(result.providerVerified)box.append(el('p','Provider checkout: '+result.providerStatus+' · Payment: '+result.paymentStatus),el('p','Session expiry: '+date(result.expiresAt)));
      }
      box.append(el('p','Read-only inspection. No reservations, payments or entitlements were changed.'));
+     if(model.recoveryEnabled===true&&result.providerVerified===true&&result.assessment==='expired_unpaid_observed'&&result.localState==='open'){
+      const recoverButton=el('button','Release verified expired reservation');recoverButton.type='button';recoverButton.disabled=busy||inspectionBusy;
+      recoverButton.addEventListener('click',()=>recover(kind,record.id));box.append(recoverButton);
+     }
      article.append(box);
     }
    }
@@ -74,6 +78,23 @@ async function inspect(kind,attemptId,workspace){
  }catch(e){
   if(e.status===401||e.status===403){model=null;inspections.clear();status('Administrator access required.');}
   else{inspections.set(key,{error:'Inspection is unavailable or disabled. Keep the reservation and review manually.'});status('Unable to verify the stored checkout.');}
+ }finally{inspectionBusy=false;render();}
+}
+async function recover(kind,attemptId){
+ if(busy||inspectionBusy||model?.recoveryEnabled!==true)return;
+ const key=kind+':'+attemptId,result=inspections.get(key);
+ if(!result?.providerVerified||result.assessment!=='expired_unpaid_observed'||result.localState!=='open')return;
+ if(!window.confirm('Reverify this expired unpaid test checkout and release its local reservation? No payment will be created or refunded.'))return;
+ inspectionBusy=true;render();status('Reverifying test checkout before recovery…');
+ try{
+  const response=await customerRequest('reconciliation-sandbox',{method:'POST',body:{action:'recover_expired',kind,attemptId,confirm:true}});
+  if(response.testMode!==true||response.recovered!==true||response.charged!==false||response.entitlementsChanged!==false)throw Error('Invalid recovery response');
+  inspectionBusy=false;await refresh();
+  if(model)status('Expired test reservation released and audited. No payment or entitlement changed.');
+ }catch(e){
+  inspections.delete(key);
+  if(e.status===401||e.status===403){model=null;inspections.clear();status('Administrator access required.');}
+  else{model=null;inspections.clear();status('Recovery could not be confirmed. Refresh or reload and review before retrying.');}
  }finally{inspectionBusy=false;render();}
 }
 async function refresh(){
