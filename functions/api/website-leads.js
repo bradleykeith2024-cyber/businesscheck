@@ -1,3 +1,4 @@
+import {followUpDelays} from '../../lead-followups.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {validateLeadPage,leadStatuses} from '../../server-preparation/website-leads.js';
 const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -33,7 +34,11 @@ export async function onRequestGet({request,env}){
   if(params.has('view')&&params.get('view')!=='inbox')return reply({error:'Invalid view.'},400);
   const status=params.get('status')??'';
   if(status&&!leadStatuses.includes(status))return reply({error:'Invalid status.'},400);
-  const result=await db.prepare("SELECT id,name,phone,email,service_request,preferred_contact,status,created_at,updated_at,revision FROM website_leads WHERE workspace_id=? AND "+guard+" AND (?='' OR status=?) ORDER BY created_at DESC,id LIMIT 201").bind(workspace,workspace,account,status,status).all();
+  const due=params.get('due')??'';
+  if(due!==''&&due!=='1')return reply({error:'Invalid follow-up filter.'},400);
+  const dueClause=due==='1'?" AND ((status='new' AND updated_at<=?) OR (status='contacted' AND updated_at<=?) OR (status='quoted' AND updated_at<=?))":"";
+  const cutoff=due==='1'?[c.now,c.now-followUpDelays.contacted,c.now-followUpDelays.quoted]:[];
+  const result=await db.prepare("SELECT id,name,phone,email,service_request,preferred_contact,status,created_at,updated_at,revision FROM website_leads WHERE workspace_id=? AND "+guard+" AND (?='' OR status=?)"+dueClause+(due==='1'?" ORDER BY updated_at ASC,id":" ORDER BY created_at DESC,id")+" LIMIT 201").bind(workspace,workspace,account,status,status,...cutoff).all();
   if(!result.success||!Array.isArray(result.results))throw Error('Lookup failed');
   return reply({leads:result.results.slice(0,200),truncated:result.results.length>200});
  }catch{return reply({error:'Lead service unavailable.'},503);}
