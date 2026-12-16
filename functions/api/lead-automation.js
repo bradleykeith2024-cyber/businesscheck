@@ -30,7 +30,9 @@ export async function onRequestGet({request,env}){
   const c=await context(request,env);if(c.error)return c.error;
   const {db,workspace,account,now}=c,doc=await load(c),state=syncState(doc.payload);
   const counts=await db.prepare("SELECT COUNT(CASE WHEN status='new' THEN 1 END) AS new_count,COUNT(CASE WHEN (status='contacted' AND updated_at<=?) OR (status='quoted' AND updated_at<=?) THEN 1 END) AS due_count FROM website_leads WHERE workspace_id=? AND "+guard).bind(now-followUpDelays.contacted,now-followUpDelays.quoted,workspace,workspace,account).first();
-  return reply({enabled:state.enabled,newCount:Number(counts?.new_count??0),dueCount:Number(counts?.due_count??0)});
+  let bookings=null;
+  try{bookings=await db.prepare("SELECT COUNT(CASE WHEN r.status='pending' THEN 1 END) AS pending_count,COUNT(CASE WHEN r.status='confirmed' AND s.starts_at>=? AND s.starts_at<=? THEN 1 END) AS upcoming_count FROM booking_requests r JOIN booking_slots s ON s.id=r.slot_id AND s.workspace_id=r.workspace_id WHERE r.workspace_id=? AND "+guard).bind(now,now+86400,workspace,workspace,account).first();}catch{/* Booking migration may not yet be installed. */}
+  return reply({enabled:state.enabled,newCount:Number(counts?.new_count??0),dueCount:Number(counts?.due_count??0),pendingBookings:bookings?Number(bookings.pending_count):null,upcomingBookings:bookings?Number(bookings.upcoming_count):null});
  }catch{return reply({error:'Notification service unavailable.'},503);}
 }
 export async function onRequestPost({request,env}){
