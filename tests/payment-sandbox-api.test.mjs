@@ -1,3 +1,4 @@
+import {onRequestGet as pilotFeedbackGet,onRequestPost as pilotFeedbackPost} from '../functions/api/pilot-feedback.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -364,4 +365,28 @@ test('all sandbox administration and payment entry points reject production even
  }
  assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
  assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_expiry_recoveries').get().n,0);
+});
+
+test('pilot feedback is voluntary, owner-scoped, replaceable and removable; summary requires administrator access',async t=>{
+ const {sql,DB}=await fixture(t);
+ const env={DB,CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',PILOT_FEEDBACK_ENABLED:'true',PILOT_FEEDBACK_ADMIN_ACCOUNTS:'["b"]'};
+ const feedback={action:'submit',consent:true,profile_completed:true,customer_test_completed:true,quote_test_completed:false,job_test_completed:false,ease:4,return_intent:'yes',payment_interest:'maybe',blocker:'quotes'};
+ function request({account='a',query='workspace=w1',body,override={},requestOrigin=origin}={}){
+  const post=body!==undefined;
+  return (post?pilotFeedbackPost:pilotFeedbackGet)({request:new Request(origin+'/api/pilot-feedback?'+query,{method:post?'POST':'GET',headers:{...(account?{Cookie:'__Host-bc_session='+account.repeat(64)}:{}),...(post?{Origin:requestOrigin,'Content-Type':'application/json'}:{})},...(post?{body:JSON.stringify(body)}:{})}),env:{...env,...override}});
+ }
+ assert.equal((await request({account:null})).status,401);
+ assert.equal((await request({account:'b',body:feedback})).status,403);
+ assert.equal((await request({body:feedback,requestOrigin:'https://example.test'})).status,403);
+ assert.equal((await request({body:{...feedback,consent:false}})).status,400);
+ assert.equal((await request({body:feedback,override:{PILOT_FEEDBACK_ENABLED:'false'}})).status,503);
+ assert.equal((await request({body:feedback})).status,200);
+ let data=await (await request()).json();assert.equal(data.feedback.profile_completed,true);assert.equal(data.feedback.quote_test_completed,false);
+ assert.equal((await request({body:{...feedback,ease:5,quote_test_completed:true}})).status,200);
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM pilot_feedback').get().n,1);
+ assert.equal((await request({query:'summary=true'})).status,403);
+ data=await (await request({account:'b',query:'summary=true'})).json();
+ assert.equal(data.summary.responses,1);assert.equal(data.summary.quotes,1);assert.equal(data.summary.average_ease,5);assert.equal(data.selfReported,true);
+ assert.equal((await request({body:{action:'clear'}})).status,200);
+ assert.equal((await (await request()).json()).feedback,null);
 });
