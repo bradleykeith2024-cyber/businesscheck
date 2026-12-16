@@ -9,6 +9,7 @@ import {onRequestGet,onRequestPost} from '../functions/api/payment-sandbox.js';
 import {onRequestPost as webhook} from '../functions/api/stripe-webhook-sandbox.js';
 import {onRequestGet as refundGet,onRequestPost as refundPost} from '../functions/api/refund-sandbox.js';
 import {onRequestGet as fraudGet,onRequestPost as fraudPost} from '../functions/api/fraud-sandbox.js';
+import {onRequestGet as reconciliationGet} from '../functions/api/reconciliation-sandbox.js';
 import {onRequestGet as readinessGet,stagingChecks} from '../functions/api/staging-readiness.js';
 const origin='https://businesscheck-staging.pages.dev',secret='sk_test_example',signing='whsec_example';
 async function fixture(t){
@@ -37,7 +38,10 @@ async function fixture(t){
  function readiness({account='b',override={},host=origin}={}){
   return readinessGet({request:new Request(host+'/api/staging-readiness',{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
  }
- return {sql,now,call,eventRequest,DB,adminCall,readiness};
+ function reconciliation({account='b',query='',override={}}={}){
+  return reconciliationGet({request:new Request(origin+'/api/reconciliation-sandbox'+query,{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
+ }
+ return {sql,now,call,eventRequest,DB,adminCall,readiness,reconciliation};
 }
 test('sandbox refuses production, live keys, missing configuration and unmarked database',async t=>{
  const {call,sql}=await fixture(t);
@@ -211,4 +215,30 @@ test('configuration checks reject placeholder prices and duplicate price IDs',()
  assert.equal(stagingChecks({PAYMENT_SANDBOX_POLICY:JSON.stringify(policy)},origin).checks.stripeTestPrices,false);
  policy.prices.professional.providerPriceId='price_test';policy.prices.business={amountMinor:3900,providerPriceId:'price_test'};
  assert.equal(stagingChecks({PAYMENT_SANDBOX_POLICY:JSON.stringify(policy)},origin).checks.stripeTestPrices,false);
+});
+
+test('reconciliation queue is administrator-only and requires isolated staging marker',async t=>{
+ const {reconciliation,sql}=await fixture(t);
+ assert.equal((await reconciliation({account:'a'})).status,403);
+ assert.equal((await reconciliation({account:null})).status,401);
+ assert.equal((await reconciliation({override:{PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'false'}})).status,503);
+ assert.equal((await reconciliation({query:'?workspace=invalid%20id'})).status,400);
+ sql.exec('DELETE FROM payment_sandbox_environment');
+ assert.equal((await reconciliation()).status,503);
+});
+test('reconciliation queue exposes unresolved attempts without changing payment records',async t=>{
+ const {reconciliation,sql,now}=await fixture(t);
+ const insert=sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,created_at,updated_at) VALUES(?,?,?,'professional','price_test',1500,?,?,?)");
+ insert.run('uncertain1','w1','a','uncertain',now-60,now-60);
+ insert.run('expired2','w2','b','expired',now-120,now-60);
+ sql.prepare("INSERT INTO tip_attempts(id,workspace_id,account_id,amount_minor,state,created_at,updated_at) VALUES('tip1','w2','b',500,'creating',?,?)").run(now,now);
+ const response=await reconciliation({override:{PAYMENT_SANDBOX_ENABLED:'false'}});
+ assert.equal(response.status,200);assert.equal(response.headers.get('Cache-Control'),'no-store');
+ const d=await response.json();assert.equal(d.readOnly,true);assert.equal(d.providerStateVerified,false);
+ assert.deepEqual(d.queues.subscriptions.records.map(r=>r.id),['uncertain1']);
+ assert.deepEqual(d.queues.tips.records.map(r=>r.id),['tip1']);
+ const filtered=await (await reconciliation({query:'?workspace=w1'})).json();
+ assert.equal(filtered.queues.subscriptions.records.length,1);assert.equal(filtered.queues.tips.records.length,0);
+ assert.equal(sql.prepare("SELECT state FROM checkout_attempts WHERE id='uncertain1'").get().state,'uncertain');
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
 });
