@@ -7,6 +7,8 @@ import {sessionHash} from '../server-preparation/sessions.js';
 import {sandboxReturnUrl} from '../server-preparation/stripe-return-url.js';
 import {onRequestGet,onRequestPost} from '../functions/api/payment-sandbox.js';
 import {onRequestPost as webhook} from '../functions/api/stripe-webhook-sandbox.js';
+import {onRequestGet as refundGet,onRequestPost as refundPost} from '../functions/api/refund-sandbox.js';
+import {onRequestGet as fraudGet,onRequestPost as fraudPost} from '../functions/api/fraud-sandbox.js';
 const origin='https://businesscheck-staging.pages.dev',secret='sk_test_example',signing='whsec_example';
 async function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
@@ -27,7 +29,11 @@ async function fixture(t){
   const body=JSON.stringify(event),signature=signatureOverride??'t='+now+',v1='+createHmac('sha256',signing).update(now+'.'+body).digest('hex');
   return webhook({request:new Request(origin+'/api/stripe-webhook-sandbox',{method:'POST',headers:{'Stripe-Signature':signature},body}),env});
  }
- return {sql,now,call,eventRequest,DB};
+ function adminCall({kind='fraud',account='b',body,query='',override={},requestOrigin=origin}={}){
+  const post=body!==undefined,handler=kind==='refund'?(post?refundPost:refundGet):(post?fraudPost:fraudGet);
+  return handler({request:new Request(origin+'/api/'+kind+'-sandbox'+query,{method:post?'POST':'GET',headers:{Origin:requestOrigin,'Content-Type':'application/json',...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{})},...(post?{body:JSON.stringify(body)}:{})}),env:{...env,PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
+ }
+ return {sql,now,call,eventRequest,DB,adminCall};
 }
 test('sandbox refuses production, live keys, missing configuration and unmarked database',async t=>{
  const {call,sql}=await fixture(t);
@@ -82,4 +88,66 @@ test('unsupported signed events are ignored, unrecognized completed checkouts re
  const event={object:'event',id:'evt_unknown',created:now,livemode:false,type:'unknown.event',data:{object:{id:'cs_test_mock'}}};
  assert.deepEqual(await (await eventRequest(event)).json(),{received:true,ignored:true});
  assert.equal((await eventRequest({...event,type:'checkout.session.completed'})).status,503);
+});
+
+test('fraud admin API rejects anonymous, customer, disabled and cross-origin access',async t=>{
+ const {adminCall,sql}=await fixture(t);
+ const body={action:'create',accountId:'a',evidenceRef:'case1',category:'account_abuse'};
+ assert.equal((await adminCall({account:null})).status,401);
+ assert.equal((await adminCall({account:'a'})).status,403);
+ assert.equal((await adminCall({override:{PAYMENT_SANDBOX_ADMIN_ENABLED:'false'}})).status,403);
+ assert.equal((await adminCall({body,requestOrigin:'https://other.example'})).status,403);
+ assert.equal((await adminCall({body:{...body,accountId:'b'}})).status,400);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM fraud_reviews').get().n,0);
+});
+test('confirmed fraud requires explicit evidence review and revokes only target sessions',async t=>{
+ const {adminCall,sql,call}=await fixture(t);
+ const created=await adminCall({body:{action:'create',accountId:'a',evidenceRef:'case1',category:'account_abuse'}});
+ assert.equal(created.status,201);const {reviewId,restrictionApplied}=await created.json();assert.equal(restrictionApplied,false);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
+ const decision={action:'decide',reviewId,outcome:'confirmed'};
+ assert.equal((await adminCall({body:decision})).status,400);
+ assert.equal((await adminCall({account:'a',body:{...decision,reviewedEvidence:true}})).status,403);
+ const applied=await adminCall({body:{...decision,reviewedEvidence:true}});assert.equal(applied.status,200);assert.equal((await applied.json()).restrictionApplied,true);
+ assert.equal(sql.prepare("SELECT kind FROM account_restrictions WHERE account_id='a'").get().kind,'permanent');
+ assert.equal((await call({account:'a'})).status,401);assert.equal((await call({account:'b'})).status,200);
+ assert.equal((await adminCall({body:{...decision,reviewedEvidence:true}})).status,409);
+ const history=await (await adminCall({query:'?account=a'})).json();assert.equal(history.reviews[0].outcome,'confirmed');assert.equal(history.restrictions.length,1);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM admin_audit WHERE action='decide_fraud_review'").get().n,1);
+});
+test('dismissed fraud allegation imposes no restriction',async t=>{
+ const {adminCall,sql,call}=await fixture(t);
+ const {reviewId}=await (await adminCall({body:{action:'create',accountId:'a',evidenceRef:'case2',category:'other'}})).json();
+ const r=await adminCall({body:{action:'decide',reviewId,outcome:'dismissed',reviewedEvidence:true}});
+ assert.equal(r.status,200);assert.equal((await r.json()).restrictionApplied,false);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);assert.equal((await call()).status,200);
+});
+function purchase(sql,now){
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('purchase1','w1','a','professional','price_test',1500,'open','cs_test_purchase',?,?)").run(now-120,now-120);
+ sql.prepare("INSERT INTO initial_subscription_activations VALUES('purchase1','evt_purchase','pi_purchase','cus_purchase','sub_purchase',?,?,?)").run(now-110,now-110+2592000,now-100);
+}
+test('refund request and approval use verified purchaser, server timestamp and separate administrator',async t=>{
+ const {adminCall,sql,now}=await fixture(t);purchase(sql,now);
+ const body={action:'request',workspace:'w1',purchaseId:'purchase1',category:'satisfaction',requestedAt:0};
+ assert.equal((await adminCall({kind:'refund',body})).status,404);
+ const created=await adminCall({kind:'refund',account:'a',body});assert.equal(created.status,201);
+ const d=await created.json();assert.equal(d.refundSent,false);assert.equal(d.status,'pending');
+ assert.ok(sql.prepare('SELECT requested_at FROM customer_refund_requests').get().requested_at>=now);
+ assert.equal((await adminCall({kind:'refund',account:'a',body})).status,409);
+ const approval={action:'approve',reviewId:d.reviewId,actor:'forged',requestedAt:0};
+ assert.equal((await adminCall({kind:'refund',account:'a',body:approval})).status,403);
+ assert.equal((await adminCall({kind:'refund',account:'a',body:approval,override:{PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["a","b"]'}})).status,409);
+ const approved=await adminCall({kind:'refund',body:approval});assert.equal(approved.status,200);assert.equal((await approved.json()).refundSent,false);
+ assert.equal(sql.prepare('SELECT approved_by FROM satisfaction_refund_approvals').get().approved_by,'b');
+ assert.equal(sql.prepare('SELECT refunded_minor FROM payment_ledger').get().refunded_minor,0);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
+ assert.equal((await adminCall({kind:'refund',body:approval})).status,409);
+});
+test('billing error requests remain individual review and cannot trigger satisfaction penalties',async t=>{
+ const {adminCall,sql,now}=await fixture(t);purchase(sql,now);
+ const r=await adminCall({kind:'refund',account:'a',body:{action:'request',workspace:'w1',purchaseId:'purchase1',category:'billing_error'}});
+ assert.equal(r.status,201);const {reviewId}=await r.json();
+ assert.equal((await adminCall({kind:'refund',body:{action:'approve',reviewId}})).status,409);
+ assert.equal(sql.prepare('SELECT status FROM refund_reviews').get().status,'pending');
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
 });
