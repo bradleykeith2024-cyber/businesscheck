@@ -1,3 +1,4 @@
+import {customerTemplateOptions,customerTemplateFields} from './document-customer-fields.js';
 import {openDocumentPrint} from './document-print.js';
 import {documentTemplates,populateTemplate} from './document-templates.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
@@ -17,7 +18,9 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
   const n=el(['scope','schedule','payment'].includes(key)?'textarea':'input');n.maxLength=2000;if(n.tagName==='TEXTAREA')n.rows=3;if(key==='business')n.value=businessName;fields[key]=n;form.append(field(label,n));
  }
  generate.type='submit';copy.type=download.type=print.type='button';draft.rows=20;draft.maxLength=16000;draft.style.width='100%';draft.style.boxSizing='border-box';draft.setAttribute('aria-label','Editable document draft');notice.setAttribute('role','status');
- form.prepend(field('Choose template',select));form.append(generate);
+ const customerSelect=el('select'),customerRefresh=el('button','Refresh customers'),customerApply=el('button','Fill from customer'),customerNotice=el('p');customerRefresh.type=customerApply.type='button';customerApply.disabled=true;customerNotice.setAttribute('role','status');let customers=[],customersLoading=false;customerSelect.add(new Option('Choose a customer (optional)',''));
+ const customerPanel=el('section');customerPanel.append(field('Existing customer',customerSelect),customerRefresh,customerApply,customerNotice);
+ form.prepend(field('Choose template',select),customerPanel);form.append(generate);
  root.replaceChildren(el('h2','Business document templates'),el('p','Editable starting drafts for service businesses. Contracts and employee forms must be reviewed for your jurisdiction and circumstances before use. These are not legal advice or guaranteed compliant forms. Information is not sent to AI. Drafts are stored in this business workspace only when you save them. Do not enter unnecessary sensitive personal information.'),saved,form,el('h3','Document editor'),draft,copy,download,print,notice);
  form.onsubmit=e=>{e.preventDefault();if(busy)return;if(draft.value&&!window.confirm('Replace the current document draft?'))return;templateId=select.value;draft.value=populateTemplate(select.value,Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])));dirty=true;if(!name.value.trim())name.value=documentTemplates.find(t=>t.id===templateId).name;sync();notice.textContent='Draft created. Review and complete all remaining bracketed sections.';};
  copy.onclick=async()=>{if(!draft.value.trim())return;try{await navigator.clipboard.writeText(draft.value);notice.textContent='Document copied.';}catch{draft.select();notice.textContent='Clipboard unavailable. Copy the selected text manually.';}};
@@ -29,6 +32,7 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
   copy.disabled=download.disabled=print.disabled=busy||!draft.value.trim();
   newDraft.disabled=refresh.disabled=busy;
   for(const control of form.elements)control.disabled=busy;
+  customerSelect.disabled=customerRefresh.disabled=busy||customersLoading;customerApply.disabled=busy||customersLoading||!customers.some(c=>c.id===customerSelect.value);
   name.disabled=draft.disabled=busy;
   list.replaceChildren();
   for(const record of records){
@@ -67,5 +71,13 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  name.oninput=draft.oninput=()=>{dirty=true;sync();};
  newDraft.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){clear();sync();}};
  refresh.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits and refresh?')))void load();};
- void load();
+ async function loadCustomers(){
+  if(customersLoading||busy)return;customersLoading=true;customers=[];customerSelect.replaceChildren(new Option('Choose a customer (optional)',''));sync();
+  try{let doc;try{doc=await customerDocument(workspace,'customers');}catch(error){if(error.status!==404)throw error;doc={payload:{records:[]}};}customers=customerTemplateOptions(doc.payload);for(const customer of customers)customerSelect.add(new Option(customer.name+(customer.service?' — '+customer.service:''),customer.id));customerNotice.textContent=customers.length?customers.length+' customer records available.':'No saved customers. Enter details manually.';}
+  catch{customerNotice.textContent='Customer list unavailable. Enter details manually.';}
+  finally{customersLoading=false;sync();}
+ }
+ customerSelect.onchange=()=>sync();customerRefresh.onclick=()=>void loadCustomers();
+ customerApply.onclick=()=>{if(busy||customersLoading)return;const customer=customers.find(c=>c.id===customerSelect.value);if(!customer)return;const values=customerTemplateFields(customer);if(Object.entries(values).some(([k,v])=>fields[k].value.trim()&&fields[k].value.trim()!==v)&&!window.confirm('Replace the customer name and available service description in the template fields?'))return;for(const [k,v] of Object.entries(values))fields[k].value=v;customerNotice.textContent='Customer fields filled. Generate the draft to apply them; existing document text is unchanged.';};
+ void load().then(()=>loadCustomers());
 }
