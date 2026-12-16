@@ -127,3 +127,22 @@ class DatabaseTests(unittest.TestCase):
         self.db.execute("INSERT INTO booking_slots(id,workspace_id,starts_at,ends_at,service) VALUES('slot','w1',1000,2800,'Estimate')")
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO booking_requests(id,workspace_id,slot_id,name,email,preferred_contact,created_at,updated_at) VALUES('req','w2','slot','Sam','sam@example.test','email',100,100)")
+
+    def test_checkout_reservation_blocks_parallel_and_uncertain_sessions(self):
+        q="INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)"
+        self.db.execute(q,('attempt1','w1','a','professional','price_test',1500,100,100))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,('attempt2','w1','a','business','price_other',3900,101,101))
+        self.db.execute("UPDATE checkout_attempts SET state='uncertain' WHERE id='attempt1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,('attempt2','w1','a','business','price_other',3900,101,101))
+        self.db.execute(q,('attempt3','w2','b','professional','price_test',1500,100,100))
+        self.db.execute("UPDATE checkout_attempts SET state='expired' WHERE id='attempt1'")
+        self.db.execute(q,('attempt2','w1','a','business','price_other',3900,101,101))
+
+    def test_checkout_open_session_requires_provider_id(self):
+        self.db.execute("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES('attempt1','w1','a','professional','price_test',1500,100,100)")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE checkout_attempts SET state='open' WHERE id='attempt1'")
+        self.db.execute("UPDATE checkout_attempts SET state='open',provider_session_id='session1' WHERE id='attempt1'")
+        self.assertEqual(self.db.execute("SELECT state,provider_session_id FROM checkout_attempts").fetchone(),('open','session1'))
