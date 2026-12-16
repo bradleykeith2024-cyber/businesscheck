@@ -8,6 +8,7 @@ async function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
  for(const name of ['001_workspace','011_scheduled_jobs'])sql.exec(readFileSync(new URL('../database/'+name+'.sql',import.meta.url),'utf8'));
  sql.exec(`CREATE TABLE account_sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,revoked_at INTEGER,created_at INTEGER,expires_at INTEGER);
+ CREATE TABLE account_restrictions(account_id TEXT,kind TEXT,starts_at INTEGER,ends_at INTEGER,revoked_at INTEGER);
  INSERT INTO accounts(id,email) VALUES ('alice','alice@example.test'),('bob','bob@example.test'),('carol','carol@example.test');
  INSERT INTO workspaces(id,name) VALUES ('a','Business A'),('b','Business B');
  INSERT INTO memberships VALUES ('a','alice','owner'),('a','bob','member'),('b','carol','owner');`);
