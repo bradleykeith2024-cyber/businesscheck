@@ -9,7 +9,7 @@ import {onRequestGet,onRequestPost} from '../functions/api/payment-sandbox.js';
 import {onRequestPost as webhook} from '../functions/api/stripe-webhook-sandbox.js';
 import {onRequestGet as refundGet,onRequestPost as refundPost} from '../functions/api/refund-sandbox.js';
 import {onRequestGet as fraudGet,onRequestPost as fraudPost} from '../functions/api/fraud-sandbox.js';
-import {onRequestGet as reconciliationGet} from '../functions/api/reconciliation-sandbox.js';
+import {onRequestGet as reconciliationGet,onRequestPost as reconciliationPost} from '../functions/api/reconciliation-sandbox.js';
 import {onRequestGet as readinessGet,stagingChecks} from '../functions/api/staging-readiness.js';
 const origin='https://businesscheck-staging.pages.dev',secret='sk_test_example',signing='whsec_example';
 async function fixture(t){
@@ -38,8 +38,9 @@ async function fixture(t){
  function readiness({account='b',override={},host=origin}={}){
   return readinessGet({request:new Request(host+'/api/staging-readiness',{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
  }
- function reconciliation({account='b',query='',override={}}={}){
-  return reconciliationGet({request:new Request(origin+'/api/reconciliation-sandbox'+query,{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
+ function reconciliation({account='b',query='',override={},body,requestOrigin=origin}={}){
+  const post=body!==undefined;
+  return (post?reconciliationPost:reconciliationGet)({request:new Request(origin+'/api/reconciliation-sandbox'+query,{method:post?'POST':'GET',headers:{...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{}),...(post?{Origin:requestOrigin,'Content-Type':'application/json'}:{})},...(post?{body:JSON.stringify(body)}:{})}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
  }
  return {sql,now,call,eventRequest,DB,adminCall,readiness,reconciliation};
 }
@@ -303,4 +304,42 @@ test('inspection never searches Stripe by guessing an unknown checkout session',
  const r=await reconciliation({query:'?kind=subscription&attempt=unknown1',override:{PAYMENT_SANDBOX_INSPECTION_ENABLED:'true'}});
  assert.equal(r.status,200);assert.equal((await r.json()).inspection.assessment,'manual_review_missing_session');
  assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
+});
+
+const recoveryFlags={PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ENABLED:'true'};
+function recoverFixture(sql,now,kind){
+ const tip=kind==='tip',table=tip?'tip_attempts':'checkout_attempts';
+ if(tip)sql.prepare("INSERT INTO tip_attempts(id,workspace_id,account_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('recover1','w1','a',500,'open','cs_test_recover',?,?)").run(now-120,now-120);
+ else sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('recover1','w1','a','professional','price_test',1500,'open','cs_test_recover',?,?)").run(now-120,now-120);
+ return {table,body:{action:'recover_expired',kind,attemptId:'recover1',confirm:true},snapshot:{id:'cs_test_recover',object:'checkout.session',livemode:false,status:'expired',payment_status:'unpaid',mode:tip?'payment':'subscription',metadata:{purpose:kind,[tip?'tip_id':'checkout_id']:'recover1',workspace_id:'w1'},client_reference_id:'recover1',currency:'usd',amount_total:tip?500:1500,expires_at:now-10,subscription:null,payment_intent:null}};
+}
+for(const kind of ['subscription','tip']){
+ test('manual '+kind+' expiry recovery requires authorization and records atomic audit',async t=>{
+  const {sql,now,reconciliation}=await fixture(t),{table,body,snapshot}=recoverFixture(sql,now,kind);
+  let calls=0;t.mock.method(globalThis,'fetch',async(url,opts)=>{calls++;assert.ok(url.endsWith('/checkout/sessions/cs_test_recover'));assert.equal(opts.method,'GET');return Response.json(snapshot);});
+  const request={body,override:recoveryFlags};
+  assert.equal((await reconciliation({body})).status,503);
+  assert.equal((await reconciliation({...request,account:'a'})).status,403);
+  assert.equal((await reconciliation({...request,requestOrigin:'https://example.test'})).status,403);
+  assert.equal((await reconciliation({...request,body:{...body,confirm:false}})).status,400);assert.equal(calls,0);
+  const r=await reconciliation(request);assert.equal(r.status,200);assert.equal((await r.json()).recovered,true);
+  assert.equal(sql.prepare('SELECT state FROM '+table).get().state,'expired');
+  assert.equal(sql.prepare('SELECT actor_id FROM checkout_expiry_recoveries').get().actor_id,'b');
+  assert.equal(sql.prepare("SELECT count(*) AS n FROM admin_audit WHERE action='recover_expired_checkout'").get().n,1);
+  assert.equal((await reconciliation(request)).status,409);assert.equal(calls,1);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
+ });
+}
+test('recovery refuses paid, active, incomplete and concurrently modified checkout states',async t=>{
+ const {sql,now,reconciliation}=await fixture(t),{table,body,snapshot}=recoverFixture(sql,now,'subscription');
+ let current=snapshot,change=false;
+ t.mock.method(globalThis,'fetch',async()=>{if(change)sql.prepare("UPDATE checkout_attempts SET updated_at=updated_at+1 WHERE id='recover1'").run();return Response.json(current);});
+ const req={body,override:recoveryFlags};
+ for(const patch of [{status:'open'},{payment_status:'paid'},{payment_intent:'pi_pending'},{subscription:'sub_paid'},{amount_total:1499}]){
+  current={...snapshot,...patch};assert.equal((await reconciliation(req)).status,409);assert.equal(sql.prepare('SELECT state FROM '+table).get().state,'open');
+ }
+ current=snapshot;change=true;assert.equal((await reconciliation(req)).status,409);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_expiry_recoveries').get().n,0);
+ assert.equal(sql.prepare('SELECT state FROM '+table).get().state,'open');
 });
