@@ -9,6 +9,7 @@ import {onRequestGet,onRequestPost} from '../functions/api/payment-sandbox.js';
 import {onRequestPost as webhook} from '../functions/api/stripe-webhook-sandbox.js';
 import {onRequestGet as refundGet,onRequestPost as refundPost} from '../functions/api/refund-sandbox.js';
 import {onRequestGet as fraudGet,onRequestPost as fraudPost} from '../functions/api/fraud-sandbox.js';
+import {onRequestGet as readinessGet,stagingChecks} from '../functions/api/staging-readiness.js';
 const origin='https://businesscheck-staging.pages.dev',secret='sk_test_example',signing='whsec_example';
 async function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
@@ -33,7 +34,10 @@ async function fixture(t){
   const post=body!==undefined,handler=kind==='refund'?(post?refundPost:refundGet):(post?fraudPost:fraudGet);
   return handler({request:new Request(origin+'/api/'+kind+'-sandbox'+query,{method:post?'POST':'GET',headers:{Origin:requestOrigin,'Content-Type':'application/json',...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{})},...(post?{body:JSON.stringify(body)}:{})}),env:{...env,PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
  }
- return {sql,now,call,eventRequest,DB,adminCall};
+ function readiness({account='b',override={},host=origin}={}){
+  return readinessGet({request:new Request(host+'/api/staging-readiness',{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
+ }
+ return {sql,now,call,eventRequest,DB,adminCall,readiness};
 }
 test('sandbox refuses production, live keys, missing configuration and unmarked database',async t=>{
  const {call,sql}=await fixture(t);
@@ -184,4 +188,27 @@ test('unknown or uncertain checkout is not released by a signed expiry event',as
  const event={object:'event',id:'evt_uncertain',created:now,livemode:false,type:'checkout.session.expired',data:{object:{id:session.id}}};
  assert.equal((await eventRequest(event)).status,503);
  assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
+});
+
+test('readiness diagnostics are restricted to staging administrators',async t=>{
+ const {readiness,sql}=await fixture(t);
+ assert.equal((await readiness({account:'a'})).status,403);
+ assert.equal((await readiness({account:null})).status,401);
+ assert.equal((await readiness({override:{PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'false'}})).status,503);
+ assert.equal((await readiness({host:'https://businesscheck.pages.dev',override:{PAYMENT_SANDBOX_ORIGIN:'https://businesscheck.pages.dev'}})).status,503);
+ sql.exec('DELETE FROM payment_sandbox_environment');
+ assert.equal((await readiness()).status,503);
+});
+test('readiness reports missing settings while billing is disabled, never exposing secrets',async t=>{
+ const {readiness}=await fixture(t);
+ const r=await readiness({override:{PAYMENT_SANDBOX_ENABLED:'false',OIDC_CLIENT_SECRET:'private_identity_example'}});
+ assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
+ const d=await r.json();assert.equal(d.scope,'local_configuration_only');assert.equal(d.checks.paymentSandboxEnabled,false);assert.equal(d.checks.stripeTestKey,true);assert.equal(d.configurationComplete,false);assert.equal(d.providerConnectivityVerified,false);assert.equal(d.productionReady,false);
+ for(const secretValue of ['sk_test_example','whsec_example','private_identity_example','price_test'])assert.ok(!JSON.stringify(d).includes(secretValue));
+});
+test('configuration checks reject placeholder prices and duplicate price IDs',()=>{
+ const policy={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'price_REPLACE_TEST'}}};
+ assert.equal(stagingChecks({PAYMENT_SANDBOX_POLICY:JSON.stringify(policy)},origin).checks.stripeTestPrices,false);
+ policy.prices.professional.providerPriceId='price_test';policy.prices.business={amountMinor:3900,providerPriceId:'price_test'};
+ assert.equal(stagingChecks({PAYMENT_SANDBOX_POLICY:JSON.stringify(policy)},origin).checks.stripeTestPrices,false);
 });
