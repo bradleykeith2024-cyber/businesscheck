@@ -8,12 +8,16 @@ import {createStripeTipCheckout} from '../../server-preparation/stripe-tips.js';
 import {createStripeBillingPortal} from '../../server-preparation/stripe-billing-portal.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
-export function sandboxConfig(request,env){
+export async function sandboxConfig(request,env){
  const origin=new URL(request.url).origin;
  // Production origin is intentionally excluded. Use an isolated staging host
- // with independently provisioned test accounts and a dedicated D1 binding.
- if(env.PAYMENT_SANDBOX_ENABLED!=='true'||env.CUSTOMER_AUTH_ENABLED!=='true'||!env.PAYMENT_SANDBOX_DB||env.PAYMENT_SANDBOX_DB===env.DB||origin!==env.PAYMENT_SANDBOX_ORIGIN||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin)||origin==='https://businesscheck.pages.dev'||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return null;
- return {db:env.PAYMENT_SANDBOX_DB,secret:env.STRIPE_TEST_SECRET,origin};
+ // with independently provisioned test accounts and an explicit database marker.
+ if(env.PAYMENT_SANDBOX_ENABLED!=='true'||env.CUSTOMER_AUTH_ENABLED!=='true'||!env.DB||origin!==env.PAYMENT_SANDBOX_ORIGIN||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin)||origin==='https://businesscheck.pages.dev'||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return null;
+ try{
+  const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();
+  if(marker?.origin!==origin)return null;
+  return {db:env.DB,secret:env.STRIPE_TEST_SECRET,origin};
+ }catch{return null;}
 }
 async function smallJson(request){
  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type')||'')||!request.body)throw Error('Invalid body');
@@ -21,7 +25,7 @@ async function smallJson(request){
  try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2048){await reader.cancel();throw Error('Body too large');}body+=decoder.decode(value,{stream:true});}body+=decoder.decode();return JSON.parse(body);}finally{reader.releaseLock();}
 }
 export async function onRequestPost({request,env}){
- const cfg=sandboxConfig(request,env);
+ const cfg=await sandboxConfig(request,env);
  if(!cfg)return reply({error:'Sandbox billing unavailable.'},503);
  if(request.headers.get('Origin')!==cfg.origin)return reply({error:'Origin denied.'},403);
  try{
@@ -61,7 +65,7 @@ export async function onRequestPost({request,env}){
 }
 
 export async function onRequestGet({request,env}){
- const cfg=sandboxConfig(request,env);
+ const cfg=await sandboxConfig(request,env);
  if(!cfg)return reply({error:'Sandbox billing unavailable.'},503);
  try{
   const now=Math.floor(Date.now()/1000),account=await authenticatedAccount(cfg.db,request,now);
