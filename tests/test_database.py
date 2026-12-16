@@ -283,3 +283,43 @@ class DatabaseTests(unittest.TestCase):
             self.db.execute("INSERT INTO satisfaction_refund_approvals VALUES('review1','platform-admin',130,140)")
         self.assertEqual(self.db.execute("SELECT status FROM refund_reviews WHERE id='review1'").fetchone(),('pending',))
         self.assertEqual(self.db.execute("SELECT count(*) FROM admin_audit").fetchone(),(0,))
+
+    def _notice(self, kind, observed, event='notice1'):
+        self.db.execute("INSERT INTO subscription_notices(event_id,workspace_id,customer_id,subscription_id,kind,observed_at,recorded_at,paid_period_end) VALUES(?,'w1','cus1','sub1',?,?,?,2592110)",(event,kind,observed,observed+1))
+
+    def test_normal_cancellation_allows_new_checkout_and_preserves_history(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self._notice('cancel_scheduled',200)
+        self.assertEqual(self.db.execute("SELECT status,period_end FROM billing_accounts WHERE workspace_id='w1'").fetchone(),('active',2592110))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._notice('ended',2592109,'early')
+        self._notice('ended',2592110,'ended')
+        self.assertEqual(self.db.execute("SELECT plan_key,status,provider_customer_id,provider_subscription_id,period_end FROM billing_accounts WHERE workspace_id='w1'").fetchone(),('free','free','cus1',None,None))
+        start=2592120
+        self.db.execute("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('attempt2','w1','a','professional','price_test',1500,'open','session2',?,?)",(start,start))
+        self.db.execute("INSERT INTO initial_subscription_activations VALUES('attempt2','evt2','pay2','cus1','sub2',?,?,?)",(start+10,start+2592010,start+20))
+        self.assertEqual(self.db.execute("SELECT provider_subscription_id,status FROM billing_accounts").fetchone(),('sub2','active'))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM payment_ledger").fetchone(),(2,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM account_restrictions").fetchone(),(0,))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._notice('ended',start+30,'stale')
+
+    def test_pending_refund_prevents_automatic_subscription_release(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self._approve_refund()
+        self._notice('ended',2592110)
+        self.assertEqual(self.db.execute("SELECT status,provider_subscription_id FROM billing_accounts").fetchone(),('cancelled','sub1'))
+        self.assertEqual(self.db.execute("SELECT status FROM refund_reviews").fetchone(),('approved',))
+
+    def test_normal_cancellation_does_not_clear_account_restrictions(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self.db.execute("INSERT INTO account_restrictions(id,account_id,kind,reason,approved_by,starts_at) VALUES('ban1','a','permanent','confirmed_fraud','admin',200)")
+        self._notice('ended',2592110)
+        self.assertEqual(self.db.execute("SELECT kind FROM account_restrictions WHERE account_id='a'").fetchone(),('permanent',))
+        self._open_subscription_checkout('attempt2')
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO initial_subscription_activations VALUES('attempt2','evt2','pay2','cus1','sub2',2592120,5184120,2592130)")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM payment_ledger").fetchone(),(1,))
