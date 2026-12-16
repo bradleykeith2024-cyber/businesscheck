@@ -151,3 +151,37 @@ test('billing error requests remain individual review and cannot trigger satisfa
  assert.equal(sql.prepare('SELECT status FROM refund_reviews').get().status,'pending');
  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
 });
+
+test('verified expired subscription checkout releases reservation and replay is harmless',async t=>{
+ const {sql,now,eventRequest}=await fixture(t);
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('expired1','w1','a','professional','price_test',1500,'open','cs_test_expired',?,?)").run(now-120,now-120);
+ const session={id:'cs_test_expired',object:'checkout.session',livemode:false,status:'expired',payment_status:'unpaid',subscription:null,payment_intent:null,expires_at:now-10,mode:'subscription',metadata:{purpose:'subscription',checkout_id:'expired1',workspace_id:'w1'},client_reference_id:'expired1',currency:'usd',amount_total:1500};
+ t.mock.method(globalThis,'fetch',async url=>{assert.ok(url.endsWith('/checkout/sessions/cs_test_expired'));return Response.json(session);});
+ const event={object:'event',id:'evt_expired',created:now,livemode:false,type:'checkout.session.expired',data:{object:{id:session.id}}};
+ assert.equal((await eventRequest(event)).status,200);
+ assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'expired');
+ assert.equal((await eventRequest(event)).status,200);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES('new1','w1','a','professional','price_test',1500,?,?)").run(now,now);
+});
+test('expired tip must match current unpaid provider state before reservation release',async t=>{
+ const {sql,now,eventRequest}=await fixture(t);
+ sql.prepare("INSERT INTO tip_attempts(id,workspace_id,account_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('tip1','w1','a',500,'open','cs_test_tip',?,?)").run(now-120,now-120);
+ const base={id:'cs_test_tip',object:'checkout.session',livemode:false,status:'expired',payment_status:'unpaid',subscription:null,payment_intent:null,expires_at:now-10,mode:'payment',metadata:{purpose:'tip',tip_id:'tip1',workspace_id:'w1'},client_reference_id:'tip1',currency:'usd',amount_total:500};
+ let snapshot=base;t.mock.method(globalThis,'fetch',async()=>Response.json(snapshot));
+ const event={object:'event',id:'evt_tip_expired',created:now,livemode:false,type:'checkout.session.expired',data:{object:{id:base.id}}};
+ for(const mismatch of [{status:'open'},{payment_status:'paid'},{payment_intent:'pi_pending'},{livemode:true},{amount_total:501},{metadata:{...base.metadata,workspace_id:'w2'}},{expires_at:now+60}]){
+  snapshot={...base,...mismatch};assert.equal((await eventRequest(event)).status,503);assert.equal(sql.prepare('SELECT state FROM tip_attempts').get().state,'open');
+ }
+ snapshot=base;assert.equal((await eventRequest(event)).status,200);
+ assert.equal(sql.prepare('SELECT state FROM tip_attempts').get().state,'expired');assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+});
+test('unknown or uncertain checkout is not released by a signed expiry event',async t=>{
+ const {sql,now,eventRequest}=await fixture(t);
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,created_at,updated_at) VALUES('uncertain1','w1','a','professional','price_test',1500,'uncertain',?,?)").run(now-120,now-120);
+ const session={id:'cs_test_unknown',object:'checkout.session',livemode:false,status:'expired',payment_status:'unpaid',subscription:null,payment_intent:null,expires_at:now-10,mode:'subscription',metadata:{purpose:'subscription',checkout_id:'uncertain1',workspace_id:'w1'},client_reference_id:'uncertain1',currency:'usd',amount_total:1500};
+ t.mock.method(globalThis,'fetch',async()=>Response.json(session));
+ const event={object:'event',id:'evt_uncertain',created:now,livemode:false,type:'checkout.session.expired',data:{object:{id:session.id}}};
+ assert.equal((await eventRequest(event)).status,503);
+ assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
+});
