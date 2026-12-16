@@ -1,3 +1,4 @@
+import {validFinancialPayload} from '../../server-preparation/financial-validation.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {readDocument,validDocumentKey,updateDocument} from '../../server-preparation/workspace-access.js';
 function reply(body,status=200){
@@ -37,6 +38,7 @@ async function writeDocument({request,env},create){
   let data;try{data=JSON.parse(body);}catch{return reply({error:'Invalid JSON.'},400);}
   if(!data||typeof data!=='object'||!Object.hasOwn(data,'payload')||!Number.isSafeInteger(data.revision)||data.revision<(create?0:1)||(create&&data.revision!==0)||data.revision>=Number.MAX_SAFE_INTEGER)return reply({error:'Invalid revision or payload.'},400);
   if(new TextEncoder().encode(JSON.stringify(data.payload)).length>1000000)return reply({error:'Document too large.'},413);
+  if(key==='drafts'&&!validFinancialPayload(data.payload))return reply({error:'Invalid financial records.'},400);
   if(create){
    const result=await env.DB.prepare("INSERT INTO workspace_documents(workspace_id,document_key,payload) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role IN ('owner','admin')) ON CONFLICT(workspace_id,document_key) DO NOTHING").bind(workspace,key,JSON.stringify(data.payload),workspace,account).run();
    if(result.meta?.changes!==1)return reply({error:'Document unavailable or already exists.'},409);
