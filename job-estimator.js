@@ -1,4 +1,4 @@
-import {estimateJob} from './job-intelligence.js';
+import {estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 
@@ -51,10 +51,32 @@ export function mountJobEstimator(root,workspace){
    line(summary,'Estimated margin',estimate.marginPercent===null?'Not applicable':fmt.format(estimate.marginPercent)+'%');
    const items=el('ul');for(const m of estimate.materials)items.append(el('li',m.name+': '+fmt.format(m.requiredQuantity)+' '+m.unit+' required; buy '+fmt.format(m.purchasedQuantity)+' ('+fmt.format(m.packages)+' packages), '+currency.format(m.costCents/100)));
    result.append(el('h3','Estimate results'),summary,el('h3','Material purchase list'),items,el('p','Crew productivity assumes work can be divided across workers. Include overhead, travel and other relevant expenses in your inputs.'));
+   result.append(scenarioPanel(input,estimate));
    calculated=input;saveRecord.disabled=!ready||busy;notice.textContent='Estimate calculated.';
   }catch(error){notice.textContent=error instanceof Error?error.message:'Unable to calculate estimate.';}
  };
 
+ function scenarioPanel(input,estimate){
+  const panel=el('section'),maxCrew=numeric(Math.min(100,Math.max(4,input.crewSize)),1,100,'1'),target=numeric('',0.001),margin=numeric(25,0,99.99,'0.01'),output=el('div'),button=el('button','Compare crews and pricing');
+  target.required=false;button.type='button';
+  panel.append(el('h3','Crew and pricing scenarios'),el('p','Compare alternatives using the same productivity and efficiency assumptions. Larger crews may require different rates in practice.'),field('Maximum available workers',maxCrew),field('Target completion hours (optional)',target),field('Desired profit margin (%)',margin),button,output);
+  function render(){
+   output.replaceChildren();
+   try{
+    const comparison=compareCrews(input,maxCrew.valueAsNumber,target.value===''?null:target.valueAsNumber),suggested=priceForMargin(estimate.totalCostCents,margin.valueAsNumber);
+    output.append(el('p','Price for target margin using the current crew: '+currency.format(suggested.priceCents/100)));
+    const best=comparison.lowestCost;
+    output.append(el('p',best?'Lowest estimated cost'+(comparison.targetHours===null?'':' within target duration')+': '+best.crewSize+' worker(s), '+fmt.format(best.elapsedHours)+' hours, '+currency.format(best.totalCostCents/100):'No tested crew meets the target duration.'));
+    const table=el('table'),head=el('tr'),body=el('tbody'),wrap=el('div');wrap.style.overflowX='auto';
+    for(const label of ['Workers','Hours','Labor','Total cost','Profit','Meets target']){const th=el('th',label);th.scope='col';head.append(th);}
+    const thead=el('thead');thead.append(head);table.append(thead,body);
+    for(const s of comparison.scenarios){const row=el('tr');for(const value of [s.crewSize,fmt.format(s.elapsedHours),currency.format(s.laborCents/100),currency.format(s.totalCostCents/100),currency.format(s.profitCents/100),s.meetsTarget===null?'—':s.meetsTarget?'Yes':'No'])row.append(el('td',String(value)));body.append(row);}
+    wrap.append(table);output.append(wrap);
+   }catch(error){output.replaceChildren(el('p',error instanceof Error?error.message:'Unable to compare scenarios.'));}
+  }
+  button.onclick=render;for(const control of [maxCrew,target,margin])control.oninput=()=>output.replaceChildren(el('p','Select Compare crews and pricing to update.'));
+  render();return panel;
+ }
  function renderSaved(){
   savedList.replaceChildren();
   for(const record of records){
