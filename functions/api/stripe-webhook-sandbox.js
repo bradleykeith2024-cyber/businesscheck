@@ -1,3 +1,4 @@
+import {reconcileStripeExpiry} from '../../server-preparation/stripe-expiry.js';
 import {sandboxConfig} from './payment-sandbox.js';
 import {verifyStripeSandboxEvent} from '../../server-preparation/stripe-webhook-signature.js';
 import {reconcileInitialStripeEvent} from '../../server-preparation/stripe-initial-payment.js';
@@ -49,6 +50,7 @@ export async function onRequestPost({request,env}){
     }else{return reply({error:'Checkout requires reconciliation.'},503);}
     break;
    }
+   case 'checkout.session.expired':result=await reconcileStripeExpiry(args);break;
    case 'invoice.paid':result=await reconcileStripeRenewal(args);break;
    case 'invoice.payment_failed':
    case 'customer.subscription.updated':
