@@ -1,0 +1,55 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {sessionHash} from '../server-preparation/sessions.js';
+import {onRequestGet,onRequestPost,onRequestPut} from '../functions/api/documents.js';
+
+async function fixture(t){
+ const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
+ sql.exec(`
+ CREATE TABLE account_sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,revoked_at INTEGER,created_at INTEGER,expires_at INTEGER);
+ CREATE TABLE memberships(account_id TEXT,workspace_id TEXT,role TEXT,PRIMARY KEY(account_id,workspace_id));
+ CREATE TABLE workspace_documents(workspace_id TEXT,document_key TEXT,payload TEXT,revision INTEGER DEFAULT 1,updated_at TEXT,PRIMARY KEY(workspace_id,document_key));
+ INSERT INTO memberships VALUES ('alice','a','owner'),('bob','b','owner'),('bob','a','member'),('carol','a','admin');
+ INSERT INTO workspace_documents(workspace_id,document_key,payload) VALUES ('a','customers','[{"name":"Private A"}]'),('b','customers','[{"name":"Private B"}]');
+ `);
+ const tokens={alice:'a'.repeat(64),bob:'b'.repeat(64),carol:'c'.repeat(64)};
+ const now=Math.floor(Date.now()/1000);
+ for(const [account,token] of Object.entries(tokens))sql.prepare('INSERT INTO account_sessions VALUES (?,?,NULL,?,?)').run(await sessionHash(token),account,now-60,now+3600);
+ const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,run:async()=>({meta:{changes:Number(sql.prepare(query).run(...args).changes)}})};}};}};
+ const env={CUSTOMER_AUTH_ENABLED:'true',DB};
+ async function request(account,workspace,key,method='GET',body){
+  const req=new Request('https://example.com/api/documents?'+new URLSearchParams({workspace,key}),{method,headers:{Origin:'https://example.com',Cookie:'__Host-bc_session='+tokens[account],'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
+  return ({GET:onRequestGet,POST:onRequestPost,PUT:onRequestPut})[method]({request:req,env});
+ }
+ return {sql,request};
+}
+test('owners see only their own business documents; members cannot read restricted records',async t=>{
+ const {request}=await fixture(t);
+ for(const [account,workspace,name] of [['alice','a','Private A'],['bob','b','Private B'],['carol','a','Private A']]){
+  const response=await request(account,workspace,'customers');
+  assert.equal(response.status,200);assert.equal((await response.json()).payload[0].name,name);
+ }
+ assert.equal((await request('alice','b','customers')).status,404);
+ assert.equal((await request('bob','a','customers')).status,404);
+});
+test('cross-workspace and member writes cannot create or modify documents',async t=>{
+ const {request}=await fixture(t);
+ for(const [account,workspace] of [['alice','b'],['bob','a']]){
+  assert.equal((await request(account,workspace,'customers','PUT',{payload:[],revision:1})).status,409);
+  assert.equal((await request(account,workspace,'jobs','POST',{payload:{},revision:0})).status,409);
+ }
+ assert.equal((await (await request('alice','a','customers')).json()).payload[0].name,'Private A');
+ assert.equal((await (await request('bob','b','customers')).json()).payload[0].name,'Private B');
+ assert.equal((await request('carol','a','jobs','POST',{payload:{},revision:0})).status,201);
+ assert.equal((await request('alice','a','jobs','PUT',{payload:{jobs:[]},revision:1})).status,200);
+ assert.equal((await request('carol','a','jobs','PUT',{payload:{},revision:1})).status,409);
+});
+test('membership removal and session revocation apply immediately',async t=>{
+ const {sql,request}=await fixture(t);
+ sql.prepare('DELETE FROM memberships WHERE account_id=? AND workspace_id=?').run('carol','a');
+ assert.equal((await request('carol','a','customers')).status,404);
+ assert.equal((await request('carol','a','customers','PUT',{payload:[],revision:1})).status,409);
+ sql.prepare('UPDATE account_sessions SET revoked_at=? WHERE account_id=?').run(Math.floor(Date.now()/1000),'alice');
+ assert.equal((await request('alice','a','customers')).status,401);
+});
