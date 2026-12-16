@@ -30,6 +30,7 @@ Configure a separate OIDC test client and register the exact staging callback. S
 | STRIPE_TEST_WEBHOOK_SECRET | secret, whsec_ prefix, from the staging webhook endpoint |
 | STRIPE_TEST_PORTAL_CONFIGURATION | staging bpc_ configuration ID |
 | PAYMENT_SANDBOX_TIPS | false until tip tests |
+| PAYMENT_SANDBOX_RECOVERY_ENABLED | false until authorized manual recovery tests |
 | PAYMENT_SANDBOX_INSPECTION_ENABLED | false until authorized read-only provider inspection tests |
 | PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED | true only for staging administrator diagnostics |
 | PAYMENT_SANDBOX_ADMIN_ENABLED | false until authorized admin tests |
@@ -38,7 +39,7 @@ Configure a separate OIDC test client and register the exact staging callback. S
 
 Keep live email, AI and other optional services disabled unless separately tested. No live Stripe keys belong in this environment.
 
-After staging login is working, an allowlisted administrator can visit /api/staging-readiness to check local configuration. It works before payments are enabled, does not expose secret values, and does not verify remote providers. An authorized staging administrator can also open /reconciliation-sandbox.html to inspect unresolved checkout, tip, refund, cancellation and recorded dispute queues. The page is read-only, does not verify remote provider state, and must never be treated as a complete dispute feed. For a single stored checkout, enable PAYMENT_SANDBOX_INSPECTION_ENABLED in staging and use /api/reconciliation-sandbox?kind=subscription&attempt=LOCAL_ATTEMPT_ID (or kind=tip). This reads the known Stripe test session only, never releases a reservation, and never guesses an unknown session. Disable diagnostics and inspection after the test. Never mark production ready on this result alone.
+After staging login is working, an allowlisted administrator can visit /api/staging-readiness to check local configuration. It works before payments are enabled, does not expose secret values, and does not verify remote providers. An authorized staging administrator can also open /reconciliation-sandbox.html to inspect unresolved checkout, tip, refund, cancellation and recorded dispute queues. Queue views are read-only and reflect local records; they must never be treated as a complete dispute feed. For a single stored checkout, enable PAYMENT_SANDBOX_INSPECTION_ENABLED in staging and use /api/reconciliation-sandbox?kind=subscription&attempt=LOCAL_ATTEMPT_ID (or kind=tip). This reads the known Stripe test session only, never releases a reservation, and never guesses an unknown session. To test manual recovery, separately enable PAYMENT_SANDBOX_RECOVERY_ENABLED and PAYMENT_SANDBOX_ADMIN_ENABLED on staging. Inspect a known open test checkout confirmed expired and unpaid. Select Release verified expired reservation and explicitly confirm. The server fetches the provider session again, atomically expires the matching local reservation and writes a recovery audit record. Verify that no ledger entry or entitlement changed, that repeated recovery fails safely, and that a signed expiry webhook replay remains harmless. Missing or uncertain session IDs remain blocked for individual review. Disable recovery, diagnostics and inspection after the test. Never mark production ready on this result alone.
 
 ## 3. Stripe sandbox
 
@@ -65,12 +66,12 @@ Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequ
 - Dispute: verify signed dispute observations, response deadlines, and duplicate handling. No dispute observation automatically changes account access or ledger balances.
 - Fraud: visit /fraud-sandbox.html as an allowlisted staging administrator, confirm an independently reviewed test allegation and verify only the target test account loses access. Dismissed allegations must not restrict access.
 - Tip: explicitly opt in to a one-time test tip; verify tip ledger only and unchanged subscription/usage. Enable PAYMENT_SANDBOX_TIPS only for this test.
-- Unauthorized and cross-workspace attempts fail. Production origin must return 503 for both sandbox APIs.
+- Unauthorized and cross-workspace attempts fail. Production origin must return 503 for all sandbox payment, webhook, refund, fraud, reconciliation and readiness API entry points, even if flags and a marker are misconfigured.
 - Record test event IDs securely and verify D1 records, not just the browser redirect. Do not put secrets or payment identifiers into public documentation.
 
 ## 5. Remaining blockers before commercial launch
 
-- Provider adapter mock tests for portal, refund, tips and subscription notices passed in the 279 application / 28 database test run. Real sandbox end-to-end checks remain mandatory.
+- Provider adapter mock tests for portal, refund, tips and subscription notices passed in the 291 application test run (all passed). Real sandbox end-to-end checks remain mandatory.
 - Verify expired checkout recovery and normal-cancellation resubscription against real sandbox responses. Uncertain attempts without a verified session ID, previously cancelled subscriptions, and stale or out-of-order events still need manual reconciliation.
 - Complete refund administration, dispute handling, production billing mode isolation and secure production configuration. Existing code deliberately rejects live keys.
 - Approve actual customer prices, allowances, taxes, refund terms and cost limits.
