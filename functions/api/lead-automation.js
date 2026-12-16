@@ -1,3 +1,4 @@
+import {bookingSyncState,syncBookingBatch} from '../../server-preparation/booking-crm-sync.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {readDocument,updateDocument} from '../../server-preparation/workspace-access.js';
 import {syncState,syncLeadBatch} from '../../server-preparation/lead-crm-sync.js';
@@ -34,7 +35,7 @@ export async function onRequestGet({request,env}){
   try{bookings=await db.prepare("SELECT COUNT(CASE WHEN r.status='pending' THEN 1 END) AS pending_count,COUNT(CASE WHEN r.status='confirmed' AND s.starts_at>=? AND s.starts_at<=? THEN 1 END) AS upcoming_count FROM booking_requests r JOIN booking_slots s ON s.id=r.slot_id AND s.workspace_id=r.workspace_id WHERE r.workspace_id=? AND "+guard).bind(now,now+86400,workspace,workspace,account).first();}catch{/* Booking migration may not yet be installed. */}
   let contactDue=null;
   try{const tasks=await db.prepare("SELECT COUNT(CASE WHEN r.status='confirmed' AND s.starts_at>? AND NOT EXISTS(SELECT 1 FROM booking_contact_log l WHERE l.request_id=r.id AND l.kind='confirmation') THEN 1 END) AS confirmations,COUNT(CASE WHEN r.status='confirmed' AND s.starts_at>? AND s.starts_at<=? AND NOT EXISTS(SELECT 1 FROM booking_contact_log l WHERE l.request_id=r.id AND l.kind='reminder') THEN 1 END) AS reminders FROM booking_requests r JOIN booking_slots s ON s.id=r.slot_id AND s.workspace_id=r.workspace_id WHERE r.workspace_id=? AND "+guard).bind(now,now,now+86400,workspace,workspace,account).first();if(tasks)contactDue={confirmations:Number(tasks.confirmations),reminders:Number(tasks.reminders)};}catch{/* Contact-log migration may not yet be installed. */}
-  return reply({enabled:state.enabled,newCount:Number(counts?.new_count??0),dueCount:Number(counts?.due_count??0),pendingBookings:bookings?Number(bookings.pending_count):null,upcomingBookings:bookings?Number(bookings.upcoming_count):null,bookingContactDue:contactDue});
+  return reply({enabled:state.enabled,bookingEnabled:bookingSyncState(doc.payload).enabled,newCount:Number(counts?.new_count??0),dueCount:Number(counts?.due_count??0),pendingBookings:bookings?Number(bookings.pending_count):null,upcomingBookings:bookings?Number(bookings.upcoming_count):null,bookingContactDue:contactDue});
  }catch{return reply({error:'Notification service unavailable.'},503);}
 }
 export async function onRequestPost({request,env}){
@@ -47,6 +48,22 @@ export async function onRequestPost({request,env}){
    if(state.enabled===enabled)return reply({enabled});
    if(!await save(c,doc,{...doc.payload,websiteLeadSync:{enabled,seen:state.seen}}))return reply({error:'Customer records changed; retry.'},409);
    return reply({enabled});
+  }
+  const bookingState=bookingSyncState(doc.payload);
+  if(action==='booking-enable'||action==='booking-disable'){
+   const enabled=action==='booking-enable';
+   if(bookingState.enabled===enabled)return reply({bookingEnabled:enabled});
+   if(enabled){await db.prepare("SELECT id FROM booking_requests WHERE workspace_id=? AND "+guard+" LIMIT 1").bind(workspace,workspace,account).first();}
+   if(!await save(c,doc,{...doc.payload,bookingCrmSync:{enabled,seen:bookingState.seen}}))return reply({error:'Customer records changed; retry.'},409);
+   return reply({bookingEnabled:enabled});
+  }
+  if(action==='booking-sync'){
+   if(!bookingState.enabled)return reply({bookingEnabled:false,added:0,matched:0,paused:false});
+   const rows=await db.prepare("SELECT r.id,r.name,r.phone,r.email,r.status,s.service FROM booking_requests r JOIN booking_slots s ON s.id=r.slot_id AND s.workspace_id=r.workspace_id WHERE r.workspace_id=? AND "+guard+" AND r.status='confirmed' AND s.ends_at>? AND r.id NOT IN (SELECT value FROM json_each(?)) ORDER BY s.starts_at,r.id LIMIT 50").bind(workspace,workspace,account,c.now,JSON.stringify(bookingState.seen)).all();
+   if(!rows.success||!Array.isArray(rows.results))throw Error('Booking lookup failed');
+   const batch=syncBookingBatch(doc.payload,rows.results,new Date(c.now*1000).toISOString(),()=>crypto.randomUUID());
+   if((batch.added||batch.matched)&&!await save(c,doc,batch.payload))return reply({error:'Customer records changed; retry.'},409);
+   return reply({bookingEnabled:true,added:batch.added,matched:batch.matched,paused:batch.paused});
   }
   if(action!=='sync')return reply({error:'Invalid action.'},400);
   if(!state.enabled)return reply({enabled:false,added:0,matched:0,paused:false});
