@@ -146,3 +146,49 @@ class DatabaseTests(unittest.TestCase):
             self.db.execute("UPDATE checkout_attempts SET state='open' WHERE id='attempt1'")
         self.db.execute("UPDATE checkout_attempts SET state='open',provider_session_id='session1' WHERE id='attempt1'")
         self.assertEqual(self.db.execute("SELECT state,provider_session_id FROM checkout_attempts").fetchone(),('open','session1'))
+
+    def _open_subscription_checkout(self, attempt='attempt1', workspace='w1', account='a'):
+        self.db.execute("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES(?,?,?,'professional','price_test',1500,'open',?,100,100)",(attempt,workspace,account,'session-'+attempt))
+
+    def _activate_subscription(self, attempt='attempt1', event='evt1', payment='pay1', customer='cus1', subscription='sub1'):
+        self.db.execute("INSERT INTO initial_subscription_activations(attempt_id,event_id,payment_id,customer_id,subscription_id,paid_at,period_end,activated_at) VALUES(?,?,?,?,?,110,2592110,120)",(attempt,event,payment,customer,subscription))
+
+    def test_initial_subscription_activation_is_atomic_and_unique(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self.assertEqual(self.db.execute("SELECT plan_key,status,period_end FROM billing_accounts WHERE workspace_id='w1'").fetchone(),('professional','active',2592110))
+        self.assertEqual(self.db.execute("SELECT workspace_id,purpose,gross_minor,status FROM payment_ledger WHERE provider_payment_id='pay1'").fetchone(),('w1','subscription',1500,'succeeded'))
+        self.assertEqual(self.db.execute("SELECT state FROM checkout_attempts WHERE id='attempt1'").fetchone(),('completed',))
+        self.assertEqual(self.db.execute("SELECT event_type FROM billing_events WHERE provider_event_id='evt1'").fetchone(),('initial_subscription_paid',))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._activate_subscription(event='evt2')
+        self.assertEqual(self.db.execute("SELECT count(*) FROM payment_ledger").fetchone(),(1,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM billing_events").fetchone(),(1,))
+
+    def test_initial_subscription_activation_rejects_cross_workspace_replay(self):
+        self._open_subscription_checkout()
+        self._activate_subscription()
+        self._open_subscription_checkout('attempt2','w2','b')
+        for event,payment,customer,subscription in [('evt1','pay2','cus2','sub2'),('evt2','pay1','cus2','sub2'),('evt2','pay2','cus1','sub2'),('evt2','pay2','cus2','sub1')]:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self._activate_subscription('attempt2',event,payment,customer,subscription)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM billing_accounts WHERE workspace_id='w2'").fetchone(),(0,))
+        self.assertEqual(self.db.execute("SELECT state FROM checkout_attempts WHERE id='attempt2'").fetchone(),('open',))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM billing_events").fetchone(),(1,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM payment_ledger").fetchone(),(1,))
+
+    def test_initial_subscription_activation_rechecks_owner_permission(self):
+        self._open_subscription_checkout()
+        self.db.execute("UPDATE memberships SET role='member' WHERE workspace_id='w1' AND account_id='a'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._activate_subscription()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM initial_subscription_activations").fetchone(),(0,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM payment_ledger").fetchone(),(0,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM billing_accounts").fetchone(),(0,))
+
+    def test_initial_subscription_activation_requires_open_checkout(self):
+        self._open_subscription_checkout()
+        self.db.execute("UPDATE checkout_attempts SET state='expired' WHERE id='attempt1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self._activate_subscription()
+        self.assertEqual(self.db.execute("SELECT count(*) FROM billing_events").fetchone(),(0,))
