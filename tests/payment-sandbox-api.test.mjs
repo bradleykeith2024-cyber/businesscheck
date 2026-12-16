@@ -16,7 +16,8 @@ async function fixture(t){
  sql.exec("INSERT INTO accounts(id,email) VALUES('a','a@example.test'),('b','b@example.test'); INSERT INTO workspaces(id,name) VALUES('w1','Test A'),('w2','Test B'); INSERT INTO memberships VALUES('w1','a','owner'),('w1','b','member'),('w2','b','owner');");
  for(const [id,token] of Object.entries(tokens))sql.prepare('INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,?,?,?)').run(await sessionHash(token),id,now-60,now+3600);
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({success:true,results:sql.prepare(query).all(...args)}),run:async()=>({success:true,meta:{changes:Number(sql.prepare(query).run(...args).changes)}})};}};}};
- const env={PAYMENT_SANDBOX_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',PAYMENT_SANDBOX_DB:DB,PAYMENT_SANDBOX_ORIGIN:origin,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing,PAYMENT_SANDBOX_TIPS:'true',PAYMENT_SANDBOX_POLICY:JSON.stringify({enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'price_test'}}})};
+ sql.prepare("INSERT INTO payment_sandbox_environment VALUES(1,?,'isolated_test_only')").run(origin);
+ const env={PAYMENT_SANDBOX_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',DB,PAYMENT_SANDBOX_ORIGIN:origin,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing,PAYMENT_SANDBOX_TIPS:'true',PAYMENT_SANDBOX_POLICY:JSON.stringify({enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'price_test'}}})};
  function call({account='a',body,host=origin,requestOrigin=origin,override={},raw}={}){
   const headers={Origin:requestOrigin,'Content-Type':'application/json',...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{})};
   const post=body!==undefined||raw!==undefined;
@@ -28,9 +29,10 @@ async function fixture(t){
  }
  return {sql,now,call,eventRequest,DB};
 }
-test('sandbox refuses production, live keys, missing configuration and shared database binding',async t=>{
- const {call,DB}=await fixture(t);
- for(const args of [{host:'https://businesscheck.pages.dev',override:{PAYMENT_SANDBOX_ORIGIN:'https://businesscheck.pages.dev'}},{override:{STRIPE_TEST_SECRET:'sk_live_example'}},{override:{PAYMENT_SANDBOX_ENABLED:'false'}},{override:{DB}}])assert.equal((await call(args)).status,503);
+test('sandbox refuses production, live keys, missing configuration and unmarked database',async t=>{
+ const {call,sql}=await fixture(t);
+ for(const args of [{host:'https://businesscheck.pages.dev',override:{PAYMENT_SANDBOX_ORIGIN:'https://businesscheck.pages.dev'}},{override:{STRIPE_TEST_SECRET:'sk_live_example'}},{override:{PAYMENT_SANDBOX_ENABLED:'false'}},{override:{DB:undefined}}])assert.equal((await call(args)).status,503);
+ sql.exec('DELETE FROM payment_sandbox_environment');assert.equal((await call()).status,503);
  assert.throws(()=>sandboxReturnUrl('https://businesscheck.pages.dev'));assert.throws(()=>sandboxReturnUrl(origin+'/redirect'));
  assert.equal(sandboxReturnUrl(origin),origin+'/payment-sandbox.html');
 });
