@@ -15,6 +15,8 @@ Repository CI is not proof of a working live deployment. Complete the following 
 Keep CUSTOMER_AUTH_ENABLED and OIDC_LOGIN_ENABLED disabled until a managed OpenID Connect provider is configured. Set OIDC_ISSUER, OIDC_AUTHORIZATION_ENDPOINT, OIDC_CLIENT_ID and OIDC_REDIRECT_URI. Store OIDC_CLIENT_SECRET as a Cloudflare secret, not in source control.
 For the current Pages hostname, the exact callback is https://businesscheck.pages.dev/api/auth-callback. Use a separate registered callback for staging.
 
+For the invitation-only pilot, set CUSTOMER_PILOT_ENABLED=true and CUSTOMER_PILOT_EMAILS to a private JSON array of explicitly invited verified email addresses (maximum 100). Default admission is denied, including repeat login. Configure these only in the intended environment; do not commit real addresses. The callback checks the verified identity before provisioning. Removal from the list prevents new login but does not invalidate existing sessions; revoke existing sessions separately when withdrawing access. Public registration remains closed.
+
 Test registration, verified email, repeat login, account recovery through the identity provider, logout, expired sessions, workspace isolation, role restrictions, data export and deletion. Do not automatically import prototype browser records.
 
 ## AI cost control
@@ -37,6 +39,10 @@ The relevant Pages Functions must use matching non-secret feature settings and a
 ## Billing
 
 Checkout remains disabled until a payment provider, approved prices, usage limits and refund terms are finalized. Use hosted checkout, signed webhook verification, idempotent reconciliation and a customer billing portal. Test subscription activation, renewal, cancellation, failed payments, refunds and disputes in sandbox. Never activate a paid entitlement from a browser redirect. Optional tips must remain separate from entitlements.
+
+## Small customer pilot
+
+Start with one to three invited small service businesses after staging, privacy, account isolation and cost protections pass. Test desktop and mobile sign-in, automatic selection of a single workspace, profile save and reload, customer management, quote preparation and jobs. Ask testers to use fictional records until data protection and deletion are verified. Keep payment, email automation and AI disabled until their independent release gates pass. Collect feedback and resolve blockers before requesting payment or inviting more customers.
 
 ## Release decision
 
