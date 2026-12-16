@@ -39,7 +39,7 @@ export async function onRequestGet({request,env}){
    const r=results[i];if(!r.success||!Array.isArray(r.results))throw Error('Query failed');
    queues[queries[i][0]]={records:r.results.slice(0,100),truncated:r.results.length>100};
   }
-  return reply({testMode:true,readOnly:true,observedAt:now,queues,providerStateVerified:false});
+  return reply({testMode:true,readOnly:true,observedAt:now,queues,providerStateVerified:false,recoveryEnabled:env.PAYMENT_SANDBOX_INSPECTION_ENABLED==='true'&&env.PAYMENT_SANDBOX_RECOVERY_ENABLED==='true'&&env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true'&&typeof env.STRIPE_TEST_SECRET==='string'&&/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET)});
  }catch{return reply({error:'Reconciliation unavailable.'},503);}
 }
 
