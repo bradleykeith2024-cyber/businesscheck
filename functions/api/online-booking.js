@@ -30,7 +30,20 @@ export async function onRequestGet({request,env}){
   const slots=await db.prepare("SELECT s.id,s.starts_at,s.ends_at,s.service,s.active,s.revision,EXISTS(SELECT 1 FROM booking_requests r WHERE r.slot_id=s.id AND r.workspace_id=s.workspace_id AND r.status IN ('pending','confirmed','completed')) AS occupied FROM booking_slots s WHERE s.workspace_id=? AND s.ends_at>=? AND "+guard+" ORDER BY s.starts_at,s.id LIMIT 201").bind(workspace,now,workspace,account).all();
   const requests=await db.prepare("SELECT r.id,r.name,r.phone,r.email,r.details,r.preferred_contact,r.status,r.revision,r.created_at,s.starts_at,s.ends_at,s.service,(SELECT recorded_at FROM booking_contact_log WHERE request_id=r.id AND kind='confirmation') AS confirmation_recorded_at,(SELECT recorded_at FROM booking_contact_log WHERE request_id=r.id AND kind='reminder') AS reminder_recorded_at,(SELECT recorded_at FROM booking_contact_log WHERE request_id=r.id AND kind='decline') AS decline_recorded_at,(SELECT recorded_at FROM booking_contact_log WHERE request_id=r.id AND kind='cancellation') AS cancellation_recorded_at FROM booking_requests r JOIN booking_slots s ON s.id=r.slot_id AND s.workspace_id=r.workspace_id WHERE r.workspace_id=? AND "+guard+" ORDER BY CASE WHEN r.status='pending' THEN 0 ELSE 1 END,r.created_at DESC,r.id LIMIT 201").bind(workspace,workspace,account).all();
   if(!slots.success||!requests.success)throw Error('Lookup failed');
-  return reply({settings:settings??{enabled:0,timezone:'UTC',revision:0},page:page??null,publicBookingEnabled:env.WEBSITE_BOOKING_ENABLED==='true'&&env.WEBSITE_LEADS_ENABLED==='true',slots:slots.results.slice(0,200),requests:requests.results.slice(0,200),truncated:slots.results.length>200||requests.results.length>200});
+  const visibleRequests=requests.results.slice(0,200);
+  let emailHistoryAvailable=false;
+  try{
+   const attempts=await db.prepare("SELECT a.request_id,a.kind,a.state,a.attempted_at FROM booking_email_attempts a JOIN booking_requests r ON r.id=a.request_id WHERE r.workspace_id=? AND "+guard+" AND a.request_id IN (SELECT value FROM json_each(?))").bind(workspace,workspace,account,JSON.stringify(visibleRequests.map(r=>r.id))).all();
+   if(!attempts.success||!Array.isArray(attempts.results))throw Error('Email history lookup failed');
+   const byRequest=new Map();
+   for(const attempt of attempts.results){
+    if(!byRequest.has(attempt.request_id))byRequest.set(attempt.request_id,{});
+    if(['confirmation','reminder'].includes(attempt.kind))byRequest.get(attempt.request_id)[attempt.kind]={state:attempt.state,attempted_at:attempt.attempted_at};
+   }
+   for(const req of visibleRequests)req.email_attempts=byRequest.get(req.id)??{};
+   emailHistoryAvailable=true;
+  }catch{/* Keep the calendar accessible if the email migration or lookup is unavailable. */}
+  return reply({settings:settings??{enabled:0,timezone:'UTC',revision:0},page:page??null,publicBookingEnabled:env.WEBSITE_BOOKING_ENABLED==='true'&&env.WEBSITE_LEADS_ENABLED==='true',slots:slots.results.slice(0,200),requests:visibleRequests,emailHistoryAvailable,truncated:slots.results.length>200||requests.results.length>200});
  }catch{return reply({error:'Booking service unavailable.'},503);}
 }
 export async function onRequestPost({request,env}){
