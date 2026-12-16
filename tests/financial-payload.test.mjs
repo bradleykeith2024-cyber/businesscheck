@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validFinancialPayload} from '../server-preparation/financial-validation.js';
+const quote={id:'q1',customer:'Example',createdAt:'2026-12-16T00:00:00Z',items:[{description:'Service',quantity:1,price:10000}],subtotal:10000,taxCents:0,total:10000};
+const invoice={...quote,id:'i1',quoteId:'q1',status:'issued',paidCents:2500,payments:[{amountCents:2500,recordedAt:quote.createdAt}]};
+test('valid financial payload',()=>assert.equal(validFinancialPayload({quotes:[quote],invoices:[invoice]}),true));
+test('preserve unrelated draft fields',()=>assert.equal(validFinancialPayload({emailDraft:'example'}),true));
+test('reject duplicate quote and invoice references',()=>{assert.equal(validFinancialPayload({quotes:[quote,quote]}),false);assert.equal(validFinancialPayload({invoices:[invoice,{...invoice,id:'i2'}]}),false)});
+test('reject inconsistent payment ledger',()=>assert.equal(validFinancialPayload({invoices:[{...invoice,paidCents:3000}]}),false));
+test('reject malformed invoice status and totals',()=>{for(const patch of [{status:'unknown'},{total:9999},{paidCents:10001},{quoteId:null}])assert.equal(validFinancialPayload({invoices:[{...invoice,...patch}]}),false)});
+test('reject malformed payload collections',()=>{for(const p of [null,[],{quotes:{}},{invoices:[null]}])assert.equal(validFinancialPayload(p),false)});
