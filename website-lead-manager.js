@@ -1,6 +1,7 @@
 import {leadFollowUpDueAt,leadFollowUpDraft} from './lead-followups.js';
 import {customerRequest,customerDocument,saveCustomerDocument} from './customer-api.js';
 import {prepareLeadCustomer} from './lead-customer-conversion.js';
+import {mountLeadEmailSettings} from './lead-email-manager.js';
 const statuses=['new','contacted','quoted','won','closed'];
 const labels={new:'New',contacted:'Contacted',quoted:'Quoted',won:'Won',closed:'Closed'};
 export function mountWebsiteLeads(root,workspace){
@@ -18,8 +19,9 @@ export function mountWebsiteLeads(root,workspace){
  pagePanel.append(el('p','Create a shareable, mobile-friendly quote page. Your private profile is not published automatically.'),refreshPage,form,pageNotice,publicLink);
  const filter=el('select');filter.setAttribute('aria-label','Filter leads by status');filter.add(new Option('All statuses',''));for(const s of statuses)filter.add(new Option(labels[s],s));
  const refresh=button('Refresh leads'),list=el('div'),dueOnly=el('input'),dueLabel=el('label');dueOnly.type='checkbox';dueLabel.append(dueOnly,document.createTextNode(' Show due follow-ups only'));
- inboxPanel.append(el('p','Requests are private to this workspace. Contact leads only about their requested service unless they separately consent to marketing.'),field('Lead status',filter),dueLabel,el('p','Suggested reminders: new requests now, contacted leads after 48 hours, quoted leads after 72 hours. Timing uses the last saved status or recorded follow-up. No messages are sent automatically.'),refresh,inboxNotice,list);
- root.replaceChildren(el('h2','Website leads'),pagePanel,inboxPanel);
+ inboxPanel.append(el('p','Requests are private to this workspace. Contact leads only about their requested service unless they separately consent to marketing.'),field('Lead status',filter),dueLabel,el('p','Suggested reminders: new requests now, contacted leads after 48 hours, quoted leads after 72 hours. Timing uses the last saved status or recorded follow-up. Automatic email follow-ups are optional and require separate customer consent. Check the automation history before contacting a lead.'),refresh,inboxNotice,list);
+ const emailPanel=el('div');mountLeadEmailSettings(emailPanel,workspace);
+ root.replaceChildren(el('h2','Website leads'),pagePanel,emailPanel,inboxPanel);
  let revision=0,ready=false,pageBusy=false,publicEnabled=false,pageLoaded=false,inboxLoaded=false,inboxTicket=0,inboxBusy=false,dirty=false;
  const live=()=>root.isConnected;
  function controls(){for(const input of Object.values(inputs))input.disabled=!ready||pageBusy;enabled.disabled=!ready||pageBusy||(!publicEnabled&&!enabled.checked);save.disabled=!ready||pageBusy;refreshPage.disabled=pageBusy;}
