@@ -4,7 +4,8 @@ Repository CI is not proof of a working live deployment. Complete the following 
 
 ## Cloudflare Pages and D1
 
-- Verify the Pages project uses the intended repository and production branch.
+- Verify the Pages project uses the intended repository and production branch. For a new isolated staging Pages project, set root to the repository root, build command to npm run build, and build output directory to dist. The explicit public asset list in scripts/build-pages.mjs excludes migrations, server-only modules, tests and internal runbooks. Keep functions/ at the project root, outside dist. Test this build on staging before changing existing production settings. See https://developers.cloudflare.com/pages/configuration/build-configuration/ and https://developers.cloudflare.com/pages/functions/get-started/.
+- Never publish the repository root as static output. Verify the generated build and browser imports in CI, then confirm that /database/ and internal runbooks are not served as source files by the staged site. Check the actual production build settings separately.
 - Use a separate staging D1 database, bound as DB; never copy customer data into staging.
 - Back up existing databases before applying pending numbered SQL migrations in ascending order. Record applied migrations. Do not reset an existing database.
 - Verify schema and foreign keys on D1, and practice restoration in staging.
@@ -39,6 +40,14 @@ The relevant Pages Functions must use matching non-secret feature settings and a
 ## Billing
 
 Checkout remains disabled until a payment provider, approved prices, usage limits and refund terms are finalized. Use hosted checkout, signed webhook verification, idempotent reconciliation and a customer billing portal. Test subscription activation, renewal, cancellation, failed payments, refunds and disputes in sandbox. Never activate a paid entitlement from a browser redirect. Optional tips must remain separate from entitlements.
+
+## Staging setup order
+
+1. Open the Cloudflare dashboard, create a separate Pages project connected to this repository, configure npm run build and dist, and record its exact hostname and deployed commit.
+2. Create a separate D1 database and bind it as DB in staging only. Apply all numbered migrations (currently through 031), recording applied versions. Verify the actual database ID before any writes. Follow the isolated payment runbook for the staging marker.
+3. Configure a managed OIDC test client and the exact callback for that hostname. Set pilot allowlist privately; enable customer authentication and pilot admission only for invited test addresses.
+4. Verify /account.html, the complete sign-in/logout flow, and workspace persistence using fictional records. Enable PILOT_FEEDBACK_ENABLED and set PILOT_FEEDBACK_ADMIN_ACCOUNTS only after checking owner access and the separate administrator account. Keep AI, automated mail and payments disabled initially.
+5. After setting the diagnostic flag and allowlisted staging administrator account as described in PAYMENT-STAGING-RUNBOOK.md, open /launch-readiness.html. Treat the page as local configuration evidence only, not provider connectivity or production approval.
 
 ## Small customer pilot
 
