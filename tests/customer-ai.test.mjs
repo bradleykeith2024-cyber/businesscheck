@@ -21,3 +21,6 @@ for(const [name,extra,body,origin,status] of [
  test(name,async()=>{const s=setup(extra);const r=await onRequestPost({request:request(body,origin),env:s.env});assert.equal(r.status,status);assert.equal(s.calls(),0);});
 }
 test('existing test mode remains available',async()=>{const s=setup({CUSTOMER_AI_ENABLED:'false'});const r=await onRequestPost({request:request(),env:s.env});assert.equal(r.status,200);assert.equal(s.calls(),1);});
+
+test('personalization cannot bypass authentication',async()=>{const s=setup();const r=await onRequestPost({request:request({useBusinessProfile:true}),env:s.env});assert.equal(r.status,401);assert.equal(s.calls(),0);});
+test('legacy preview ignores supplied personalization fields',async()=>{let messages;const s=setup({CUSTOMER_AI_ENABLED:'false',AI:{run:async(_,args)=>{messages=args.messages;return {response:'ok'};}}});const r=await onRequestPost({request:request({useBusinessProfile:true,profile:{name:'PRIVATE_TEST_MARKER',aiPersonalization:true}}),env:s.env});assert.equal(r.status,200);assert.ok(!JSON.stringify(messages).includes('PRIVATE_TEST_MARKER'));});
