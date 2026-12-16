@@ -17,13 +17,13 @@ export function mountLeadAutomation(root,workspace){
  async function run(action){
   if(busy||stopped||!root.isConnected)return;busy=true;controls();
   try{
-   if(action){const result=await api(action);if(stopped||!root.isConnected)return;enabled=result.enabled;}
+   if(action){const result=await api(action);if(stopped||!root.isConnected)return;enabled=result.enabled;root.dispatchEvent(new CustomEvent('bc:customers-synced',{bubbles:true,detail:{workspace}}));}
    const data=await api();if(stopped||!root.isConnected)return;
    enabled=data.enabled===true;ready=true;summary.textContent=data.newCount+' new lead(s) · '+data.dueCount+' other follow-up(s) due';notify(data);last=data;
    if(enabled){
     const result=await api('sync');if(stopped||!root.isConnected)return;
     enabled=result.enabled===true;
-    if(result.added){root.dispatchEvent(new CustomEvent('bc:customers-synced',{bubbles:true,detail:{workspace}}));}
+    if(result.added||result.matched){root.dispatchEvent(new CustomEvent('bc:customers-synced',{bubbles:true,detail:{workspace}}));}
     notice.textContent=result.paused?'CRM sync paused at a storage limit. Review customer records.':result.added||result.matched?'CRM sync: '+result.added+' added, '+result.matched+' matched existing customers.':'CRM sync enabled. No new unmatched leads.';
    }else notice.textContent='CRM sync is disabled. Lead notifications remain available.';
   }catch(error){if(!stopped&&root.isConnected)notice.textContent=error.status===409?'Customer records changed during sync. Will retry on the next check.':'Lead automation is unavailable. Check configuration or refresh.';}
