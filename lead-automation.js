@@ -8,10 +8,11 @@ export function mountLeadAutomation(root,workspace){
  let enabled=false,ready=false,busy=false,stopped=false,last=null,desktopEnabled=false,timer;
  const api=(action)=>customerRequest('lead-automation?'+new URLSearchParams({workspace,...(action?{action}:{})}),action?{method:'POST'}:undefined);
  function controls(){toggle.disabled=busy||!ready;refresh.disabled=busy;toggle.textContent=enabled?'Disable CRM sync':'Enable CRM sync';}
+ function bookingSummary(data){return data.pendingBookings===null||data.pendingBookings===undefined?'Booking alerts unavailable.':data.pendingBookings+' pending appointment(s) · '+data.upcomingBookings+' confirmed within 24 hours';}
  function notify(data){
   if(!desktopEnabled||!last||typeof Notification==='undefined'||Notification.permission!=='granted')return;
-  if(data.newCount>last.newCount||data.dueCount>last.dueCount){
-   try{new Notification('BusinessCheck AI',{body:data.newCount+' new lead(s) and '+data.dueCount+' other follow-up(s) due.'});}catch{notice.textContent='Desktop alerts are unavailable on this device. In-app notifications remain available.';}
+  if(data.newCount>last.newCount||data.dueCount>last.dueCount||(Number.isInteger(data.pendingBookings)&&data.pendingBookings>(last.pendingBookings??0))||(Number.isInteger(data.upcomingBookings)&&data.upcomingBookings>(last.upcomingBookings??0))){
+   try{new Notification('BusinessCheck AI',{body:data.newCount+' new lead(s) and '+data.dueCount+' other follow-up(s) due. '+bookingSummary(data)});}catch{notice.textContent='Desktop alerts are unavailable on this device. In-app notifications remain available.';}
   }
  }
  async function run(action){
@@ -19,7 +20,7 @@ export function mountLeadAutomation(root,workspace){
   try{
    if(action){const result=await api(action);if(stopped||!root.isConnected)return;enabled=result.enabled;root.dispatchEvent(new CustomEvent('bc:customers-synced',{bubbles:true,detail:{workspace}}));}
    const data=await api();if(stopped||!root.isConnected)return;
-   enabled=data.enabled===true;ready=true;summary.textContent=data.newCount+' new lead(s) · '+data.dueCount+' other follow-up(s) due';notify(data);last=data;
+   enabled=data.enabled===true;ready=true;summary.textContent=data.newCount+' new lead(s) · '+data.dueCount+' other follow-up(s) due · '+bookingSummary(data);notify(data);last=data;
    if(enabled){
     const result=await api('sync');if(stopped||!root.isConnected)return;
     enabled=result.enabled===true;
