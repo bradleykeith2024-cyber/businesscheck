@@ -1,4 +1,5 @@
 import {customerRequest} from './customer-api.js';
+import {renderJobCalendar,localMonth} from './job-calendar.js';
 
 export function mountJobManager(root,workspace,role){
  const manager=['owner','admin'].includes(role),owner=role==='owner';
@@ -6,18 +7,20 @@ export function mountJobManager(root,workspace,role){
  const route=params=>'jobs?'+new URLSearchParams({workspace,...params});
  const refresh=el('button','Refresh schedule'),status=el('p'),list=el('div'),form=el('form'),title=el('input'),date=el('input'),location=el('input'),instructions=el('textarea'),assignee=el('select'),save=el('button','Schedule job'),month=el('input');
  refresh.type='button';save.type='submit';status.setAttribute('role','status');
- title.required=true;title.maxLength=160;date.type='date';date.required=true;location.maxLength=300;instructions.maxLength=2000;instructions.rows=3;month.type='month';
+ title.required=true;title.maxLength=160;date.type='date';date.required=true;location.maxLength=300;instructions.maxLength=2000;instructions.rows=3;month.type='month';month.value=localMonth();month.required=true;
  const field=(label,input)=>{const wrapper=el('label',label+' ');wrapper.style.display='block';wrapper.append(input);return wrapper;};
  assignee.add(new Option('Unassigned',''));
  form.append(field('Job title',title),field('Scheduled date',date),field('Job location',location),field('Employee instructions',instructions));
  if(owner)form.append(field('Assign to',assignee));
  const cancelEdit=el('button','Cancel edit');cancelEdit.type='button';cancelEdit.hidden=true;form.append(save,cancelEdit);
- root.replaceChildren(el('h2',manager?'Job scheduling':'My assigned jobs'),el('p',manager?'Schedule work and track job progress. Keep confidential financial details out of employee instructions.':'View your assignments and mark work started or completed.'),...(manager?[form]:[]),field('Filter month (optional)',month),refresh,status,list);
- let busy=false,records=[],people=new Map(),truncated=false,editing=null,rosterReady=false;
- function setBusy(value){busy=value;refresh.disabled=save.disabled=month.disabled=title.disabled=date.disabled=location.disabled=instructions.disabled=assignee.disabled=value||!rosterReady;cancelEdit.disabled=value;for(const b of list.querySelectorAll('button'))b.disabled=value;}
+ const calendar=el('section');
+ root.replaceChildren(el('h2',manager?'Job scheduling':'My assigned jobs'),el('p',manager?'Schedule work and track job progress. Keep confidential financial details out of employee instructions.':'View your assignments and mark work started or completed.'),...(manager?[form]:[]),field('Schedule month',month),refresh,status,calendar,list);
+ let busy=false,records=[],people=new Map(),truncated=false,editing=null,rosterReady=false,selectedDay='';
+ function setBusy(value){busy=value;refresh.disabled=save.disabled=month.disabled=title.disabled=date.disabled=location.disabled=instructions.disabled=value;assignee.disabled=value||!rosterReady;cancelEdit.disabled=value;for(const b of list.querySelectorAll('button'))b.disabled=value;}
  function render(){
   list.replaceChildren();
-  const visible=records.filter(job=>!month.value||job.scheduled_date.startsWith(month.value+'-')).sort((a,b)=>a.scheduled_date.localeCompare(b.scheduled_date)||a.title.localeCompare(b.title));
+  renderJobCalendar(calendar,month.value,records,selectedDay,day=>{if(!busy){selectedDay=day;render();}},truncated);
+  const visible=records.filter(job=>job.scheduled_date.startsWith(month.value+'-')&&(!selectedDay||job.scheduled_date===selectedDay)).sort((a,b)=>a.scheduled_date.localeCompare(b.scheduled_date)||a.title.localeCompare(b.title));
   for(const job of visible){
    const article=el('article'),heading=el('h3',job.title),details=el('p',job.scheduled_date+' · '+job.status.replaceAll('_',' '));
    article.style.border='1px solid #dce6ef';article.style.borderRadius='10px';article.style.padding='12px';article.style.margin='10px 0';
@@ -34,11 +37,11 @@ export function mountJobManager(root,workspace,role){
    }
    list.append(article);
   }
-  status.textContent=(visible.length?visible.length+' job(s) shown.':'No jobs in this view.')+(truncated?' Only the latest 200 jobs were loaded.':'');
+  status.textContent=(visible.length?visible.length+' job(s) shown.':'No jobs in this view.')+(truncated?' Only 200 jobs for this month were loaded.':'');
  }
  async function load(){
   records=[];people=new Map();rosterReady=false;list.replaceChildren();assignee.replaceChildren(new Option('Unassigned',''));
-  const result=await customerRequest(route({}));
+  const result=await customerRequest(route({month:month.value}));
   if(!Array.isArray(result.jobs))throw Error('Invalid jobs');
   records=result.jobs;truncated=result.truncated===true;
   if(owner){
@@ -53,7 +56,7 @@ export function mountJobManager(root,workspace,role){
  async function perform(action){
   if(busy)return;setBusy(true);status.textContent='Updating schedule…';
   try{if(action)await action();resetEdit();await load();}
-  catch{records=[];resetEdit();list.replaceChildren();status.textContent='Unable to confirm job operation. Refresh before retrying.';}
+  catch{records=[];resetEdit();calendar.replaceChildren();list.replaceChildren();status.textContent='Unable to confirm job operation. Refresh before retrying.';}
   finally{setBusy(false);}
  }
  async function update(job,next){
@@ -61,5 +64,5 @@ export function mountJobManager(root,workspace,role){
   await perform(()=>customerRequest(route({id:job.id,revision:String(job.revision),status:next}),{method:'PATCH'}));
  }
  form.onsubmit=e=>{e.preventDefault();if(!manager||busy||!form.reportValidity())return;void perform(async()=>{const body={title:title.value.trim(),scheduled_date:date.value,location:location.value.trim(),instructions:instructions.value.trim(),...(owner&&rosterReady?{assigned_account_id:assignee.value||null}:{})};await customerRequest(route(editing?{id:editing.id,revision:String(editing.revision)}:{}),{method:editing?'PUT':'POST',body});});};
- month.onchange=()=>{if(!busy)render();};refresh.onclick=()=>void perform();void perform();
+ month.onchange=()=>{if(!busy){if(!month.value)month.value=localMonth();selectedDay='';void perform();}};refresh.onclick=()=>void perform();void perform();
 }
