@@ -89,3 +89,41 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("UPDATE signature_requests SET revoked_at=NULL WHERE id='s1'")
         self.assertEqual(self.db.execute("SELECT document_body,revoked_at,signed_at FROM signature_requests WHERE id='s1'").fetchone(),("Original terms",150,None))
+
+    def test_booking_email_attempts_unique_and_default_disabled(self):
+        self.db.execute("INSERT INTO booking_email_settings(workspace_id) VALUES('w1')")
+        self.assertEqual(self.db.execute("SELECT enabled FROM booking_email_settings").fetchone(),(0,))
+        self.db.execute("INSERT INTO booking_slots(id,workspace_id,starts_at,ends_at,service) VALUES('slot','w1',1000,2800,'Estimate')")
+        self.db.execute("INSERT INTO booking_requests(id,workspace_id,slot_id,name,email,preferred_contact,created_at,updated_at) VALUES('req','w1','slot','Sam','sam@example.test','email',100,100)")
+        q="INSERT INTO booking_email_attempts(request_id,kind,state,attempted_at) VALUES(?,?,?,?)"
+        self.db.execute(q,('req','confirmation','sending',100))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,('req','confirmation','accepted',101))
+        self.db.execute(q,('req','reminder','sending',200))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,('req','decline','sending',200))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM booking_email_attempts").fetchone(),(2,))
+        self.db.execute("DELETE FROM booking_requests WHERE id='req'")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM booking_email_attempts").fetchone(),(0,))
+
+    def test_lead_email_consent_and_single_attempt(self):
+        self.db.execute("INSERT INTO lead_email_settings(workspace_id) VALUES('w1')")
+        self.assertEqual(self.db.execute("SELECT enabled FROM lead_email_settings").fetchone(),(0,))
+        self.db.execute("INSERT INTO website_leads(id,workspace_id,name,email,service_request,preferred_contact,status,created_at,updated_at) VALUES('lead','w1','Sam','sam@example.test','Estimate','email','contacted',100,100)")
+        self.assertIsNone(self.db.execute("SELECT consent_at FROM lead_email_permissions WHERE lead_id='lead'").fetchone())
+        self.db.execute("INSERT INTO lead_email_permissions(lead_id,consent_at) VALUES('lead',100)")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE lead_email_permissions SET withdrawn_at=99 WHERE lead_id='lead'")
+        self.db.execute("UPDATE lead_email_permissions SET withdrawn_at=200 WHERE lead_id='lead'")
+        q="INSERT INTO lead_email_attempts(lead_id,lead_revision,lead_status,state,attempted_at) VALUES(?,?,?,?,?)"
+        self.db.execute(q,('lead',1,'contacted','uncertain',150))
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute(q,('lead',2,'quoted','sending',250))
+        self.db.execute("DELETE FROM website_leads WHERE id='lead'")
+        self.assertEqual(self.db.execute("SELECT count(*) FROM lead_email_permissions").fetchone(),(0,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM lead_email_attempts").fetchone(),(0,))
+
+    def test_booking_cross_workspace_slot_reference_denied(self):
+        self.db.execute("INSERT INTO booking_slots(id,workspace_id,starts_at,ends_at,service) VALUES('slot','w1',1000,2800,'Estimate')")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("INSERT INTO booking_requests(id,workspace_id,slot_id,name,email,preferred_contact,created_at,updated_at) VALUES('req','w2','slot','Sam','sam@example.test','email',100,100)")
