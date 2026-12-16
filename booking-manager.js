@@ -2,6 +2,7 @@ import {buildBookingCalendar,googleBookingCalendarLink} from './booking-calendar
 import {bookingContactTasks,bookingContactDraft} from './booking-contact.js';
 import {recurringBookingSlots} from './booking-recurrence.js';
 import {customerRequest} from './customer-api.js';
+import {mountBookingEmailSettings} from './booking-email-manager.js';
 import {bookingLocalToEpoch,bookingDayKey,bookingRangeLabel} from './booking-calendar-time.js';
 export function mountBookingManager(root,workspace){
  const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
@@ -29,7 +30,8 @@ export function mountBookingManager(root,workspace){
  exportPanel.append(el('summary','Calendar export & integrations'),el('p','Download an iCalendar file for Outlook, Apple Calendar or Google Calendar. Only confirmed appointments are exported. Names, phone numbers, emails and customer notes are excluded. Imports are snapshots; later cancellations or changes must be updated separately.'),exportLabel,exportAll,exportFeedback);
  const dateFilter=el('input'),clearDate=button('Show all dates');dateFilter.type='date';
  const slotList=el('div'),requestList=el('div'),statusFilter=el('select');statusFilter.add(new Option('All requests',''));for(const value of ['pending','confirmed','declined','cancelled','completed'])statusFilter.add(new Option(value[0].toUpperCase()+value.slice(1),value));
- body.append(counts,notice,refresh,link,config,availability,exportPanel,el('h3','Appointment calendar'),field('Filter by business date',dateFilter),clearDate,slotList,el('h3','Customer appointment requests'),field('Request status',statusFilter),requestList);
+ const emailPanel=el('div');mountBookingEmailSettings(emailPanel,workspace);
+ body.append(counts,notice,refresh,link,config,availability,exportPanel,emailPanel,el('h3','Appointment calendar'),field('Filter by business date',dateFilter),clearDate,slotList,el('h3','Customer appointment requests'),field('Request status',statusFilter),requestList);
  let data=null,busy=false,loaded=false,settingsDirty=false;
  const live=()=>root.isConnected;
  const allowed=()=>!busy&&loaded&&live();
@@ -118,7 +120,7 @@ export function mountBookingManager(root,workspace){
    const decisions=req.status==='pending'?(req.starts_at>now?['confirmed','declined']:['declined']):req.status==='confirmed'?(req.ends_at<=now?['completed','cancelled']:['cancelled']):[];
    for(const decision of decisions){
     const action=button(({confirmed:'Confirm appointment',declined:'Decline request',cancelled:'Cancel appointment',completed:'Mark completed'})[decision]);
-    action.onclick=()=>{if(allowed()&&confirm('Mark this appointment '+decision+'? You must contact the customer directly; no message is sent automatically.'))void mutate('decision',{id:req.id,revision:req.revision,status:decision});};article.append(action);
+    action.onclick=()=>{if(allowed()&&confirm('Mark this appointment '+decision+'? Check notification settings and history. Cancellation and decline messages must be sent manually.'))void mutate('decision',{id:req.id,revision:req.revision,status:decision});};article.append(action);
    }
    requestList.append(article);
   }
@@ -142,7 +144,7 @@ export function mountBookingManager(root,workspace){
  }
  async function mutate(action,payload){
   if(!allowed())return;busy=true;controls();notice.textContent='Saving…';
-  try{await api(action,payload);if(!live())return;if(action==='settings')settingsDirty=false;if(action==='slot'){service.value='';start.value='';}try{await load(action==='settings');if(live())notice.textContent='Saved. Appointment decisions must be communicated to customers directly.';}catch{if(live()){loaded=false;notice.textContent='Saved, but calendar refresh failed. Refresh before making more changes.';}}}
+  try{await api(action,payload);if(!live())return;if(action==='settings')settingsDirty=false;if(action==='slot'){service.value='';start.value='';}try{await load(action==='settings');if(live())notice.textContent='Saved. Check automatic email settings and history before contacting customers.';}catch{if(live()){loaded=false;notice.textContent='Saved, but calendar refresh failed. Refresh before making more changes.';}}}
   catch(error){if(live()){notice.textContent=errorText(error);if(error.status===409)loaded=false;}}
   finally{busy=false;if(live())controls();}
  }
