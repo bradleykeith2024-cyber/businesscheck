@@ -74,3 +74,18 @@ class DatabaseTests(unittest.TestCase):
         self.db.execute("INSERT INTO memberships VALUES('w1','b','member')")
         q="SELECT d.payload FROM workspace_documents d JOIN memberships m ON m.workspace_id=d.workspace_id WHERE m.account_id=? AND d.workspace_id=? AND d.document_key=? AND m.role IN ('owner','admin')"
         self.assertIsNone(self.db.execute(q,("b","w1","customers")).fetchone())
+
+    def test_signing_snapshot_cannot_be_rewritten_or_revived(self):
+        q = "INSERT INTO signature_requests(id,workspace_id,created_by,source_document_id,document_name,document_body,document_sha256,recipient_email,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)"
+        args = ("s1","w1","a","doc1","Agreement","Original terms","a"*64,"b@example.test",100,200)
+        self.db.execute(q,args)
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE signature_requests SET document_body='Changed' WHERE id='s1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE signature_requests SET signed_at=150,signed_by='a',signer_name='Alice',consent_version='bc-sign-v1' WHERE id='s1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE signature_requests SET signed_at=150,signed_by='b',signer_name='Bob',consent_version='bc-sign-v1' WHERE id='s1'")
+        self.db.execute("UPDATE signature_requests SET revoked_at=150 WHERE id='s1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.db.execute("UPDATE signature_requests SET revoked_at=NULL WHERE id='s1'")
+        self.assertEqual(self.db.execute("SELECT document_body,revoked_at,signed_at FROM signature_requests WHERE id='s1'").fetchone(),("Original terms",150,None))
