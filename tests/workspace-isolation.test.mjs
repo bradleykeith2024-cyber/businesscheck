@@ -4,7 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {onRequestGet,onRequestPost,onRequestPut} from '../functions/api/documents.js';
 
-import {onRequestGet as getTeam} from '../functions/api/team.js';
+import {onRequestGet as getTeam,onRequestPatch as patchTeam,onRequestDelete as deleteTeam} from '../functions/api/team.js';
 
 async function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
@@ -27,7 +27,12 @@ async function fixture(t){
   return ({GET:onRequestGet,POST:onRequestPost,PUT:onRequestPut})[method]({request:req,env});
  }
  async function team(account,workspace){return getTeam({request:new Request('https://example.com/api/team?'+new URLSearchParams({workspace}),{headers:{Cookie:'__Host-bc_session='+tokens[account]}}),env});}
- return {sql,request,team};
+ async function change(account,workspace,target,expectedRole,role,method='PATCH',origin='https://example.com'){
+  const params=new URLSearchParams({workspace,account:target,expectedRole});if(role)params.set('role',role);
+  const req=new Request('https://example.com/api/team?'+params,{method,headers:{Origin:origin,Cookie:'__Host-bc_session='+tokens[account]}});
+  return (method==='PATCH'?patchTeam:deleteTeam)({request:req,env});
+ }
+ return {sql,request,team,change};
 }
 test('owners see only their own business documents; members cannot read restricted records',async t=>{
  const {request}=await fixture(t);
@@ -71,4 +76,29 @@ test('only workspace owners can view their team roster',async t=>{
  assert.deepEqual((await other.json()).members.map(m=>m.id),['bob']);
  sql.prepare("UPDATE memberships SET role='member' WHERE account_id='alice' AND workspace_id='a'").run();
  assert.equal((await team('alice','a')).status,404);
+});
+
+test('only owners may change non-owner team roles; stale changes and cross-origin requests fail',async t=>{
+ const {change,request}=await fixture(t);
+ assert.equal((await change('carol','a','bob','member','admin')).status,409);
+ assert.equal((await change('bob','a','carol','admin','member')).status,409);
+ assert.equal((await change('alice','b','bob','admin','member')).status,409);
+ assert.equal((await change('alice','a','alice','owner','member')).status,400);
+ assert.equal((await change('alice','a','bob','member','owner')).status,400);
+ assert.equal((await change('alice','a','bob','member','admin','PATCH','https://other.example')).status,403);
+ assert.equal((await change('alice','a','bob','member','admin')).status,200);
+ assert.equal((await request('bob','a','customers')).status,200);
+ assert.equal((await change('alice','a','bob','member','admin')).status,409);
+ assert.equal((await change('alice','a','bob','admin','member')).status,200);
+ assert.equal((await request('bob','a','customers')).status,404);
+});
+test('removal revokes workspace access without deleting unrelated memberships',async t=>{
+ const {change,request,team}=await fixture(t);
+ assert.equal((await change('carol','a','bob','member',null,'DELETE')).status,409);
+ assert.equal((await change('alice','a','alice','owner',null,'DELETE')).status,400);
+ assert.equal((await change('alice','a','carol','admin',null,'DELETE')).status,200);
+ assert.equal((await request('carol','a','customers')).status,404);
+ assert.equal((await change('alice','a','bob','member',null,'DELETE')).status,200);
+ assert.equal((await request('bob','b','customers')).status,200);
+ assert.deepEqual((await (await team('alice','a')).json()).members.map(m=>m.id),['alice']);
 });
