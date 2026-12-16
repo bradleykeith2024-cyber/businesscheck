@@ -2,7 +2,7 @@ import {copyFile,mkdir,lstat,rm} from 'node:fs/promises';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 // Explicit public allowlist. Add new browser files here deliberately.
-// estimate-validation is a shared pure validation module, not a server API.
+// The two shared validation modules below contain pure business validation, not server APIs.
 export const publicFiles=Object.freeze([
  "account.html",
  "assistant.png",
@@ -84,7 +84,8 @@ export const publicFiles=Object.freeze([
  "website-trust.js",
  "website-visibility.js",
  "welcome.html",
- "server-preparation/estimate-validation.js"
+ "server-preparation/estimate-validation.js",
+ "server-preparation/financial-validation.js"
 ]);
 export async function buildPublicSite(root,output){
  for(const file of publicFiles){
