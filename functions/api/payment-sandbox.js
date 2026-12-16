@@ -1,0 +1,59 @@
+import {authenticatedAccount} from '../../server-preparation/sessions.js';
+import {reserveCheckout,recordCheckoutCreation} from '../../server-preparation/checkout-attempts.js';
+import {reserveTip,recordTipCreation} from '../../server-preparation/voluntary-tips.js';
+import {createStripeSandbox} from '../../server-preparation/stripe-sandbox.js';
+import {createStripeTipCheckout} from '../../server-preparation/stripe-tips.js';
+import {createStripeBillingPortal} from '../../server-preparation/stripe-billing-portal.js';
+const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
+const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
+export function sandboxConfig(request,env){
+ const origin=new URL(request.url).origin;
+ // Production origin is intentionally excluded. Use an isolated staging host
+ // with independently provisioned test accounts and a dedicated D1 binding.
+ if(env.PAYMENT_SANDBOX_ENABLED!=='true'||env.CUSTOMER_AUTH_ENABLED!=='true'||!env.PAYMENT_SANDBOX_DB||env.PAYMENT_SANDBOX_DB===env.DB||origin!==env.PAYMENT_SANDBOX_ORIGIN||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin)||origin==='https://businesscheck.pages.dev'||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return null;
+ return {db:env.PAYMENT_SANDBOX_DB,secret:env.STRIPE_TEST_SECRET,origin};
+}
+async function smallJson(request){
+ if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type')||'')||!request.body)throw Error('Invalid body');
+ const reader=request.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});let size=0,body='';
+ try{while(true){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>2048){await reader.cancel();throw Error('Body too large');}body+=decoder.decode(value,{stream:true});}body+=decoder.decode();return JSON.parse(body);}finally{reader.releaseLock();}
+}
+export async function onRequestPost({request,env}){
+ const cfg=sandboxConfig(request,env);
+ if(!cfg)return reply({error:'Sandbox billing unavailable.'},503);
+ if(request.headers.get('Origin')!==cfg.origin)return reply({error:'Origin denied.'},403);
+ try{
+  const now=Math.floor(Date.now()/1000),account=await authenticatedAccount(cfg.db,request,now);
+  if(!account)return reply({error:'Unauthorized.'},401);
+  let body;try{body=await smallJson(request);}catch{return reply({error:'Invalid request.'},400);}
+  if(!body||typeof body!=='object'||Array.isArray(body)||!valid(body.workspace)||!['subscription','tip','portal'].includes(body.action))return reply({error:'Invalid request.'},400);
+  const workspace=body.workspace;
+  if(body.action==='portal'){
+   const result=await createStripeBillingPortal({db:cfg.db,account,workspace,now,secret:cfg.secret,configurationId:env.STRIPE_TEST_PORTAL_CONFIGURATION,enabled:true});
+   return result.allowed?reply({testMode:true,url:result.url}):reply({error:'Billing portal unavailable.'},404);
+  }
+  let reservation,record,create;
+  if(body.action==='subscription'){
+   let policy;try{policy=JSON.parse(env.PAYMENT_SANDBOX_POLICY||'null');}catch{return reply({error:'Checkout unavailable.'},503);}
+   reservation=await reserveCheckout(cfg.db,{account,workspace,plan:body.plan,policy,now});
+   if(!reservation.allowed)return reply({error:'Checkout unavailable or already pending.'},409);
+   record=(state,sessionId=null)=>recordCheckoutCreation(cfg.db,{id:reservation.attemptId,state,sessionId,now:Math.floor(Date.now()/1000)});
+   create=()=>createStripeSandbox({secret:cfg.secret,enabled:true}).createSubscriptionCheckout({reservation,workspace});
+  }else{
+   reservation=await reserveTip(cfg.db,{account,workspace,amountMinor:body.amountMinor,consent:body.consent,enabled:env.PAYMENT_SANDBOX_TIPS==='true',now});
+   if(!reservation.allowed)return reply({error:'Tip checkout unavailable or already pending.'},409);
+   record=(state,sessionId=null)=>recordTipCreation(cfg.db,{attemptId:reservation.attemptId,state,sessionId,now:Math.floor(Date.now()/1000)});
+   create=()=>createStripeTipCheckout({reservation,workspace,secret:cfg.secret,enabled:true});
+  }
+  try{
+   const result=await create();
+   if(!await record('open',result.sessionId))throw Error('Checkout reservation changed');
+   return reply({testMode:true,url:result.url});
+  }catch{
+   // An external request may have succeeded despite a timeout. Do not release
+   // the reservation or create another session until reconciliation.
+   try{await record('uncertain');}catch{}
+   return reply({error:'Checkout requires reconciliation.'},503);
+  }
+ }catch{return reply({error:'Sandbox billing unavailable.'},503);}
+}
