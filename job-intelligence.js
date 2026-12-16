@@ -1,0 +1,57 @@
+// Planning estimates only: all production rates and costs must be supplied by the business.
+function number(value,name,min=0,max=1e9){
+ if(typeof value!=='number'||!Number.isFinite(value)||value<min||value>max)throw Error('Invalid '+name);
+ return value;
+}
+function money(value,name){return number(value,name,0,1e9);}
+function cents(value){const result=Math.round((value+Number.EPSILON)*100);if(!Number.isSafeInteger(result))throw Error('Estimate exceeds supported range');return result;}
+function list(value,name,max=100){if(!Array.isArray(value)||value.length>max)throw Error('Invalid '+name);return value;}
+function label(value,name){if(typeof value!=='string'||!value.trim()||value.length>160)throw Error('Invalid '+name);return value.trim();}
+
+export function estimateMeasurements(sections){
+ let area=0,perimeter=0;
+ const details=list(sections,'sections').map(section=>{
+  const length=number(section.length,'length',0.001,100000),width=number(section.width,'width',0.001,100000);
+  const a=length*width,p=2*(length+width);area+=a;perimeter+=p;
+  return {length,width,area:a,perimeter:p};
+ });
+ return {area,perimeter,sections:details};
+}
+export function estimateJob(input){
+ if(!input||typeof input!=='object'||Array.isArray(input))throw Error('Invalid job estimate');
+ const measurements=estimateMeasurements(input.sections??[]);
+ const quantities={area:measurements.area,perimeter:measurements.perimeter,fixed:1};
+ const crew=number(input.crewSize,'crew size',1,1000);
+ if(!Number.isInteger(crew))throw Error('Crew size must be a whole number');
+ const basis=input.laborBasis??'area';
+ if(!Object.hasOwn(quantities,basis))throw Error('Invalid labor basis');
+ const rate=number(input.productivity,'productivity',0.000001,1e9);
+ const efficiency=number(input.efficiencyPercent??100,'efficiency',1,100)/100;
+ const setup=number(input.setupHours??0,'setup hours',0,10000);
+ const productiveWorkerHours=quantities[basis]/rate;
+ const elapsedHours=productiveWorkerHours/(crew*efficiency)+setup;
+ const paidWorkerHours=elapsedHours*crew;
+ const laborCents=cents(paidWorkerHours*money(input.hourlyLaborCost,'hourly labor cost'));
+ let materialCents=0;
+ const materials=list(input.materials??[],'materials').map(item=>{
+  const name=label(item.name,'material name'),unit=label(item.unit,'material unit');
+  if(!Object.hasOwn(quantities,item.basis))throw Error('Invalid material basis');
+  const quantityPerUnit=number(item.quantityPerUnit,'material quantity',0,1e9);
+  const waste=number(item.wastePercent??0,'material waste',0,1000)/100;
+  const packageSize=number(item.packageSize??1,'package size',0.000001,1e9);
+  const requiredQuantity=quantities[item.basis]*quantityPerUnit*(1+waste);
+  // Tolerate tiny binary rounding error at an exact package boundary.
+  const ratio=requiredQuantity/packageSize;
+  const packages=Math.ceil(ratio>0&&Math.abs(ratio-Math.round(ratio))<=Number.EPSILON*Math.max(1,ratio)*4?Math.round(ratio):ratio);
+  if(!Number.isSafeInteger(packages)||packages<0)throw Error('Material quantity exceeds supported range');
+  const purchasedQuantity=packages*packageSize,costCents=cents(packages*money(item.packageCost,'material package cost'));
+  materialCents+=costCents;
+  if(!Number.isSafeInteger(materialCents))throw Error('Material total exceeds supported range');
+  return {name,unit,requiredQuantity,purchasedQuantity,packages,costCents};
+ });
+ const otherCents=cents(money(input.otherCosts??0,'other costs')),revenueCents=cents(money(input.price??0,'job price'));
+ const totalCostCents=laborCents+materialCents+otherCents;
+ if(!Number.isSafeInteger(totalCostCents))throw Error('Job total exceeds supported range');
+ const profitCents=revenueCents-totalCostCents;
+ return {measurements,crewSize:crew,elapsedHours,paidWorkerHours,productiveWorkerHours,materials,laborCents,materialCents,otherCents,totalCostCents,revenueCents,profitCents,marginPercent:revenueCents?profitCents/revenueCents*100:null};
+}
