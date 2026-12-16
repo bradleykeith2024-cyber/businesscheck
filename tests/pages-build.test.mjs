@@ -11,7 +11,7 @@ test('Pages build includes reviewed browser assets and excludes server-only sour
  assert.equal(await buildPublicSite(root,output),publicFiles.length);
  for(const f of ['index.html','welcome.html','account.html','customer-dashboard.js','launch-readiness.js','pilot-feedback.js','server-preparation/estimate-validation.js'])assert.ok((await stat(join(output,f))).isFile());
  for(const f of ['database','functions','workers','tests','.github','package.json','server-preparation/PRODUCTION-LAUNCH.md','server-preparation/sessions.js'])await assert.rejects(stat(join(output,f)),{code:'ENOENT'});
- assert.deepEqual(await readdir(join(output,'server-preparation')),['estimate-validation.js']);
+ assert.deepEqual((await readdir(join(output,'server-preparation'))).sort(),['estimate-validation.js','financial-validation.js']);
  for(const file of publicFiles.filter(f=>f.endsWith('.js'))){
   const text=await readFile(join(output,file),'utf8');
   for(const match of text.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)['"](\.{1,2}\/[^'"]+)['"]/g)){
