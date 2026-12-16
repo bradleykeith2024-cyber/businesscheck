@@ -1,4 +1,5 @@
-import {customerRequest} from './customer-api.js';
+import {customerRequest,customerDocument,saveCustomerDocument} from './customer-api.js';
+import {prepareLeadCustomer} from './lead-customer-conversion.js';
 const statuses=['new','contacted','quoted','won','closed'];
 const labels={new:'New',contacted:'Contacted',quoted:'Quoted',won:'Won',closed:'Closed'};
 export function mountWebsiteLeads(root,workspace){
@@ -70,7 +71,22 @@ export function mountWebsiteLeads(root,workspace){
    }
    update.onclick=()=>{if(statuses.includes(status.value))void mutate('PATCH',{status:status.value,revision:lead.revision});};
    remove.onclick=()=>{if(!busy&&!inboxBusy&&confirm('Permanently delete this lead and its contact information?'))void mutate('DELETE');};
-   card.append(field('Lead status',status),update,remove,notice);list.append(card);
+   const convert=button('Add to customers'),followUp=el('input');followUp.type='date';followUp.min='1900-01-01';followUp.max='2200-12-31';
+   convert.onclick=async()=>{
+    if(busy||inboxBusy||ticket!==inboxTicket||!live())return;
+    if(!confirm('Add this lead as a prospective customer? The contact details and service request will be copied into this workspace. No messages will be sent.'))return;
+    busy=true;inboxBusy=true;filter.disabled=refresh.disabled=status.disabled=update.disabled=remove.disabled=convert.disabled=followUp.disabled=true;notice.textContent='Checking customer records…';
+    try{
+     let doc;try{doc=await customerDocument(workspace,'customers');}catch(error){if(error.status!==404)throw error;doc={payload:{records:[]},revision:0};}
+     if(!live()||ticket!==inboxTicket)return;
+     const result=prepareLeadCustomer(doc.payload,lead,{id:crypto.randomUUID(),now:new Date().toISOString(),followUp:followUp.value});
+     if(result.kind==='existing'){notice.textContent='Matching customer already exists: '+result.name+'. No record was changed.';return;}
+     await saveCustomerDocument(workspace,'customers',result.payload,doc.revision);
+     if(live()&&ticket===inboxTicket){notice.textContent='Prospective customer added. Reload the Customer Manager to view the record. Lead status is unchanged.';convert.textContent='Added to customers';}
+    }catch(error){if(live()&&ticket===inboxTicket)notice.textContent=error.status===409?'Customer records changed elsewhere. Retry to check the latest records.':error.status===413?'Customer storage limit reached.':'Unable to add customer. Check the follow-up date and try again.';}
+    finally{busy=false;inboxBusy=false;if(live()&&ticket===inboxTicket)filter.disabled=refresh.disabled=status.disabled=update.disabled=remove.disabled=convert.disabled=followUp.disabled=false;}
+   };
+   card.append(field('Lead status',status),update,remove,field('Optional customer follow-up date',followUp),convert,notice);list.append(card);
   }
  }
  async function loadInbox(){
