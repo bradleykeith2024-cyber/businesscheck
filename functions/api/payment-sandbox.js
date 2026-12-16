@@ -1,3 +1,5 @@
+import {checkoutPrice,checkoutPlans} from '../../server-preparation/checkout-gate.js';
+import {restrictionStatus} from '../../server-preparation/restrictions.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {reserveCheckout,recordCheckoutCreation} from '../../server-preparation/checkout-attempts.js';
 import {reserveTip,recordTipCreation} from '../../server-preparation/voluntary-tips.js';
@@ -29,7 +31,7 @@ export async function onRequestPost({request,env}){
   if(!body||typeof body!=='object'||Array.isArray(body)||!valid(body.workspace)||!['subscription','tip','portal'].includes(body.action))return reply({error:'Invalid request.'},400);
   const workspace=body.workspace;
   if(body.action==='portal'){
-   const result=await createStripeBillingPortal({db:cfg.db,account,workspace,now,secret:cfg.secret,configurationId:env.STRIPE_TEST_PORTAL_CONFIGURATION,enabled:true});
+   const result=await createStripeBillingPortal({db:cfg.db,account,workspace,now,secret:cfg.secret,configurationId:env.STRIPE_TEST_PORTAL_CONFIGURATION,origin:cfg.origin,enabled:true});
    return result.allowed?reply({testMode:true,url:result.url}):reply({error:'Billing portal unavailable.'},404);
   }
   let reservation,record,create;
@@ -38,12 +40,12 @@ export async function onRequestPost({request,env}){
    reservation=await reserveCheckout(cfg.db,{account,workspace,plan:body.plan,policy,now});
    if(!reservation.allowed)return reply({error:'Checkout unavailable or already pending.'},409);
    record=(state,sessionId=null)=>recordCheckoutCreation(cfg.db,{id:reservation.attemptId,state,sessionId,now:Math.floor(Date.now()/1000)});
-   create=()=>createStripeSandbox({secret:cfg.secret,enabled:true}).createSubscriptionCheckout({reservation,workspace});
+   create=()=>createStripeSandbox({secret:cfg.secret,origin:cfg.origin,enabled:true}).createSubscriptionCheckout({reservation,workspace});
   }else{
    reservation=await reserveTip(cfg.db,{account,workspace,amountMinor:body.amountMinor,consent:body.consent,enabled:env.PAYMENT_SANDBOX_TIPS==='true',now});
    if(!reservation.allowed)return reply({error:'Tip checkout unavailable or already pending.'},409);
    record=(state,sessionId=null)=>recordTipCreation(cfg.db,{attemptId:reservation.attemptId,state,sessionId,now:Math.floor(Date.now()/1000)});
-   create=()=>createStripeTipCheckout({reservation,workspace,secret:cfg.secret,enabled:true});
+   create=()=>createStripeTipCheckout({reservation,workspace,secret:cfg.secret,origin:cfg.origin,enabled:true});
   }
   try{
    const result=await create();
@@ -55,5 +57,24 @@ export async function onRequestPost({request,env}){
    try{await record('uncertain');}catch{}
    return reply({error:'Checkout requires reconciliation.'},503);
   }
+ }catch{return reply({error:'Sandbox billing unavailable.'},503);}
+}
+
+export async function onRequestGet({request,env}){
+ const cfg=sandboxConfig(request,env);
+ if(!cfg)return reply({error:'Sandbox billing unavailable.'},503);
+ try{
+  const now=Math.floor(Date.now()/1000),account=await authenticatedAccount(cfg.db,request,now);
+  if(!account)return reply({error:'Unauthorized.'},401);
+  const [workspaces,restrictions]=await Promise.all([
+   cfg.db.prepare("SELECT w.id,w.name,b.plan_key,b.status,b.provider_customer_id,b.provider_subscription_id FROM memberships m JOIN workspaces w ON w.id=m.workspace_id LEFT JOIN billing_accounts b ON b.workspace_id=w.id WHERE m.account_id=? AND m.role='owner' ORDER BY w.name,w.id").bind(account).all(),
+   cfg.db.prepare("SELECT kind,starts_at,ends_at,revoked_at FROM account_restrictions WHERE account_id=?").bind(account).all()
+  ]);
+  if(!workspaces.success||!restrictions.success||!Array.isArray(workspaces.results)||!Array.isArray(restrictions.results))throw Error('Lookup failed');
+  const restriction=restrictionStatus(restrictions.results,now);
+  if(restriction.blocked)return reply({error:'Unauthorized.'},401);
+  let policy=null;try{policy=JSON.parse(env.PAYMENT_SANDBOX_POLICY||'null');}catch{}
+  const plans=checkoutPlans.map(p=>checkoutPrice(policy,p)).filter(Boolean).map(({plan,amountMinor})=>({plan,amountMinor}));
+  return reply({testMode:true,plans,workspaces:workspaces.results.map(w=>({id:w.id,name:w.name,plan:w.plan_key??'free',checkoutAvailable:!restriction.paidBlocked&&w.provider_subscription_id==null&&(w.status==null||w.status==='free')&&(w.plan_key==null||w.plan_key==='free')&&plans.length>0,portalAvailable:typeof w.provider_customer_id==='string'&&w.provider_customer_id.startsWith('cus_')&&typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string',tipsAvailable:env.PAYMENT_SANDBOX_TIPS==='true'}))});
  }catch{return reply({error:'Sandbox billing unavailable.'},503);}
 }
