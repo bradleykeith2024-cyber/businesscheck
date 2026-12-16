@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {documentTemplates,populateTemplate} from '../document-templates.js';
 test('all seventeen templates generate editable text with unique identifiers',()=>{
  assert.equal(documentTemplates.length,17);
- assert.equal(new Set(documentTemplates.map(t=>t.id)).size,8);
+ assert.equal(new Set(documentTemplates.map(t=>t.id)).size,documentTemplates.length);
  for(const t of documentTemplates){
   const draft=populateTemplate(t.id,{business:'Example Service Co.'});
   assert.ok(draft.includes('Example Service Co.'));
