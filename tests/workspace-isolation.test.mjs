@@ -10,6 +10,7 @@ async function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
  sql.exec(`
  CREATE TABLE account_sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,revoked_at INTEGER,created_at INTEGER,expires_at INTEGER);
+ CREATE TABLE account_restrictions(account_id TEXT,kind TEXT,starts_at INTEGER,ends_at INTEGER,revoked_at INTEGER);
  CREATE TABLE accounts(id TEXT PRIMARY KEY,email TEXT);
  INSERT INTO accounts VALUES ('alice','alice@example.test'),('bob','bob@example.test'),('carol','carol@example.test');
  CREATE TABLE memberships(account_id TEXT,workspace_id TEXT,role TEXT,PRIMARY KEY(account_id,workspace_id));
