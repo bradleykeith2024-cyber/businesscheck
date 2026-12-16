@@ -8,10 +8,10 @@ export function mountLeadAutomation(root,workspace){
  let enabled=false,ready=false,busy=false,stopped=false,last=null,desktopEnabled=false,timer;
  const api=(action)=>customerRequest('lead-automation?'+new URLSearchParams({workspace,...(action?{action}:{})}),action?{method:'POST'}:undefined);
  function controls(){toggle.disabled=busy||!ready;refresh.disabled=busy;toggle.textContent=enabled?'Disable CRM sync':'Enable CRM sync';}
- function bookingSummary(data){return data.pendingBookings===null||data.pendingBookings===undefined?'Booking alerts unavailable.':data.pendingBookings+' pending appointment(s) · '+data.upcomingBookings+' confirmed within 24 hours';}
+ function bookingSummary(data){return (data.pendingBookings===null||data.pendingBookings===undefined?'Booking alerts unavailable.':data.pendingBookings+' pending appointment(s) · '+data.upcomingBookings+' confirmed within 24 hours')+(data.bookingContactDue?' · '+data.bookingContactDue.confirmations+' confirmations to send · '+data.bookingContactDue.reminders+' reminders due':'');}
  function notify(data){
   if(!desktopEnabled||!last||typeof Notification==='undefined'||Notification.permission!=='granted')return;
-  if(data.newCount>last.newCount||data.dueCount>last.dueCount||(Number.isInteger(data.pendingBookings)&&data.pendingBookings>(last.pendingBookings??0))||(Number.isInteger(data.upcomingBookings)&&data.upcomingBookings>(last.upcomingBookings??0))){
+  if(data.newCount>last.newCount||data.dueCount>last.dueCount||(Number.isInteger(data.pendingBookings)&&data.pendingBookings>(last.pendingBookings??0))||(Number.isInteger(data.upcomingBookings)&&data.upcomingBookings>(last.upcomingBookings??0))||(data.bookingContactDue&&((data.bookingContactDue.confirmations>(last.bookingContactDue?.confirmations??0))||(data.bookingContactDue.reminders>(last.bookingContactDue?.reminders??0))))){
    try{new Notification('BusinessCheck AI',{body:data.newCount+' new lead(s) and '+data.dueCount+' other follow-up(s) due. '+bookingSummary(data)});}catch{notice.textContent='Desktop alerts are unavailable on this device. In-app notifications remain available.';}
   }
  }
