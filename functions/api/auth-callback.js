@@ -10,7 +10,7 @@ export async function onRequestGet({request,env}){
  const result=await finishAuthorization({db:env.DB,request,now:Math.floor(Date.now()/1000),exchangeVerifiedIdentity:args=>exchangeIdentity(env,args)});
  if(!result?.allowed)return new Response('Login denied',{status:403,headers});
  headers.append('Set-Cookie',result.cookie);
- headers.set('Location','/');
+ headers.set('Location','/account.html');
  return new Response(null,{status:303,headers});
  }catch{return new Response('Login failed. Please start again.',{status:400,headers});}
 }
