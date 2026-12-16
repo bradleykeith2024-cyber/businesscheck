@@ -11,10 +11,10 @@ export function mountJobManager(root,workspace,role){
  assignee.add(new Option('Unassigned',''));
  form.append(field('Job title',title),field('Scheduled date',date),field('Job location',location),field('Employee instructions',instructions));
  if(owner)form.append(field('Assign to',assignee));
- form.append(save);
+ const cancelEdit=el('button','Cancel edit');cancelEdit.type='button';cancelEdit.hidden=true;form.append(save,cancelEdit);
  root.replaceChildren(el('h2',manager?'Job scheduling':'My assigned jobs'),el('p',manager?'Schedule work and track job progress. Keep confidential financial details out of employee instructions.':'View your assignments and mark work started or completed.'),...(manager?[form]:[]),field('Filter month (optional)',month),refresh,status,list);
- let busy=false,records=[],people=new Map(),truncated=false;
- function setBusy(value){busy=value;refresh.disabled=save.disabled=month.disabled=title.disabled=date.disabled=location.disabled=instructions.disabled=assignee.disabled=value;for(const b of list.querySelectorAll('button'))b.disabled=value;}
+ let busy=false,records=[],people=new Map(),truncated=false,editing=null,rosterReady=false;
+ function setBusy(value){busy=value;refresh.disabled=save.disabled=month.disabled=title.disabled=date.disabled=location.disabled=instructions.disabled=assignee.disabled=value||!rosterReady;cancelEdit.disabled=value;for(const b of list.querySelectorAll('button'))b.disabled=value;}
  function render(){
   list.replaceChildren();
   const visible=records.filter(job=>!month.value||job.scheduled_date.startsWith(month.value+'-')).sort((a,b)=>a.scheduled_date.localeCompare(b.scheduled_date)||a.title.localeCompare(b.title));
@@ -25,6 +25,7 @@ export function mountJobManager(root,workspace,role){
    if(job.location)article.append(el('p','Location: '+job.location));
    if(job.instructions){const note=el('p',job.instructions);note.style.whiteSpace='pre-wrap';article.append(note);}
    if(manager)article.append(el('p','Assigned: '+(job.assigned_account_id?(people.get(job.assigned_account_id)||'Team member'):'Unassigned')));
+   if(manager&&['scheduled','in_progress'].includes(job.status)){const edit=el('button','Edit / reschedule');edit.type='button';edit.onclick=()=>beginEdit(job);article.append(edit);}
    const actions=manager?['scheduled','in_progress','completed','cancelled'].filter(s=>s!==job.status):job.status==='scheduled'?['in_progress']:job.status==='in_progress'?['completed']:[];
    for(const next of actions){
     const labels={scheduled:'Mark scheduled',in_progress:'Start job',completed:'Complete job',cancelled:'Cancel job'};
@@ -36,26 +37,29 @@ export function mountJobManager(root,workspace,role){
   status.textContent=(visible.length?visible.length+' job(s) shown.':'No jobs in this view.')+(truncated?' Only the latest 200 jobs were loaded.':'');
  }
  async function load(){
-  records=[];people=new Map();list.replaceChildren();assignee.replaceChildren(new Option('Unassigned',''));
+  records=[];people=new Map();rosterReady=false;list.replaceChildren();assignee.replaceChildren(new Option('Unassigned',''));
   const result=await customerRequest(route({}));
   if(!Array.isArray(result.jobs))throw Error('Invalid jobs');
   records=result.jobs;truncated=result.truncated===true;
   if(owner){
-   try{const team=await customerRequest('team?'+new URLSearchParams({workspace}));for(const m of team.members){people.set(m.id,m.email);assignee.add(new Option(m.email+' ('+m.role+')',m.id));}}
+   try{const team=await customerRequest('team?'+new URLSearchParams({workspace}));for(const m of team.members){people.set(m.id,m.email);assignee.add(new Option(m.email+' ('+m.role+')',m.id));}rosterReady=true;}
    catch{status.textContent='Team roster unavailable. Jobs may still be scheduled unassigned.';}
   }
   render();
  }
+ function resetEdit(){editing=null;form.reset();save.textContent='Schedule job';cancelEdit.hidden=true;}
+ function beginEdit(job){if(busy)return;editing=job;title.value=job.title;date.value=job.scheduled_date;location.value=job.location||'';instructions.value=job.instructions||'';if(owner&&rosterReady){if(job.assigned_account_id&&!people.has(job.assigned_account_id))assignee.add(new Option('Current assigned employee',job.assigned_account_id));assignee.value=job.assigned_account_id||'';}save.textContent='Save job changes';cancelEdit.hidden=false;title.focus();}
+ cancelEdit.onclick=resetEdit;
  async function perform(action){
   if(busy)return;setBusy(true);status.textContent='Updating schedule…';
-  try{if(action)await action();await load();}
-  catch{records=[];list.replaceChildren();status.textContent='Unable to confirm job operation. Refresh before retrying.';}
+  try{if(action)await action();resetEdit();await load();}
+  catch{records=[];resetEdit();list.replaceChildren();status.textContent='Unable to confirm job operation. Refresh before retrying.';}
   finally{setBusy(false);}
  }
  async function update(job,next){
   if(busy||!window.confirm('Change '+job.title+' to '+next.replaceAll('_',' ')+'?'))return;
   await perform(()=>customerRequest(route({id:job.id,revision:String(job.revision),status:next}),{method:'PATCH'}));
  }
- form.onsubmit=e=>{e.preventDefault();if(!manager||busy||!form.reportValidity())return;void perform(async()=>{await customerRequest(route({}),{method:'POST',body:{title:title.value.trim(),scheduled_date:date.value,location:location.value.trim(),instructions:instructions.value.trim(),assigned_account_id:owner?assignee.value||null:null}});form.reset();});};
+ form.onsubmit=e=>{e.preventDefault();if(!manager||busy||!form.reportValidity())return;void perform(async()=>{const body={title:title.value.trim(),scheduled_date:date.value,location:location.value.trim(),instructions:instructions.value.trim(),...(owner&&rosterReady?{assigned_account_id:assignee.value||null}:{})};await customerRequest(route(editing?{id:editing.id,revision:String(editing.revision)}:{}),{method:editing?'PUT':'POST',body});});};
  month.onchange=()=>{if(!busy)render();};refresh.onclick=()=>void perform();void perform();
 }
