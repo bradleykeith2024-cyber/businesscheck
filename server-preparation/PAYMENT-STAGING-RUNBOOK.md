@@ -37,7 +37,7 @@ Configure a separate OIDC test client and register the exact staging callback. S
 
 Keep live email, AI and other optional services disabled unless separately tested. No live Stripe keys belong in this environment.
 
-After staging login is working, an allowlisted administrator can visit /api/staging-readiness to check local configuration. It works before payments are enabled, does not expose secret values, and does not verify remote providers. Disable diagnostics after the test. Never mark production ready on this result alone.
+After staging login is working, an allowlisted administrator can visit /api/staging-readiness to check local configuration. It works before payments are enabled, does not expose secret values, and does not verify remote providers. An authorized staging administrator can also open /reconciliation-sandbox.html to inspect unresolved checkout, tip, refund, cancellation and recorded dispute queues. The page is read-only, does not verify remote provider state, and must never be treated as a complete dispute feed. Disable diagnostics after the test. Never mark production ready on this result alone.
 
 ## 3. Stripe sandbox
 
