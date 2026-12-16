@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readInitialStripePayment,reconcileInitialStripeEvent} from '../server-preparation/stripe-initial-payment.js';
+import {readStripeRenewal} from '../server-preparation/stripe-renewal.js';
 const now=1800000000,secret='sk_test_example';
 const event={id:'evt_test',livemode:false,type:'checkout.session.completed',data:{object:{id:'cs_test_example'}}};
 const meta={checkout_id:'attempt1',workspace_id:'w1',purpose:'subscription'};
@@ -20,7 +21,7 @@ function fixture(){
   assert.ok(objects[u.pathname],u.pathname);
   return Response.json(objects[u.pathname]);
  };
- return {objects,read:()=>readInitialStripePayment({event,secret,fetcher})};
+ return {objects,fetcher,read:()=>readInitialStripePayment({event,secret,fetcher})};
 }
 test('initial payment is reconstructed from six authenticated provider reads',async()=>{
  const {read}=fixture();const s=await read();
@@ -41,4 +42,19 @@ test('invalid webhook signature and disabled sandbox never query provider or dat
  const args={db,rawBody:new TextEncoder().encode(JSON.stringify(event)),signature:'invalid',webhookSecret:'whsec_example',secret,now,fetcher};
  assert.equal((await reconcileInitialStripeEvent({...args,enabled:false})).reason,'sandbox_disabled');
  assert.equal((await reconcileInitialStripeEvent({...args,enabled:true})).reason,'invalid_signature');
+});
+
+test('recurring invoice reconstructs a verified renewal, not an initial purchase',async()=>{
+ const {objects,fetcher}=fixture();
+ objects['/v1/invoices/in_1'].billing_reason='subscription_cycle';
+ const s=await readStripeRenewal({event:{...event,type:'invoice.paid',data:{object:{id:'in_1'}}},secret,fetcher});
+ assert.equal(s.initialPayment,false);assert.equal(s.paymentId,'pi_1');assert.equal(s.periodStart,now);assert.equal(s.periodEnd,now+2592000);
+});
+test('initial invoices are ignored and mismatched or refunded renewals require reconciliation',async()=>{
+ const e={...event,type:'invoice.paid',data:{object:{id:'in_1'}}};
+ const a=fixture();assert.deepEqual(await readStripeRenewal({event:e,secret,fetcher:a.fetcher}),{ignored:true});
+ for(const [path,change] of [['/v1/charges/ch_1',{refunded:true}],['/v1/subscriptions/sub_1',{latest_invoice:'in_other'}],['/v1/invoices/in_1',{status:'open'}]]){
+  const b=fixture();b.objects['/v1/invoices/in_1'].billing_reason='subscription_cycle';Object.assign(b.objects[path],change);
+  assert.equal(await readStripeRenewal({event:e,secret,fetcher:b.fetcher}),null);
+ }
 });
