@@ -1,10 +1,11 @@
 import {contractStatuses,contractStatusLabels,contractDeadlines,localContractDate,validContractDate} from './contract-tracking.js';
 import {customerTemplateOptions,customerTemplateFields} from './document-customer-fields.js';
+import {documentAIModes,documentAIPrompt} from './document-ai.js';
 import {reviewDocument} from './document-review.js';
 import {createWordDocument,wordFilename} from './document-word.js';
 import {openDocumentPrint} from './document-print.js';
 import {documentTemplates,populateTemplate,populateTemplateBody} from './document-templates.js';
-import {customerDocument,saveCustomerDocument} from './customer-api.js';
+import {customerRequest,customerDocument,saveCustomerDocument} from './customer-api.js';
 import {validContractPayload} from './server-preparation/contract-validation.js';
 export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
@@ -34,8 +35,12 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  const customerPanel=el('section');customerPanel.append(field('Existing customer',customerSelect),customerRefresh,customerApply,customerNotice);
  form.prepend(field('Choose template',select),customerPanel);form.append(generate);
  const reviewPanel=el('details'),reviewTitle=el('summary','Document completeness check'),reviewResults=el('div'),check=el('button','Check document');check.type='button';reviewPanel.append(reviewTitle,el('p','Checks for visible placeholders and blank lines, not legal validity, required clauses or signatures.'),check,reviewResults);
- root.replaceChildren(el('h2','Business document templates'),el('p','Editable starting drafts for service businesses. Contracts and employee forms must be reviewed for your jurisdiction and circumstances before use. These are not legal advice or guaranteed compliant forms. Information is not sent to AI. Drafts are stored in this business workspace only when you save them. Do not enter unnecessary sensitive personal information.'),saved,customPanel,form,el('h3','Document editor'),draft,reviewPanel,copy,download,word,print,notice);
- form.onsubmit=e=>{e.preventDefault();if(busy)return;if(draft.value&&!window.confirm('Replace the current document draft?'))return;const custom=templates.find(t=>t.id===select.value),values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));templateId=custom?'custom':select.value;trackingStatus.value='draft';expires.value=renewal.value='';draft.value=custom?populateTemplateBody(custom.body,values):populateTemplate(select.value,values);dirty=true;if(!name.value.trim())name.value=custom?.name||documentTemplates.find(t=>t.id===templateId).name;sync();notice.textContent='Draft created. Review and complete all remaining bracketed sections.';};
+ const aiPanel=el('details'),aiTitle=el('summary','AI-assisted wording and review'),aiMode=el('select'),aiExcerpt=el('textarea'),aiOutput=el('textarea'),aiStatus=el('p'),aiRun=el('button','Request AI suggestion'),aiCopy=el('button','Copy suggestion');let aiBusy=false,aiTicket=0;
+ for(const [key,label] of [['polish','Professional wording'],['simplify','Simplify wording'],['review','Review questions and unclear terms']])aiMode.add(new Option(label,key));
+ aiExcerpt.maxLength=2500;aiExcerpt.rows=7;aiOutput.rows=7;aiOutput.readOnly=true;aiRun.type=aiCopy.type='button';aiCopy.disabled=true;aiStatus.setAttribute('role','status');
+ aiPanel.append(aiTitle,el('p','Optional: paste only the excerpt you want help with, after removing personal information, confidential terms and signatures. This excerpt will be sent to the AI service and uses your existing AI allowance. Suggestions are not legal advice.'),field('Action',aiMode),field('Redacted excerpt (maximum 2,500 characters)',aiExcerpt),aiRun,aiStatus,field('Suggested wording or review notes',aiOutput),aiCopy,el('p','Review the response and manually paste any wording you approve into your document. AI never changes or saves the original draft automatically.'));
+ root.replaceChildren(el('h2','Business document templates'),el('p','Editable starting drafts for service businesses. Contracts and employee forms must be reviewed for your jurisdiction and circumstances before use. These are not legal advice or guaranteed compliant forms. Information is not sent to AI unless you explicitly submit an excerpt using the optional AI tool. Drafts are stored in this business workspace only when you save them. Do not enter unnecessary sensitive personal information.'),saved,customPanel,form,el('h3','Document editor'),draft,reviewPanel,aiPanel,copy,download,word,print,notice);
+ form.onsubmit=e=>{e.preventDefault();if(busy)return;if(draft.value&&!window.confirm('Replace the current document draft?'))return;resetAI();const custom=templates.find(t=>t.id===select.value),values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));templateId=custom?'custom':select.value;trackingStatus.value='draft';expires.value=renewal.value='';draft.value=custom?populateTemplateBody(custom.body,values):populateTemplate(select.value,values);dirty=true;if(!name.value.trim())name.value=custom?.name||documentTemplates.find(t=>t.id===templateId).name;sync();notice.textContent='Draft created. Review and complete all remaining bracketed sections.';};
  copy.onclick=async()=>{if(!draft.value.trim())return;try{await navigator.clipboard.writeText(draft.value);notice.textContent='Document copied.';}catch{draft.select();notice.textContent='Clipboard unavailable. Copy the selected text manually.';}};
  download.onclick=()=>{if(!draft.value.trim())return;const url=URL.createObjectURL(new Blob([draft.value],{type:'text/plain;charset=utf-8'}));const a=el('a');a.href=url;a.download='businesscheck-document.txt';root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice.textContent='Text document exported.';};
 
@@ -50,7 +55,12 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
   }catch(error){reviewResults.append(el('p',error instanceof Error?error.message:'Unable to check document.'));}
  }
  check.onclick=showReview;reviewPanel.addEventListener('toggle',()=>{if(reviewPanel.open)showReview();});
+ function resetAI(){++aiTicket;aiExcerpt.value=aiOutput.value='';aiStatus.textContent='';aiRun.disabled=aiBusy||busy;aiCopy.disabled=true;}
+ aiExcerpt.oninput=aiMode.onchange=()=>{++aiTicket;aiOutput.value='';aiCopy.disabled=true;aiStatus.textContent='';};
+ aiRun.onclick=async()=>{if(aiBusy||busy)return;let message;try{message=documentAIPrompt(aiMode.value,aiExcerpt.value);}catch(error){aiStatus.textContent=error.message;return;}if(!window.confirm('Send this redacted excerpt to the AI service using your existing AI allowance?'))return;const ticket=++aiTicket;aiBusy=true;aiRun.disabled=true;aiCopy.disabled=true;aiOutput.value='';aiStatus.textContent='Preparing suggestion…';try{const answer=await customerRequest('chat',{method:'POST',body:{workspace,message,useBusinessProfile:false,webSearch:false}});if(ticket!==aiTicket)return;if(typeof answer.response!=='string'||!answer.response.trim()||answer.response.length>16000)throw Error('Invalid response');aiOutput.value=answer.response;aiCopy.disabled=false;aiStatus.textContent='Suggestion ready. Review it before using it.';}catch(error){if(ticket===aiTicket)aiStatus.textContent=error.status===429?'AI allowance reached. Use the local editor instead.':'AI suggestion unavailable. Your document has not changed.';}finally{aiBusy=false;aiRun.disabled=busy;}};
+ aiCopy.onclick=async()=>{if(!aiOutput.value)return;try{await navigator.clipboard.writeText(aiOutput.value);aiStatus.textContent='Suggestion copied.';}catch{aiOutput.focus();aiOutput.select();aiStatus.textContent='Copy the selected text manually.';}};
  function sync(){
+  aiRun.disabled=busy||aiBusy;
   check.disabled=busy||!draft.value.trim();if(reviewPanel.open)showReview();else reviewResults.replaceChildren();
   save.disabled=busy||!ready||!templateId||!draft.value.trim();
   copy.disabled=download.disabled=print.disabled=word.disabled=busy||!draft.value.trim();
@@ -70,12 +80,12 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
    const row=el('li'),open=el('button',record.name),remove=el('button','Delete');
    open.type=remove.type='button';open.disabled=remove.disabled=busy||!ready;
    remove.setAttribute('aria-label','Delete '+record.name);
-   open.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){current=record.id;templateId=record.templateId;if(templateId!=='custom')select.value=templateId;name.value=record.name;draft.value=record.body;trackingStatus.value=record.status??'draft';expires.value=record.expiresOn??'';renewal.value=record.renewalReviewOn??'';dirty=false;sync();}};
+   open.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){resetAI();current=record.id;templateId=record.templateId;if(templateId!=='custom')select.value=templateId;name.value=record.name;draft.value=record.body;trackingStatus.value=record.status??'draft';expires.value=record.expiresOn??'';renewal.value=record.renewalReviewOn??'';dirty=false;sync();}};
    remove.onclick=()=>{if(!busy&&window.confirm('Delete '+record.name+' from this workspace?'))void persist(records.filter(r=>r.id!==record.id),record.id===current?null:current,record.id===current);};
    row.append(open,el('span',' — '+contractStatusLabels[state]+(record.expiresOn?' · Expires '+record.expiresOn:'')+(record.renewalReviewOn?' · Review '+record.renewalReviewOn:'')),remove);list.append(row);
   }
  }
- function clear(){current=null;templateId=null;name.value='';draft.value='';trackingStatus.value='draft';expires.value=renewal.value='';dirty=false;form.reset();fields.business.value=businessName;}
+ function clear(){resetAI();current=null;templateId=null;name.value='';draft.value='';trackingStatus.value='draft';expires.value=renewal.value='';dirty=false;form.reset();fields.business.value=businessName;}
  async function load(){
   if(busy)return;busy=true;ready=false;sync();
   try{
