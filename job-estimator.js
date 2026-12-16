@@ -1,6 +1,8 @@
 import {estimateJob} from './job-intelligence.js';
+import {customerDocument,saveCustomerDocument} from './customer-api.js';
+import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 
-export function mountJobEstimator(root){
+export function mountJobEstimator(root,workspace){
  const el=(tag,label)=>{const n=document.createElement(tag);if(label!==undefined)n.textContent=label;return n;};
  const field=(label,input)=>{const wrapper=el('label',label+' ');wrapper.style.display='block';wrapper.append(input);return wrapper;};
  function numeric(value,min=0,max=1e9,step='any'){const n=el('input');n.type='number';n.min=String(min);n.max=String(max);n.step=step;n.required=true;n.value=String(value);return n;}
@@ -9,6 +11,9 @@ export function mountJobEstimator(root){
  const form=el('form'),sections=el('div'),materials=el('div'),result=el('section'),notice=el('p');
  notice.setAttribute('role','status');
  const sectionRows=[],materialRows=[];
+ const savedPanel=el('section'),savedList=el('ul'),savedStatus=el('p'),refresh=el('button','Refresh saved estimates'),recordName=el('input'),saveRecord=el('button','Save estimate'),newRecord=el('button','New estimate');
+ refresh.type=saveRecord.type=newRecord.type='button';recordName.maxLength=160;savedStatus.setAttribute('role','status');saveRecord.disabled=true;let records=[],revision=0,ready=false,busy=false,current=null,calculated=null;
+ savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,savedList,field('Estimate name',recordName),saveRecord,newRecord);
  const addSection=el('button','Add rectangular section'),addMaterial=el('button','Add material'),calculate=el('button','Calculate estimate');
  addSection.type=addMaterial.type='button';calculate.type='submit';
  function row(container,rows,fields,read){
@@ -20,20 +25,20 @@ export function mountJobEstimator(root){
   remove.onclick=()=>{rows.splice(rows.indexOf(item),1);group.remove();invalidate();};
   invalidate();
  }
- function invalidate(){result.replaceChildren();notice.textContent='Calculate to update your estimate.';}
- function section(){const length=numeric('',0.001,100000),width=numeric('',0.001,100000);row(sections,sectionRows,[['Length (ft)',length],['Width (ft)',width]],()=>({length:length.valueAsNumber,width:width.valueAsNumber}));}
- function material(){
+ function invalidate(){calculated=null;saveRecord.disabled=true;result.replaceChildren();notice.textContent='Calculate to update your estimate.';}
+ function section(value={}){const length=numeric(value.length??'',0.001,100000),width=numeric(value.width??'',0.001,100000);row(sections,sectionRows,[['Length (ft)',length],['Width (ft)',width]],()=>({length:length.valueAsNumber,width:width.valueAsNumber}));}
+ function material(value={}){
   const name=el('input'),unit=el('input'),basis=choice(basisOptions),quantity=numeric('',0),waste=numeric(0,0,1000),size=numeric(1,0.000001),cost=numeric('',0);
-  name.required=unit.required=true;name.maxLength=unit.maxLength=160;
+  name.required=unit.required=true;name.maxLength=unit.maxLength=160;name.value=value.name??'';unit.value=value.unit??'';basis.value=value.basis??'area';quantity.value=value.quantityPerUnit??'';waste.value=value.wastePercent??0;size.value=value.packageSize??1;cost.value=value.packageCost??'';
   row(materials,materialRows,[['Material name',name],['Unit (e.g. gallon, bag)',unit],['Quantity basis',basis],['Units required per basis unit',quantity],['Waste (%)',waste],['Units per package',size],['Cost per package ($)',cost]],()=>({name:name.value,unit:unit.value,basis:basis.value,quantityPerUnit:quantity.valueAsNumber,wastePercent:waste.valueAsNumber,packageSize:size.valueAsNumber,packageCost:cost.valueAsNumber}));
  }
  const crew=numeric(1,1,1000,'1'),basis=choice(basisOptions),rate=numeric('',0.000001),efficiency=numeric(100,1,100),setup=numeric(0,0,10000),labor=numeric('',0),other=numeric(0),price=numeric('');
  form.append(el('h3','Measurements'),el('p','Use feet. Perimeter is the sum of each rectangle, not the outside boundary of joined sections.'),sections,addSection,el('h3','Labor and crew'),field('Crew size',crew),field('Productivity basis',basis),field('Basis units per worker-hour',rate),field('Expected efficiency (%)',efficiency),field('Setup time for entire crew (hours)',setup),field('Loaded labor cost per worker-hour ($)',labor),el('h3','Materials'),materials,addMaterial,el('h3','Pricing'),field('Other job costs ($)',other),field('Proposed customer price ($)',price),calculate);
- root.replaceChildren(el('h2','Job Intelligence'),el('p','Private planning calculator. Enter your own measured dimensions, production rates and costs. Estimates are not guaranteed outcomes and are not saved or sent to AI.'),form,notice,result);
+ root.replaceChildren(el('h2','Job Intelligence'),el('p','Private planning calculator. Enter your own measured dimensions, production rates and costs. Estimates are not guaranteed outcomes. Records are saved only when requested and are not sent to AI.'),savedPanel,form,notice,result);
  const currency=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}),fmt=new Intl.NumberFormat('en-US',{maximumFractionDigits:3});
  function line(dl,key,value){dl.append(el('dt',key),el('dd',value));}
  form.addEventListener('input',invalidate);form.addEventListener('change',invalidate);
- addSection.onclick=section;addMaterial.onclick=material;
+ addSection.onclick=()=>section();addMaterial.onclick=()=>material();
  form.onsubmit=e=>{
   e.preventDefault();result.replaceChildren();
   try{
@@ -46,7 +51,57 @@ export function mountJobEstimator(root){
    line(summary,'Estimated margin',estimate.marginPercent===null?'Not applicable':fmt.format(estimate.marginPercent)+'%');
    const items=el('ul');for(const m of estimate.materials)items.append(el('li',m.name+': '+fmt.format(m.requiredQuantity)+' '+m.unit+' required; buy '+fmt.format(m.purchasedQuantity)+' ('+fmt.format(m.packages)+' packages), '+currency.format(m.costCents/100)));
    result.append(el('h3','Estimate results'),summary,el('h3','Material purchase list'),items,el('p','Crew productivity assumes work can be divided across workers. Include overhead, travel and other relevant expenses in your inputs.'));
-   notice.textContent='Estimate calculated.';
+   calculated=input;saveRecord.disabled=!ready||busy;notice.textContent='Estimate calculated.';
   }catch(error){notice.textContent=error instanceof Error?error.message:'Unable to calculate estimate.';}
  };
+
+ function renderSaved(){
+  savedList.replaceChildren();
+  for(const record of records){
+   const row=el('li'),load=el('button',record.name),remove=el('button','Delete');load.type=remove.type='button';load.disabled=remove.disabled=busy;
+   load.onclick=()=>{if(busy)return;if(calculated&&!window.confirm('Replace current estimate inputs?'))return;openRecord(record);};
+   remove.setAttribute('aria-label','Delete '+record.name);
+   remove.onclick=()=>{if(!busy&&window.confirm('Delete saved estimate '+record.name+'?'))void persist(records.filter(r=>r.id!==record.id),record.id===current?null:current);};
+   row.append(load,remove);savedList.append(row);
+  }
+ }
+ function syncControls(){refresh.disabled=newRecord.disabled=busy;saveRecord.disabled=busy||!ready||!calculated;renderSaved();}
+ function openRecord(record){
+  current=record?.id??null;recordName.value=record?.name??'';form.reset();sections.replaceChildren();materials.replaceChildren();sectionRows.length=materialRows.length=0;
+  if(record){
+   const i=record.input;crew.value=i.crewSize;basis.value=i.laborBasis;rate.value=i.productivity;efficiency.value=i.efficiencyPercent??100;setup.value=i.setupHours??0;labor.value=i.hourlyLaborCost;other.value=i.otherCosts??0;price.value=i.price??0;
+   for(const s of i.sections)section(s);for(const m of i.materials)material(m);
+  }else{crew.value=1;basis.value='area';rate.value='';efficiency.value=100;setup.value=0;labor.value='';other.value=0;price.value='';}
+  invalidate();if(record)form.requestSubmit();
+ }
+ async function loadSaved(){
+  if(busy)return;busy=true;ready=false;syncControls();
+  try{
+   let doc;try{doc=await customerDocument(workspace,'estimates');}catch(error){if(error.status!==404)throw error;doc={payload:{estimates:[]},revision:0};}
+   if(!validEstimatePayload(doc.payload)||!Number.isSafeInteger(doc.revision)||doc.revision<0)throw Error('Invalid saved estimates');
+   records=doc.payload.estimates;revision=doc.revision;ready=true;
+   // Reloading never silently refreshes the revision of an existing edited record.
+   openRecord(null);savedStatus.textContent=records.length+' saved estimate(s).';
+  }catch{records=[];savedStatus.textContent='Saved estimates unavailable.';}
+  finally{busy=false;syncControls();}
+ }
+ async function persist(next,nextCurrent){
+  if(busy||!ready)return;
+  if(!validEstimatePayload({estimates:next})){savedStatus.textContent='Invalid estimate or 50-record limit reached.';return;}
+  busy=true;syncControls();
+  try{
+   const saved=await saveCustomerDocument(workspace,'estimates',{estimates:next},revision);
+   if(!Number.isSafeInteger(saved.revision)||saved.revision!==revision+1)throw Error('Unconfirmed revision');
+   records=next;revision=saved.revision;current=nextCurrent;savedStatus.textContent='Saved estimates updated.';
+  }catch{ready=false;savedStatus.textContent='Save not confirmed. Refresh saved estimates before retrying.';}
+  finally{busy=false;syncControls();}
+ }
+ saveRecord.onclick=()=>{
+  if(!calculated||busy||!ready)return;const name=recordName.value.trim();if(!name){savedStatus.textContent='Enter an estimate name.';recordName.focus();return;}
+  const id=current??crypto.randomUUID(),record={id,name,updatedAt:Date.now(),input:calculated};
+  const next=records.filter(r=>r.id!==id);next.unshift(record);void persist(next,id);
+ };
+ newRecord.onclick=()=>{if(!busy&&window.confirm('Clear current estimate inputs?'))openRecord(null);};
+ refresh.onclick=()=>{if(!busy&&window.confirm('Refresh saved estimates and clear current inputs?'))void loadSaved();};
+ void loadSaved();
 }
