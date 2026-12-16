@@ -242,3 +242,37 @@ test('reconciliation queue exposes unresolved attempts without changing payment 
  assert.equal(sql.prepare("SELECT state FROM checkout_attempts WHERE id='uncertain1'").get().state,'uncertain');
  assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
 });
+
+test('signed dispute observations preserve subscription and account access and deduplicate events',async t=>{
+ const {sql,now,eventRequest,reconciliation,call}=await fixture(t);purchase(sql,now);
+ const d={id:'du_test',object:'dispute',livemode:false,charge:'ch_test',payment_intent:'pi_purchase',currency:'usd',amount:1500,status:'needs_response',created:now-10,evidence_details:{due_by:now+86400}};
+ const charge={id:'ch_test',object:'charge',livemode:false,payment_intent:'pi_purchase',currency:'usd',amount_captured:1500,captured:true,paid:true};
+ let reads=0;t.mock.method(globalThis,'fetch',async url=>{reads++;if(url.endsWith('/disputes/du_test'))return Response.json(d);assert.ok(url.endsWith('/charges/ch_test'));return Response.json(charge);});
+ const event={object:'event',id:'evt_dispute1',created:now,livemode:false,type:'charge.dispute.created',data:{object:{id:d.id}}};
+ assert.equal((await eventRequest(event,'invalid')).status,400);assert.equal(reads,0);
+ assert.equal((await eventRequest(event)).status,200);assert.equal(reads,2);
+ assert.equal((await eventRequest(event)).status,200);assert.equal(reads,2);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_dispute_observations').get().n,1);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
+ assert.equal(sql.prepare('SELECT status FROM payment_ledger').get().status,'succeeded');
+ assert.equal(sql.prepare('SELECT status FROM billing_accounts').get().status,'active');
+ assert.equal((await call()).status,200);
+ let q=await (await reconciliation()).json();assert.equal(q.queues.disputes.records[0].status,'needs_response');assert.equal(q.queues.disputes.records[0].due_at,now+86400);
+ d.status='won';d.evidence_details.due_by=0;
+ assert.equal((await eventRequest({...event,id:'evt_dispute2',type:'charge.dispute.closed'})).status,200);
+ q=await (await reconciliation()).json();assert.equal(q.queues.disputes.records.length,1);assert.equal(q.queues.disputes.records[0].status,'won');
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_dispute_observations').get().n,2);
+});
+test('dispute event cannot create observation for unknown or mismatched provider payment',async t=>{
+ const {sql,now,eventRequest}=await fixture(t);purchase(sql,now);
+ const base={id:'du_test',object:'dispute',livemode:false,charge:'ch_test',payment_intent:'pi_purchase',currency:'usd',amount:1500,status:'needs_response',created:now-10};
+ let d=base,charge={id:'ch_test',object:'charge',livemode:false,payment_intent:'pi_purchase',currency:'usd',amount_captured:1500,captured:true,paid:true};
+ t.mock.method(globalThis,'fetch',async url=>Response.json(url.endsWith('/disputes/du_test')?d:charge));
+ const e={object:'event',id:'evt_invalid_dispute',created:now,livemode:false,type:'charge.dispute.created',data:{object:{id:base.id}}};
+ for(const patch of [{payment_intent:'pi_unknown'},{amount:1501},{livemode:true},{status:'unknown'}]){
+  d={...base,...patch};assert.equal((await eventRequest(e)).status,503);
+ }
+ d=base;charge={...charge,payment_intent:'pi_other'};assert.equal((await eventRequest(e)).status,503);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_dispute_observations').get().n,0);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
+});
