@@ -1,3 +1,4 @@
+import {inspectCheckout} from '../../server-preparation/stripe-checkout-inspection.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
@@ -13,7 +14,15 @@ export async function onRequestGet({request,env}){
   if(!account)return reply({error:'Unauthorized.'},401);
   let admins;try{admins=JSON.parse(env.PAYMENT_SANDBOX_ADMIN_ACCOUNTS||'[]');}catch{return reply({error:'Forbidden.'},403);}
   if(!Array.isArray(admins)||!admins.every(valid)||!admins.includes(account))return reply({error:'Forbidden.'},403);
-  const workspace=new URL(request.url).searchParams.get('workspace');
+  const paramsIn=new URL(request.url).searchParams;
+  if(paramsIn.has('attempt')||paramsIn.has('kind')){
+   if(env.PAYMENT_SANDBOX_INSPECTION_ENABLED!=='true'||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return reply({error:'Provider inspection unavailable.'},503);
+   const kind=paramsIn.get('kind'),attemptId=paramsIn.get('attempt');
+   if(!['subscription','tip'].includes(kind)||!valid(attemptId))return reply({error:'Invalid attempt.'},400);
+   const inspection=await inspectCheckout({db:env.DB,kind,attemptId,secret:env.STRIPE_TEST_SECRET,now});
+   return inspection?reply({testMode:true,inspection}):reply({error:'Attempt not found.'},404);
+  }
+  const workspace=paramsIn.get('workspace');
   if(workspace!==null&&!valid(workspace))return reply({error:'Invalid workspace reference.'},400);
   const filter=workspace===null?'':' AND workspace_id=?',params=workspace===null?[]:[workspace];
   const queries=[
