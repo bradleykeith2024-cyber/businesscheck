@@ -1,3 +1,4 @@
+import {pilotAllowsIdentity} from '../../server-preparation/pilot-admission.js';
 import {finishAuthorization} from '../../server-preparation/oidc-callback.js';
 import {exchangeIdentity} from '../../server-preparation/oidc-client.js';
 const clear='__Host-bc_login=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
@@ -7,7 +8,7 @@ export async function onRequestGet({request,env}){
  try{
  const url=new URL(request.url);
  if(url.origin+url.pathname!==env.OIDC_REDIRECT_URI)return new Response('Invalid callback',{status:400,headers});
- const result=await finishAuthorization({db:env.DB,request,now:Math.floor(Date.now()/1000),exchangeVerifiedIdentity:args=>exchangeIdentity(env,args)});
+ const result=await finishAuthorization({db:env.DB,request,now:Math.floor(Date.now()/1000),exchangeVerifiedIdentity:async args=>{const identity=await exchangeIdentity(env,args);if(!pilotAllowsIdentity(identity,env))throw Error('Pilot admission denied');return identity;}});
  if(!result?.allowed)return new Response('Login denied',{status:403,headers});
  headers.append('Set-Cookie',result.cookie);
  headers.set('Location','/account.html');
