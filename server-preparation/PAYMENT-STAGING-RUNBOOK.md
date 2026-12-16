@@ -30,6 +30,7 @@ Configure a separate OIDC test client and register the exact staging callback. S
 | STRIPE_TEST_WEBHOOK_SECRET | secret, whsec_ prefix, from the staging webhook endpoint |
 | STRIPE_TEST_PORTAL_CONFIGURATION | staging bpc_ configuration ID |
 | PAYMENT_SANDBOX_TIPS | false until tip tests |
+| PAYMENT_SANDBOX_INSPECTION_ENABLED | false until authorized read-only provider inspection tests |
 | PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED | true only for staging administrator diagnostics |
 | PAYMENT_SANDBOX_ADMIN_ENABLED | false until authorized admin tests |
 | PAYMENT_SANDBOX_ADMIN_ACCOUNTS | JSON array of verified staging administrator account IDs; never customer-provided |
@@ -37,7 +38,7 @@ Configure a separate OIDC test client and register the exact staging callback. S
 
 Keep live email, AI and other optional services disabled unless separately tested. No live Stripe keys belong in this environment.
 
-After staging login is working, an allowlisted administrator can visit /api/staging-readiness to check local configuration. It works before payments are enabled, does not expose secret values, and does not verify remote providers. An authorized staging administrator can also open /reconciliation-sandbox.html to inspect unresolved checkout, tip, refund, cancellation and recorded dispute queues. The page is read-only, does not verify remote provider state, and must never be treated as a complete dispute feed. Disable diagnostics after the test. Never mark production ready on this result alone.
+After staging login is working, an allowlisted administrator can visit /api/staging-readiness to check local configuration. It works before payments are enabled, does not expose secret values, and does not verify remote providers. An authorized staging administrator can also open /reconciliation-sandbox.html to inspect unresolved checkout, tip, refund, cancellation and recorded dispute queues. The page is read-only, does not verify remote provider state, and must never be treated as a complete dispute feed. For a single stored checkout, enable PAYMENT_SANDBOX_INSPECTION_ENABLED in staging and use /api/reconciliation-sandbox?kind=subscription&attempt=LOCAL_ATTEMPT_ID (or kind=tip). This reads the known Stripe test session only, never releases a reservation, and never guesses an unknown session. Disable diagnostics and inspection after the test. Never mark production ready on this result alone.
 
 ## 3. Stripe sandbox
 
@@ -49,7 +50,7 @@ Create sandbox products and monthly recurring USD prices; quantity 1, licensed, 
 
 Configure a sandbox customer portal with invoice history and payment method updates enabled, plan changes disabled, cancellation at period end and no proration. Verify provider response fields against the pinned 2025-08-27.basil API version.
 
-Register a sandbox webhook at https://businesscheck-staging.pages.dev/api/stripe-webhook-sandbox (replace hostname) for checkout.session.completed, checkout.session.expired, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted, refund.created and refund.updated. Use the endpoint's own signing secret. Verify test-mode delivery and retry behavior. Do not subscribe the live Stripe account.
+Register a sandbox webhook at https://businesscheck-staging.pages.dev/api/stripe-webhook-sandbox (replace hostname) for checkout.session.completed, checkout.session.expired, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted, refund.created, refund.updated, charge.dispute.created, charge.dispute.updated, charge.dispute.closed, charge.dispute.funds_withdrawn and charge.dispute.funds_reinstated. Use the endpoint's own signing secret. Verify test-mode delivery and retry behavior. Do not subscribe the live Stripe account.
 
 ## 4. Execute the test matrix
 
@@ -61,6 +62,7 @@ Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequ
 - Test renewal: exactly one additional payment and consecutive paid period. Failed invoice does not erase already-paid access.
 - Portal: correct customer invoices, payment method and cancellation at period end; plan changes disabled.
 - Refund: visit /refund-sandbox.html, submit a test request as its purchaser, approve it as a separate authorized administrator, verify full refund and cancelled subscription before recording completion. Nonqualifying and partial refunds require manual review.
+- Dispute: verify signed dispute observations, response deadlines, and duplicate handling. No dispute observation automatically changes account access or ledger balances.
 - Fraud: visit /fraud-sandbox.html as an allowlisted staging administrator, confirm an independently reviewed test allegation and verify only the target test account loses access. Dismissed allegations must not restrict access.
 - Tip: explicitly opt in to a one-time test tip; verify tip ledger only and unchanged subscription/usage. Enable PAYMENT_SANDBOX_TIPS only for this test.
 - Unauthorized and cross-workspace attempts fail. Production origin must return 503 for both sandbox APIs.
