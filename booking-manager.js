@@ -1,3 +1,4 @@
+import {bookingContactTasks,bookingContactDraft} from './booking-contact.js';
 import {recurringBookingSlots} from './booking-recurrence.js';
 import {customerRequest} from './customer-api.js';
 import {bookingLocalToEpoch,bookingDayKey,bookingRangeLabel} from './booking-calendar-time.js';
@@ -79,6 +80,20 @@ export function mountBookingManager(root,workspace){
    if(/^\+[1-9]\d{6,14}$/.test(req.phone??'')){const call=el('a',req.phone);call.href='tel:'+req.phone;article.append(call);}
    if(req.email)article.append(el('p',req.email));
    if(req.details){const details=el('p',req.details);details.style.whiteSpace='pre-wrap';article.append(details);}
+   const tasks=bookingContactTasks(req,now);
+   if(tasks.length){
+    const contactPanel=el('details');contactPanel.append(el('summary','Customer confirmations & reminders'));
+    for(const task of tasks){
+     const name=({confirmation:'Appointment confirmation',reminder:'24-hour reminder',decline:'Decline message',cancellation:'Cancellation message'})[task.kind];
+     contactPanel.append(el('h4',name));
+     if(task.recorded!==null){contactPanel.append(el('p','Contact recorded: '+new Date(task.recorded*1000).toLocaleString()));continue;}
+     const draft=el('textarea'),copy=button('Copy message'),record=button('Record completed contact'),feedback=el('p');draft.rows=4;draft.style.width='100%';draft.value=bookingContactDraft(req,task.kind,timezone,now);draft.setAttribute('aria-label',name+' draft');feedback.setAttribute('role','status');
+     copy.onclick=async()=>{if(!allowed())return;try{await navigator.clipboard.writeText(draft.value);feedback.textContent='Copied. Review and send using the preferred contact method.';}catch{draft.focus();draft.select();feedback.textContent='Select and copy the message manually.';}};
+     record.onclick=()=>{if(allowed()&&confirm('Confirm you actually contacted this customer about '+name.toLowerCase()+'. No message will be sent by BusinessCheck.'))void mutate('contact',{id:req.id,revision:req.revision,kind:task.kind});};
+     contactPanel.append(draft,copy,record,feedback);
+    }
+    article.append(contactPanel);
+   }
    const decisions=req.status==='pending'?(req.starts_at>now?['confirmed','declined']:['declined']):req.status==='confirmed'?(req.ends_at<=now?['completed','cancelled']:['cancelled']):[];
    for(const decision of decisions){
     const action=button(({confirmed:'Confirm appointment',declined:'Decline request',cancelled:'Cancel appointment',completed:'Mark completed'})[decision]);
