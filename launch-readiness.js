@@ -1,0 +1,25 @@
+import {customerRequest} from './customer-api.js';
+const $=id=>document.getElementById(id);
+const checkLabels={customerAuthentication:'Customer authentication flag',identityLogin:'Identity login flag',identityIssuer:'HTTPS issuer',identityAuthorization:'HTTPS authorization endpoint',identityClient:'Identity client settings',identityCallback:'Exact callback URL',paymentSandboxEnabled:'Payment sandbox flag',stripeTestKey:'Test key format',stripeWebhookSecret:'Webhook secret format',stripeTestPrices:'Test prices configured',stripePortal:'Test portal configuration'};
+const pilotLabels={admissionEnabled:'Pilot admission enabled',allowlistConfigured:'Valid private allowlist',invitedEmailCount:'Invited email count',feedbackEnabled:'Feedback enabled',feedbackAdminConfigured:'Feedback administrator list configured'};
+const flagLabels={customerAI:'Customer AI',websiteLeads:'Website leads',websiteBooking:'Website booking',bookingEmail:'Booking email',leadEmail:'Lead email',paymentSandbox:'Payment sandbox',recovery:'Manual checkout recovery'};
+function renderRows(id,labels,data,flag=false){
+ const root=$(id);root.replaceChildren();
+ for(const [key,label] of Object.entries(labels)){
+  const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd'),v=data[key];
+  dt.textContent=label;dd.textContent=typeof v==='boolean'?(v?(flag?'Enabled':'Set / valid'):(flag?'Disabled':'Not set / invalid')):Number.isSafeInteger(v)?String(v):'Unknown';row.append(dt,dd);root.append(row);
+ }
+}
+let busy=false;
+async function refresh(){
+ if(busy)return;busy=true;$('refresh').disabled=true;$('dashboard').hidden=true;$('status').textContent='Reading staging configuration…';
+ try{
+  const d=await customerRequest('staging-readiness');
+  if(d.testMode!==true||d.scope!=='local_configuration_only'||d.stagingMarkerVerified!==true||d.providerConnectivityVerified!==false||d.productionReady!==false||!d.checks||!d.pilot?.optionalServiceFlags)throw Error('Unexpected diagnostic response');
+  renderRows('pilot',pilotLabels,d.pilot);renderRows('payments',checkLabels,d.checks);renderRows('flags',flagLabels,d.pilot.optionalServiceFlags,true);
+  $('status').textContent='Authorized staging configuration loaded. Provider connectivity remains unverified.';
+  $('dashboard').hidden=false;
+ }catch(e){$('status').textContent=e.status===401?'Sign in with an authorized staging administrator account.':e.status===403?'Administrator access required.':'Staging diagnostics are unavailable or disabled.';}
+ finally{busy=false;$('refresh').disabled=false;}
+}
+$('refresh').addEventListener('click',refresh);refresh();
