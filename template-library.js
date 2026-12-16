@@ -1,6 +1,6 @@
 import {customerTemplateOptions,customerTemplateFields} from './document-customer-fields.js';
 import {openDocumentPrint} from './document-print.js';
-import {documentTemplates,populateTemplate} from './document-templates.js';
+import {documentTemplates,populateTemplate,populateTemplateBody} from './document-templates.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
 import {validContractPayload} from './server-preparation/contract-validation.js';
 export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
@@ -9,10 +9,15 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  const select=el('select'),form=el('form'),draft=el('textarea'),notice=el('p'),generate=el('button','Generate editable draft'),copy=el('button','Copy document'),download=el('button','Download text file'),print=el('button','Print / Save as PDF');
  const saved=el('section'),list=el('ul'),name=el('input'),save=el('button','Save draft'),newDraft=el('button','New draft'),refresh=el('button','Refresh saved documents'),savedNotice=el('p');
  name.maxLength=160;save.type=newDraft.type=refresh.type='button';savedNotice.setAttribute('role','status');
- let records=[],revision=0,current=null,templateId=null,ready=false,busy=false,dirty=false;
+ let records=[],templates=[],revision=0,current=null,templateId=null,ready=false,busy=false,dirty=false,customEditing=null;
  saved.append(el('h3','Saved business documents'),refresh,savedNotice,list,field('Document name',name),save,newDraft);
  const groups=new Map();
  for(const template of documentTemplates){if(!groups.has(template.category)){const group=el('optgroup');group.label=template.category;groups.set(template.category,group);select.append(group);}groups.get(template.category).append(new Option(template.name,template.id));}
+ const customGroup=el('optgroup');customGroup.label='Your custom templates';select.append(customGroup);
+ const customPanel=el('details'),customTitle=el('summary','Custom reusable templates'),customName=el('input'),customBody=el('textarea'),customSave=el('button','Save reusable template'),customNew=el('button','New custom template'),customList=el('ul'),customNotice=el('p');
+ customName.maxLength=160;customBody.maxLength=16000;customBody.rows=10;customBody.style.width='100%';customSave.type=customNew.type='button';customNotice.setAttribute('role','status');
+ customPanel.append(customTitle,el('p','Use double-braced placeholders: business, customer, date, location, scope, schedule, payment. Keep reusable wording free of specific customer details.'),field('Template name',customName),field('Reusable wording',customBody),customSave,customNew,customNotice,customList);
+ function refreshCustomOptions(){const previous=select.value;customGroup.replaceChildren();for(const t of templates)customGroup.append(new Option(t.name,t.id));if(Array.from(select.options).some(o=>o.value===previous))select.value=previous;}
  const fields={};
  for(const [key,label] of [['business','Business name'],['customer','Customer, employee or other party'],['date','Date'],['location','Location'],['scope','Work or service description'],['schedule','Schedule or timing'],['payment','Price and payment terms']]){
   const n=el(['scope','schedule','payment'].includes(key)?'textarea':'input');n.maxLength=2000;if(n.tagName==='TEXTAREA')n.rows=3;if(key==='business')n.value=businessName;fields[key]=n;form.append(field(label,n));
@@ -21,8 +26,8 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  const customerSelect=el('select'),customerRefresh=el('button','Refresh customers'),customerApply=el('button','Fill from customer'),customerNotice=el('p');customerRefresh.type=customerApply.type='button';customerApply.disabled=true;customerNotice.setAttribute('role','status');let customers=[],customersLoading=false;customerSelect.add(new Option('Choose a customer (optional)',''));
  const customerPanel=el('section');customerPanel.append(field('Existing customer',customerSelect),customerRefresh,customerApply,customerNotice);
  form.prepend(field('Choose template',select),customerPanel);form.append(generate);
- root.replaceChildren(el('h2','Business document templates'),el('p','Editable starting drafts for service businesses. Contracts and employee forms must be reviewed for your jurisdiction and circumstances before use. These are not legal advice or guaranteed compliant forms. Information is not sent to AI. Drafts are stored in this business workspace only when you save them. Do not enter unnecessary sensitive personal information.'),saved,form,el('h3','Document editor'),draft,copy,download,print,notice);
- form.onsubmit=e=>{e.preventDefault();if(busy)return;if(draft.value&&!window.confirm('Replace the current document draft?'))return;templateId=select.value;draft.value=populateTemplate(select.value,Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value])));dirty=true;if(!name.value.trim())name.value=documentTemplates.find(t=>t.id===templateId).name;sync();notice.textContent='Draft created. Review and complete all remaining bracketed sections.';};
+ root.replaceChildren(el('h2','Business document templates'),el('p','Editable starting drafts for service businesses. Contracts and employee forms must be reviewed for your jurisdiction and circumstances before use. These are not legal advice or guaranteed compliant forms. Information is not sent to AI. Drafts are stored in this business workspace only when you save them. Do not enter unnecessary sensitive personal information.'),saved,customPanel,form,el('h3','Document editor'),draft,copy,download,print,notice);
+ form.onsubmit=e=>{e.preventDefault();if(busy)return;if(draft.value&&!window.confirm('Replace the current document draft?'))return;const custom=templates.find(t=>t.id===select.value),values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));templateId=custom?'custom':select.value;draft.value=custom?populateTemplateBody(custom.body,values):populateTemplate(select.value,values);dirty=true;if(!name.value.trim())name.value=custom?.name||documentTemplates.find(t=>t.id===templateId).name;sync();notice.textContent='Draft created. Review and complete all remaining bracketed sections.';};
  copy.onclick=async()=>{if(!draft.value.trim())return;try{await navigator.clipboard.writeText(draft.value);notice.textContent='Document copied.';}catch{draft.select();notice.textContent='Clipboard unavailable. Copy the selected text manually.';}};
  download.onclick=()=>{if(!draft.value.trim())return;const url=URL.createObjectURL(new Blob([draft.value],{type:'text/plain;charset=utf-8'}));const a=el('a');a.href=url;a.download='businesscheck-document.txt';root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice.textContent='Text document exported.';};
 
@@ -34,12 +39,14 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
   for(const control of form.elements)control.disabled=busy;
   customerSelect.disabled=customerRefresh.disabled=busy||customersLoading;customerApply.disabled=busy||customersLoading||!customers.some(c=>c.id===customerSelect.value);
   name.disabled=draft.disabled=busy;
+  customName.disabled=customBody.disabled=customNew.disabled=busy||!ready;customSave.disabled=busy||!ready;
+  customList.replaceChildren();for(const t of templates){const li=el('li'),edit=el('button',t.name),remove=el('button','Delete template');edit.type=remove.type='button';edit.disabled=remove.disabled=busy||!ready;edit.onclick=()=>{if(busy)return;if((customName.value||customBody.value)&&!window.confirm('Replace custom template editor contents?'))return;customEditing=t.id;customName.value=t.name;customBody.value=t.body;customPanel.open=true;};remove.onclick=()=>{if(!busy&&window.confirm('Delete this reusable template? Existing documents will be kept.'))void persist(records,current,false,templates.filter(x=>x.id!==t.id),true);};li.append(edit,remove);customList.append(li);}
   list.replaceChildren();
   for(const record of records){
    const row=el('li'),open=el('button',record.name),remove=el('button','Delete');
    open.type=remove.type='button';open.disabled=remove.disabled=busy||!ready;
    remove.setAttribute('aria-label','Delete '+record.name);
-   open.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){current=record.id;templateId=record.templateId;select.value=templateId;name.value=record.name;draft.value=record.body;dirty=false;sync();}};
+   open.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){current=record.id;templateId=record.templateId;if(templateId!=='custom')select.value=templateId;name.value=record.name;draft.value=record.body;dirty=false;sync();}};
    remove.onclick=()=>{if(!busy&&window.confirm('Delete '+record.name+' from this workspace?'))void persist(records.filter(r=>r.id!==record.id),record.id===current?null:current,record.id===current);};
    row.append(open,remove);list.append(row);
   }
@@ -50,23 +57,25 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
   try{
    let doc;try{doc=await customerDocument(workspace,'contracts');}catch(error){if(error.status!==404)throw error;doc={payload:{documents:[]},revision:0};}
    if(!validContractPayload(doc.payload)||!Number.isSafeInteger(doc.revision)||doc.revision<0)throw Error('Invalid saved records');
-   records=doc.payload.documents;revision=doc.revision;ready=true;clear();savedNotice.textContent=records.length+' saved document(s).';
+   records=doc.payload.documents;templates=doc.payload.templates??[];refreshCustomOptions();customEditing=null;customName.value=customBody.value='';revision=doc.revision;ready=true;clear();savedNotice.textContent=records.length+' saved document(s).';
   }catch{records=[];savedNotice.textContent='Saved documents unavailable. Copy or export drafts locally.';}
   finally{busy=false;sync();}
  }
- async function persist(next,nextCurrent,clearAfter=false){
+ async function persist(next,nextCurrent,clearAfter=false,nextTemplates=templates,templateChange=false){
   if(busy||!ready)return;
-  if(!validContractPayload({documents:next})){savedNotice.textContent='Invalid draft or 50-document limit reached.';return;}
+  if(!validContractPayload({documents:next,templates:nextTemplates})){savedNotice.textContent='Invalid record or storage limit reached (50 documents, 20 reusable templates).';return;}
   busy=true;sync();
   try{
-   const response=await saveCustomerDocument(workspace,'contracts',{documents:next},revision);
+   const response=await saveCustomerDocument(workspace,'contracts',{documents:next,templates:nextTemplates},revision);
    if(response.revision!==revision+1)throw Error('Unconfirmed revision');
-   records=next;revision=response.revision;current=nextCurrent;if(clearAfter)clear();
-   else if(nextCurrent&&next.find(r=>r.id===nextCurrent)?.body===draft.value&&next.find(r=>r.id===nextCurrent)?.name===name.value.trim())dirty=false;
+   records=next;templates=nextTemplates;refreshCustomOptions();revision=response.revision;current=nextCurrent;if(templateChange){customEditing=null;customName.value=customBody.value='';customNotice.textContent='Reusable templates updated.';}if(clearAfter)clear();
+   else if(!templateChange&&nextCurrent&&next.find(r=>r.id===nextCurrent)?.body===draft.value&&next.find(r=>r.id===nextCurrent)?.name===name.value.trim())dirty=false;
    savedNotice.textContent='Saved documents updated.';
   }catch{ready=false;savedNotice.textContent='Save not confirmed. Copy unsaved edits before refreshing to resolve conflicts.';}
   finally{busy=false;sync();}
  }
+ customSave.onclick=()=>{if(busy||!ready)return;const n=customName.value.trim(),body=customBody.value;if(!n||!body.trim()){customNotice.textContent='Enter a name and reusable wording.';return;}const id=customEditing??'custom-'+crypto.randomUUID();void persist(records,current,false,[{id,name:n,body},...templates.filter(t=>t.id!==id)],true);};
+ customNew.onclick=()=>{if(!busy&&window.confirm('Clear reusable template editor?')){customEditing=null;customName.value=customBody.value='';}};
  save.onclick=()=>{if(busy||!ready||!templateId||!draft.value.trim())return;if(!name.value.trim()){savedNotice.textContent='Enter a document name.';name.focus();return;}const id=current??crypto.randomUUID(),record={id,name:name.value.trim(),templateId,body:draft.value,updatedAt:Date.now()};void persist([record,...records.filter(r=>r.id!==id)],id);};
  name.oninput=draft.oninput=()=>{dirty=true;sync();};
  newDraft.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){clear();sync();}};
