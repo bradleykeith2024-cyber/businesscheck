@@ -10,7 +10,7 @@ test('malformed cookie',()=>assert.equal(readSessionToken(req('__Host-bc_session
 test('duplicate cookie',()=>assert.equal(readSessionToken(req('__Host-bc_session='+token+'; __Host-bc_session='+token)),null));
 test('missing cookie never queries database',async()=>assert.equal(await authenticatedAccount({},req('other=1'),100),null));
 test('verified account uses hashed token and expiration constraints',async()=>{
- const db={prepare(sql){assert.match(sql,/revoked_at IS NULL/);assert.match(sql,/expires_at>\?/);return {bind(...args){assert.deepEqual(args,[expected,100,100]);return {first:async()=>({account_id:'account-1'})};}};}};
+ const db={prepare(sql){assert.match(sql,/revoked_at IS NULL/);assert.match(sql,/expires_at>\?/);return {bind(...args){assert.deepEqual(args,[expected,100,100,100]);return {first:async()=>({account_id:'account-1'})};}};}};
  const expected=await sessionHash(token);
  assert.notEqual(expected,token);
  assert.equal(await authenticatedAccount(db,req('__Host-bc_session='+token),100),'account-1');
