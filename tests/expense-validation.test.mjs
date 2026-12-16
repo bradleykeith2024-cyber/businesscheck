@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validExpensePayload} from '../server-preparation/financial-validation.js';
+const expense={id:'e1',date:'2026-12-16',category:'Utilities',amountCents:7500,description:'Electricity',createdAt:'2026-12-16T12:00:00Z'};
+test('accept valid expenses and unrelated performance fields',()=>{assert.equal(validExpensePayload({expenses:[expense],other:1}),true);assert.equal(validExpensePayload({other:1}),true)});
+test('reject impossible calendar dates',()=>{for(const date of ['2026-02-30','2026-13-01','2026-2-01','invalid'])assert.equal(validExpensePayload({expenses:[{...expense,date}]}),false)});
+test('reject invalid monetary amounts',()=>{for(const amountCents of [0,-1,1.5,100000001,Infinity])assert.equal(validExpensePayload({expenses:[{...expense,amountCents}]}),false)});
+test('reject duplicates and invalid categories',()=>{assert.equal(validExpensePayload({expenses:[expense,expense]}),false);assert.equal(validExpensePayload({expenses:[{...expense,category:'Unknown'}]}),false)});
+test('reject malformed records and oversized descriptions',()=>{for(const p of [null,[],{expenses:{}},{expenses:[null]},{expenses:[{...expense,description:'x'.repeat(251)}]}])assert.equal(validExpensePayload(p),false)});
+test('enforce expense storage limit',()=>assert.equal(validExpensePayload({expenses:Array.from({length:501},(_,i)=>({...expense,id:String(i)}))}),false));
