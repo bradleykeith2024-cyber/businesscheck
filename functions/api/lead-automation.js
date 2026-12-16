@@ -1,0 +1,55 @@
+import {authenticatedAccount} from '../../server-preparation/sessions.js';
+import {readDocument,updateDocument} from '../../server-preparation/workspace-access.js';
+import {syncState,syncLeadBatch} from '../../server-preparation/lead-crm-sync.js';
+import {followUpDelays} from '../../lead-followups.js';
+const reply=(data,status=200)=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+const guard="EXISTS (SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role IN ('owner','admin'))";
+async function context(request,env){
+ if(env.CUSTOMER_AUTH_ENABLED!=='true'||!env.DB)return {error:reply({error:'Customer service unavailable.'},503)};
+ const now=Math.floor(Date.now()/1000),account=await authenticatedAccount(env.DB,request,now);
+ if(!account)return {error:reply({error:'Unauthorized.'},401)};
+ const workspace=new URL(request.url).searchParams.get('workspace');
+ if(!workspace||workspace.length>128)return {error:reply({error:'Invalid workspace.'},400)};
+ const role=await env.DB.prepare("SELECT role FROM memberships WHERE workspace_id=? AND account_id=? AND role IN ('owner','admin')").bind(workspace,account).first();
+ if(!role)return {error:reply({error:'Access denied.'},403)};
+ return {db:env.DB,account,workspace,now};
+}
+async function load(c){
+ const doc=await readDocument(c.db,c.account,c.workspace,'customers'),payload=doc?JSON.parse(doc.payload):{records:[]};
+ if(!payload||!Array.isArray(payload.records))throw Error('Invalid customer document');
+ return {payload,revision:doc?.revision??0};
+}
+async function save(c,doc,payload){
+ if(new TextEncoder().encode(JSON.stringify(payload)).length>1000000)throw Error('Customer document capacity reached');
+ if(doc.revision)return updateDocument(c.db,c.account,c.workspace,'customers',payload,doc.revision);
+ const result=await c.db.prepare("INSERT INTO workspace_documents(workspace_id,document_key,payload) SELECT ?,'customers',? WHERE "+guard+" ON CONFLICT(workspace_id,document_key) DO NOTHING").bind(c.workspace,JSON.stringify(payload),c.workspace,c.account).run();
+ return result.meta?.changes===1;
+}
+export async function onRequestGet({request,env}){
+ try{
+  const c=await context(request,env);if(c.error)return c.error;
+  const {db,workspace,account,now}=c,doc=await load(c),state=syncState(doc.payload);
+  const counts=await db.prepare("SELECT COUNT(CASE WHEN status='new' THEN 1 END) AS new_count,COUNT(CASE WHEN (status='contacted' AND updated_at<=?) OR (status='quoted' AND updated_at<=?) THEN 1 END) AS due_count FROM website_leads WHERE workspace_id=? AND "+guard).bind(now-followUpDelays.contacted,now-followUpDelays.quoted,workspace,workspace,account).first();
+  return reply({enabled:state.enabled,newCount:Number(counts?.new_count??0),dueCount:Number(counts?.due_count??0)});
+ }catch{return reply({error:'Notification service unavailable.'},503);}
+}
+export async function onRequestPost({request,env}){
+ if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({error:'Origin denied.'},403);
+ try{
+  const c=await context(request,env);if(c.error)return c.error;
+  const {db,workspace,account}=c,action=new URL(request.url).searchParams.get('action'),doc=await load(c),state=syncState(doc.payload);
+  if(action==='enable'||action==='disable'){
+   const enabled=action==='enable';
+   if(state.enabled===enabled)return reply({enabled});
+   if(!await save(c,doc,{...doc.payload,websiteLeadSync:{enabled,seen:state.seen}}))return reply({error:'Customer records changed; retry.'},409);
+   return reply({enabled});
+  }
+  if(action!=='sync')return reply({error:'Invalid action.'},400);
+  if(!state.enabled)return reply({enabled:false,added:0,matched:0,paused:false});
+  const result=await db.prepare("SELECT id,name,phone,email,service_request FROM website_leads WHERE workspace_id=? AND "+guard+" AND status IN ('new','contacted','quoted') AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY created_at,id LIMIT 50").bind(workspace,workspace,account,JSON.stringify(state.seen)).all();
+  if(!result.success||!Array.isArray(result.results))throw Error('Lead lookup failed');
+  const batch=syncLeadBatch(doc.payload,result.results,new Date(c.now*1000).toISOString(),()=>crypto.randomUUID());
+  if((batch.added||batch.matched)&&!await save(c,doc,batch.payload))return reply({error:'Customer records changed; retry.'},409);
+  return reply({enabled:true,added:batch.added,matched:batch.matched,paused:batch.paused});
+ }catch{return reply({error:'CRM sync unavailable.'},503);}
+}
