@@ -110,8 +110,24 @@ export function mountBookingManager(root,workspace){
      const name=({confirmation:'Appointment confirmation',reminder:'24-hour reminder',decline:'Decline message',cancellation:'Cancellation message'})[task.kind];
      contactPanel.append(el('h4',name));
      if(task.recorded!==null){contactPanel.append(el('p','Contact recorded: '+new Date(task.recorded*1000).toLocaleString()));continue;}
+     const automaticKind=task.kind==='confirmation'||task.kind==='reminder';
+     const attempt=automaticKind?req.email_attempts?.[task.kind]:null;
+     if(automaticKind&&!data.emailHistoryAvailable){contactPanel.append(el('p','Automatic email history is unavailable. Verify contact history before sending manually.'));continue;}
+     if(attempt){
+      const states={accepted:'The email provider accepted this message. Delivery is not verified; check before contacting again.',sending:'An automatic message is processing. Do not send another message.',uncertain:'Automatic delivery outcome is unknown. Verify with the email provider before contacting again.',failed:'The email provider rejected the message. Review before sending manually.',skipped:'Automatic sending was skipped. Review before sending manually.'};
+      contactPanel.append(el('p',states[attempt.state]??'Unknown email status. Verify delivery before contacting again.'));
+      if(!['failed','skipped'].includes(attempt.state))continue;
+     }
      const draft=el('textarea'),copy=button('Copy message'),record=button('Record completed contact'),feedback=el('p');draft.rows=4;draft.style.width='100%';draft.value=bookingContactDraft(req,task.kind,timezone,now);draft.setAttribute('aria-label',name+' draft');feedback.setAttribute('role','status');
-     copy.onclick=async()=>{if(!allowed())return;try{await navigator.clipboard.writeText(draft.value);feedback.textContent='Copied. Review and send using the preferred contact method.';}catch{draft.focus();draft.select();feedback.textContent='Select and copy the message manually.';}};
+     copy.onclick=async()=>{if(!allowed())return;
+      if(automaticKind){
+       try{
+        const fresh=await api();if(!live()||!allowed())return;
+        const current=fresh.requests?.find(r=>r.id===req.id),latest=current?.email_attempts?.[task.kind];
+        if(!fresh.emailHistoryAvailable||!current||current.revision!==req.revision||current[task.kind+'_recorded_at']!=null||(latest&&!['failed','skipped'].includes(latest.state))){feedback.textContent='Contact history changed or could not be verified. Refresh before sending.';return;}
+       }catch{if(live())feedback.textContent='Unable to verify contact history. Refresh before sending.';return;}
+      }
+      try{await navigator.clipboard.writeText(draft.value);feedback.textContent='Copied. Review and send using the preferred contact method.';}catch{draft.focus();draft.select();feedback.textContent='Select and copy the message manually.';}};
      record.onclick=()=>{if(allowed()&&confirm('Confirm you actually contacted this customer about '+name.toLowerCase()+'. No message will be sent by BusinessCheck.'))void mutate('contact',{id:req.id,revision:req.revision,kind:task.kind});};
      contactPanel.append(draft,copy,record,feedback);
     }
