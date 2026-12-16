@@ -51,7 +51,7 @@ export function mountWebsiteLeads(root,workspace){
  function renderLeads(data,ticket){
   list.replaceChildren();
   if(!Array.isArray(data.leads))throw Error('Invalid inbox response');
-  inboxNotice.textContent=data.truncated?'Showing the latest 200 matching leads. Refine the status filter to view other leads.':data.leads.length+(dueOnly.checked?' due follow-up(s).':' matching lead(s).');
+  inboxNotice.textContent=data.truncated?(dueOnly.checked?'Showing up to 200 due leads, oldest activity first.':'Showing the latest 200 matching leads.')+' Refine the status filter to view other leads.':data.leads.length+(dueOnly.checked?' due follow-up(s).':' matching lead(s).');
   if(!data.leads.length){list.append(el('p','No matching quote requests yet.'));return;}
   for(const lead of data.leads){
    const card=el('article');card.style.cssText='border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin:10px 0;overflow-wrap:anywhere;';
