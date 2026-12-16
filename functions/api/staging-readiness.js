@@ -1,0 +1,41 @@
+import {authenticatedAccount} from '../../server-preparation/sessions.js';
+import {checkoutPlans,checkoutPrice} from '../../server-preparation/checkout-gate.js';
+const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
+const present=v=>typeof v==='string'&&v.trim().length>0;
+const https=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}};
+const parse=v=>{try{return JSON.parse(v);}catch{return null;}};
+export function stagingChecks(env,origin){
+ const policy=parse(env.PAYMENT_SANDBOX_POLICY);
+ const prices=checkoutPlans.map(plan=>checkoutPrice(policy,plan));
+ const configuredPrices=prices.filter(p=>p&&/^price_[A-Za-z0-9_]+$/.test(p.providerPriceId)&&!p.providerPriceId.includes('REPLACE'));
+ const checks={
+  customerAuthentication:env.CUSTOMER_AUTH_ENABLED==='true',
+  identityLogin:env.OIDC_LOGIN_ENABLED==='true',
+  identityIssuer:https(env.OIDC_ISSUER),
+  identityAuthorization:https(env.OIDC_AUTHORIZATION_ENDPOINT),
+  identityClient:present(env.OIDC_CLIENT_ID)&&present(env.OIDC_CLIENT_SECRET),
+  identityCallback:env.OIDC_REDIRECT_URI===origin+'/api/auth-callback',
+  paymentSandboxEnabled:env.PAYMENT_SANDBOX_ENABLED==='true',
+  stripeTestKey:typeof env.STRIPE_TEST_SECRET==='string'&&/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET),
+  stripeWebhookSecret:typeof env.STRIPE_TEST_WEBHOOK_SECRET==='string'&&/^whsec_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_WEBHOOK_SECRET),
+  stripeTestPrices:configuredPrices.length>0&&new Set(configuredPrices.map(p=>p.providerPriceId)).size===configuredPrices.length,
+  stripePortal:typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string'&&/^bpc_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_PORTAL_CONFIGURATION),
+ };
+ return {checks,configuredTestPlanCount:configuredPrices.length,optional:{tipTestsEnabled:env.PAYMENT_SANDBOX_TIPS==='true',adminTestsEnabled:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true'}};
+}
+// Read-only local diagnostics; does not call providers or activate any feature.
+// Must work even while the payment enable flag is false.
+export async function onRequestGet({request,env}){
+ const origin=new URL(request.url).origin;
+ if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||origin==='https://businesscheck.pages.dev'||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin))return reply({error:'Diagnostics unavailable.'},503);
+ try{
+  const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();
+  if(marker?.origin!==origin)return reply({error:'Diagnostics unavailable.'},503);
+  const account=await authenticatedAccount(env.DB,request,Math.floor(Date.now()/1000));
+  if(!account)return reply({error:'Unauthorized.'},401);
+  const admins=parse(env.PAYMENT_SANDBOX_ADMIN_ACCOUNTS);
+  if(!Array.isArray(admins)||!admins.every(a=>typeof a==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(a))||!admins.includes(account))return reply({error:'Forbidden.'},403);
+  const local=stagingChecks(env,origin);
+  return reply({testMode:true,scope:'local_configuration_only',...local,stagingMarkerVerified:true,configurationComplete:Object.values(local.checks).every(Boolean),providerConnectivityVerified:false,productionReady:false});
+ }catch{return reply({error:'Diagnostics unavailable.'},503);}
+}
