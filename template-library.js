@@ -1,5 +1,6 @@
 import {contractStatuses,contractStatusLabels,contractDeadlines,localContractDate,validContractDate} from './contract-tracking.js';
 import {customerTemplateOptions,customerTemplateFields} from './document-customer-fields.js';
+import {createWordDocument,wordFilename} from './document-word.js';
 import {openDocumentPrint} from './document-print.js';
 import {documentTemplates,populateTemplate,populateTemplateBody} from './document-templates.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
@@ -7,7 +8,7 @@ import {validContractPayload} from './server-preparation/contract-validation.js'
 export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  const el=(tag,text)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;return n;};
  const field=(label,input)=>{const wrapper=el('label',label+' ');wrapper.style.display='block';wrapper.append(input);return wrapper;};
- const select=el('select'),form=el('form'),draft=el('textarea'),notice=el('p'),generate=el('button','Generate editable draft'),copy=el('button','Copy document'),download=el('button','Download text file'),print=el('button','Print / Save as PDF');
+ const select=el('select'),form=el('form'),draft=el('textarea'),notice=el('p'),generate=el('button','Generate editable draft'),copy=el('button','Copy document'),download=el('button','Download text file'),print=el('button','Print / Save as PDF'),word=el('button','Download Word (.docx)');
  const saved=el('section'),list=el('ul'),name=el('input'),save=el('button','Save draft'),newDraft=el('button','New draft'),refresh=el('button','Refresh saved documents'),savedNotice=el('p');
  name.maxLength=160;save.type=newDraft.type=refresh.type='button';savedNotice.setAttribute('role','status');
  let records=[],templates=[],revision=0,current=null,templateId=null,ready=false,busy=false,dirty=false,customEditing=null;
@@ -27,19 +28,20 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  for(const [key,label] of [['business','Business name'],['customer','Customer, employee or other party'],['date','Date'],['location','Location'],['scope','Work or service description'],['schedule','Schedule or timing'],['payment','Price and payment terms']]){
   const n=el(['scope','schedule','payment'].includes(key)?'textarea':'input');n.maxLength=2000;if(n.tagName==='TEXTAREA')n.rows=3;if(key==='business')n.value=businessName;fields[key]=n;form.append(field(label,n));
  }
- generate.type='submit';copy.type=download.type=print.type='button';draft.rows=20;draft.maxLength=16000;draft.style.width='100%';draft.style.boxSizing='border-box';draft.setAttribute('aria-label','Editable document draft');notice.setAttribute('role','status');
+ generate.type='submit';copy.type=download.type=print.type=word.type='button';draft.rows=20;draft.maxLength=16000;draft.style.width='100%';draft.style.boxSizing='border-box';draft.setAttribute('aria-label','Editable document draft');notice.setAttribute('role','status');
  const customerSelect=el('select'),customerRefresh=el('button','Refresh customers'),customerApply=el('button','Fill from customer'),customerNotice=el('p');customerRefresh.type=customerApply.type='button';customerApply.disabled=true;customerNotice.setAttribute('role','status');let customers=[],customersLoading=false;customerSelect.add(new Option('Choose a customer (optional)',''));
  const customerPanel=el('section');customerPanel.append(field('Existing customer',customerSelect),customerRefresh,customerApply,customerNotice);
  form.prepend(field('Choose template',select),customerPanel);form.append(generate);
- root.replaceChildren(el('h2','Business document templates'),el('p','Editable starting drafts for service businesses. Contracts and employee forms must be reviewed for your jurisdiction and circumstances before use. These are not legal advice or guaranteed compliant forms. Information is not sent to AI. Drafts are stored in this business workspace only when you save them. Do not enter unnecessary sensitive personal information.'),saved,customPanel,form,el('h3','Document editor'),draft,copy,download,print,notice);
+ root.replaceChildren(el('h2','Business document templates'),el('p','Editable starting drafts for service businesses. Contracts and employee forms must be reviewed for your jurisdiction and circumstances before use. These are not legal advice or guaranteed compliant forms. Information is not sent to AI. Drafts are stored in this business workspace only when you save them. Do not enter unnecessary sensitive personal information.'),saved,customPanel,form,el('h3','Document editor'),draft,copy,download,word,print,notice);
  form.onsubmit=e=>{e.preventDefault();if(busy)return;if(draft.value&&!window.confirm('Replace the current document draft?'))return;const custom=templates.find(t=>t.id===select.value),values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));templateId=custom?'custom':select.value;trackingStatus.value='draft';expires.value=renewal.value='';draft.value=custom?populateTemplateBody(custom.body,values):populateTemplate(select.value,values);dirty=true;if(!name.value.trim())name.value=custom?.name||documentTemplates.find(t=>t.id===templateId).name;sync();notice.textContent='Draft created. Review and complete all remaining bracketed sections.';};
  copy.onclick=async()=>{if(!draft.value.trim())return;try{await navigator.clipboard.writeText(draft.value);notice.textContent='Document copied.';}catch{draft.select();notice.textContent='Clipboard unavailable. Copy the selected text manually.';}};
  download.onclick=()=>{if(!draft.value.trim())return;const url=URL.createObjectURL(new Blob([draft.value],{type:'text/plain;charset=utf-8'}));const a=el('a');a.href=url;a.download='businesscheck-document.txt';root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice.textContent='Text document exported.';};
 
+ word.onclick=()=>{if(!draft.value.trim())return;try{const bytes=createWordDocument({name:name.value.trim(),body:draft.value,businessName}),url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}));const a=el('a');a.href=url;a.download=wordFilename(name.value);root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice.textContent='Word document export started.';}catch(error){notice.textContent=error instanceof Error?error.message:'Word export unavailable.';}};
  print.onclick=()=>{if(!draft.value.trim())return;if(openDocumentPrint({name:name.value.trim()||'Business document',body:draft.value,businessName,logo}))notice.textContent='Print preview opened. Choose Print / Save as PDF there.';else notice.textContent='Unable to open print preview. Allow popups and retry.';};
  function sync(){
   save.disabled=busy||!ready||!templateId||!draft.value.trim();
-  copy.disabled=download.disabled=print.disabled=busy||!draft.value.trim();
+  copy.disabled=download.disabled=print.disabled=word.disabled=busy||!draft.value.trim();
   newDraft.disabled=refresh.disabled=busy;
   for(const control of form.elements)control.disabled=busy;
   customerSelect.disabled=customerRefresh.disabled=busy||customersLoading;customerApply.disabled=busy||customersLoading||!customers.some(c=>c.id===customerSelect.value);
