@@ -8,7 +8,7 @@ export async function verifySession(db,token,now){
  if(!Number.isSafeInteger(now)||now<0)throw Error('Invalid time');
  const hash=await sessionHash(token);
  if(!hash)return null;
- return db.prepare("SELECT account_id FROM account_sessions WHERE token_hash=? AND revoked_at IS NULL AND created_at<=? AND expires_at>?").bind(hash,now,now).first();
+ return db.prepare("SELECT s.account_id FROM account_sessions s WHERE s.token_hash=? AND s.revoked_at IS NULL AND s.created_at<=? AND s.expires_at>? AND NOT EXISTS(SELECT 1 FROM account_restrictions r WHERE r.account_id=s.account_id AND r.kind=\'permanent\' AND r.revoked_at IS NULL AND r.starts_at<=?)").bind(hash,now,now,now).first();
 }
 export async function revokeSession(db,token,now){
  if(!Number.isSafeInteger(now)||now<0)throw Error('Invalid time');
