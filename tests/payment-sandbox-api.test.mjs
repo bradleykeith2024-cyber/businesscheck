@@ -343,3 +343,25 @@ test('recovery refuses paid, active, incomplete and concurrently modified checko
  assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_expiry_recoveries').get().n,0);
  assert.equal(sql.prepare('SELECT state FROM '+table).get().state,'open');
 });
+
+test('all sandbox administration and payment entry points reject production even with staging flags and a forged marker',async t=>{
+ const {sql,DB}=await fixture(t);
+ const production='https://businesscheck.pages.dev';
+ sql.prepare("UPDATE payment_sandbox_environment SET origin=? WHERE id=1").run(production);
+ const env={DB,CUSTOMER_AUTH_ENABLED:'true',PAYMENT_SANDBOX_ENABLED:'true',PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',PAYMENT_SANDBOX_ORIGIN:production,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing};
+ t.mock.method(globalThis,'fetch',async()=>assert.fail('Production sandbox must not call Stripe'));
+ for(const [route,handler,method] of [
+  ['payment-sandbox',onRequestGet,'GET'],['payment-sandbox',onRequestPost,'POST'],
+  ['refund-sandbox',refundGet,'GET'],['refund-sandbox',refundPost,'POST'],
+  ['fraud-sandbox',fraudGet,'GET'],['fraud-sandbox',fraudPost,'POST'],
+  ['reconciliation-sandbox',reconciliationGet,'GET'],['reconciliation-sandbox',reconciliationPost,'POST'],
+  ['staging-readiness',readinessGet,'GET'],['stripe-webhook-sandbox',webhook,'POST']
+ ]){
+  const request=new Request(production+'/api/'+route,{method,headers:{Origin:production,'Content-Type':'application/json',Cookie:'__Host-bc_session='+'b'.repeat(64)},...(method==='POST'?{body:'{}'}:{})});
+  const response=await handler({request,env});
+  assert.equal(response.status,503,route+' '+method);
+  assert.equal(response.headers.get('Cache-Control'),'no-store');
+ }
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_expiry_recoveries').get().n,0);
+});
