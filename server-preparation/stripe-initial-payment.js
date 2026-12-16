@@ -1,0 +1,50 @@
+import {verifyStripeSandboxEvent} from './stripe-webhook-signature.js';
+import {applyInitialSubscription} from './subscription-activation.js';
+const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_]{1,200}$/.test(v);
+const single=list=>list?.has_more===false&&Array.isArray(list.data)&&list.data.length===1?list.data[0]:null;
+const object=(v,id,type)=>v?.id===id&&v.object===type&&v.livemode===false;
+
+// All reads use the pinned Basil API version. Only standard, single-price,
+// full card payments qualify. Unsupported combinations require reconciliation.
+export async function readInitialStripePayment({event,secret,fetcher=fetch}){
+ if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)||event?.livemode!==false||event.type!=='checkout.session.completed'||!valid(event.id,'evt_'))return null;
+ const sessionId=event.data?.object?.id;
+ if(!valid(sessionId,'cs_test_'))return null;
+ async function get(path){
+  const r=await fetcher('https://api.stripe.com/v1/'+path,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'error',signal:AbortSignal.timeout(10000)});
+  if(!r.ok)throw Error('Stripe read requires reconciliation');
+  return r.json();
+ }
+ const s=await get('checkout/sessions/'+sessionId);
+ if(!object(s,sessionId,'checkout.session')||s.mode!=='subscription'||s.status!=='complete'||s.payment_status!=='paid'||s.currency!=='usd'||!valid(s.customer,'cus_')||!valid(s.subscription,'sub_')||!valid(s.invoice,'in_'))return null;
+ const checkoutId=s.metadata?.checkout_id,workspaceId=s.metadata?.workspace_id;
+ if(typeof checkoutId!=='string'||!checkoutId||checkoutId!==s.client_reference_id||typeof workspaceId!=='string'||!workspaceId||s.metadata?.purpose!=='subscription')return null;
+ const [sub,inv]=await Promise.all([get('subscriptions/'+s.subscription),get('invoices/'+s.invoice)]);
+ if(!object(sub,s.subscription,'subscription')||sub.status!=='active'||sub.customer!==s.customer||sub.latest_invoice!==s.invoice||sub.metadata?.checkout_id!==checkoutId||sub.metadata?.workspace_id!==workspaceId||sub.metadata?.purpose!=='subscription')return null;
+ const item=single(sub.items),price=item?.price;
+ if(!item||item.quantity!==1||!valid(price?.id,'price_')||price.livemode!==false||price.currency!=='usd'||price.recurring?.interval!=='month'||price.recurring?.interval_count!==1||price.recurring?.usage_type!=='licensed'||!Number.isSafeInteger(price.unit_amount)||price.unit_amount<=0)return null;
+ const amount=price.unit_amount;
+ if(s.amount_total!==amount||s.amount_subtotal!==amount)return null;
+ if(!object(inv,s.invoice,'invoice')||inv.customer!==s.customer||inv.parent?.type!=='subscription_details'||inv.parent.subscription_details?.subscription!==sub.id||inv.billing_reason!=='subscription_create'||inv.status!=='paid'||inv.currency!=='usd'||inv.amount_paid!==amount||inv.total!==amount||inv.amount_remaining!==0||inv.post_payment_credit_notes_amount!==0)return null;
+ const line=single(inv.lines);
+ if(!line||line.amount!==amount||line.quantity!==1||line.parent?.subscription_item_details?.subscription_item!==item.id||line.parent.subscription_item_details.proration!==false||line.pricing?.price_details?.price!==price.id||line.period?.start!==item.current_period_start||line.period?.end!==item.current_period_end)return null;
+ const payments=await get('invoice_payments?'+new URLSearchParams({invoice:inv.id,limit:'2',status:'paid'}));
+ const payment=single(payments),piId=payment?.payment?.payment_intent;
+ if(payment?.object!=='invoice_payment'||payment.livemode!==false||payment.invoice!==inv.id||payment.status!=='paid'||payment.currency!=='usd'||payment.amount_paid!==amount||payment.payment?.type!=='payment_intent'||!valid(piId,'pi_'))return null;
+ const pi=await get('payment_intents/'+piId);
+ if(!object(pi,piId,'payment_intent')||pi.status!=='succeeded'||pi.customer!==s.customer||pi.currency!=='usd'||pi.amount_received!==amount||!valid(pi.latest_charge,'ch_'))return null;
+ const charge=await get('charges/'+pi.latest_charge);
+ if(!object(charge,pi.latest_charge,'charge')||charge.payment_intent!==piId||charge.customer!==s.customer||charge.currency!=='usd'||charge.amount!==amount||charge.amount_captured!==amount||charge.paid!==true||charge.captured!==true||charge.refunded!==false||charge.amount_refunded!==0||charge.disputed!==false||charge.payment_method_details?.type!=='card')return null;
+ return {eventId:event.id,checkoutId,sessionId,workspaceId,customerId:s.customer,subscriptionId:sub.id,paymentId:piId,mode:'subscription',status:'active',paymentStatus:'paid',initialPayment:true,priceId:price.id,quantity:1,currency:'USD',interval:'month',amountPaidMinor:amount,paidAt:payment.status_transitions?.paid_at,periodEnd:item.current_period_end};
+}
+
+// Internal sandbox handler, deliberately not exposed as a public route yet.
+export async function reconcileInitialStripeEvent({db,rawBody,signature,webhookSecret,secret,enabled,policy,now,fetcher=fetch}){
+ if(enabled!==true||!db)return {applied:false,reason:'sandbox_disabled'};
+ const event=await verifyStripeSandboxEvent({rawBody,signature,secret:webhookSecret,now});
+ if(!event)return {applied:false,reason:'invalid_signature'};
+ if(event.type!=='checkout.session.completed')return {applied:false,reason:'unsupported_event'};
+ const snapshot=await readInitialStripePayment({event,secret,fetcher});
+ if(!snapshot)return {applied:false,reason:'reconciliation_required'};
+ return applyInitialSubscription(db,{snapshot,policy,now});
+}
