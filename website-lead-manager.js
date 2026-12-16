@@ -1,3 +1,4 @@
+import {leadFollowUpDueAt,leadFollowUpDraft} from './lead-followups.js';
 import {customerRequest,customerDocument,saveCustomerDocument} from './customer-api.js';
 import {prepareLeadCustomer} from './lead-customer-conversion.js';
 const statuses=['new','contacted','quoted','won','closed'];
@@ -16,8 +17,8 @@ export function mountWebsiteLeads(root,workspace){
  save.type='submit';publicLink.hidden=true;publicLink.target='_blank';publicLink.rel='noopener noreferrer';form.append(enabledLabel,el('p','Only enter information you want to make public. Use truthful claims and a privacy policy that covers this form. Publishing is optional.'),save);
  pagePanel.append(el('p','Create a shareable, mobile-friendly quote page. Your private profile is not published automatically.'),refreshPage,form,pageNotice,publicLink);
  const filter=el('select');filter.setAttribute('aria-label','Filter leads by status');filter.add(new Option('All statuses',''));for(const s of statuses)filter.add(new Option(labels[s],s));
- const refresh=button('Refresh leads'),list=el('div');
- inboxPanel.append(el('p','Requests are private to this workspace. Contact leads only about their requested service unless they separately consent to marketing.'),field('Lead status',filter),refresh,inboxNotice,list);
+ const refresh=button('Refresh leads'),list=el('div'),dueOnly=el('input'),dueLabel=el('label');dueOnly.type='checkbox';dueLabel.append(dueOnly,document.createTextNode(' Show due follow-ups only'));
+ inboxPanel.append(el('p','Requests are private to this workspace. Contact leads only about their requested service unless they separately consent to marketing.'),field('Lead status',filter),dueLabel,el('p','Suggested reminders: new requests now, contacted leads after 48 hours, quoted leads after 72 hours. Timing uses the last saved status or recorded follow-up. No messages are sent automatically.'),refresh,inboxNotice,list);
  root.replaceChildren(el('h2','Website leads'),pagePanel,inboxPanel);
  let revision=0,ready=false,pageBusy=false,publicEnabled=false,pageLoaded=false,inboxLoaded=false,inboxTicket=0,inboxBusy=false,dirty=false;
  const live=()=>root.isConnected;
@@ -50,7 +51,7 @@ export function mountWebsiteLeads(root,workspace){
  function renderLeads(data,ticket){
   list.replaceChildren();
   if(!Array.isArray(data.leads))throw Error('Invalid inbox response');
-  inboxNotice.textContent=data.truncated?'Showing the latest 200 matching leads. Refine the status filter to view other leads.':data.leads.length+' matching lead(s).';
+  inboxNotice.textContent=data.truncated?'Showing the latest 200 matching leads. Refine the status filter to view other leads.':data.leads.length+(dueOnly.checked?' due follow-up(s).':' matching lead(s).');
   if(!data.leads.length){list.append(el('p','No matching quote requests yet.'));return;}
   for(const lead of data.leads){
    const card=el('article');card.style.cssText='border:1px solid #cbd5e1;border-radius:10px;padding:14px;margin:10px 0;overflow-wrap:anywhere;';
@@ -59,23 +60,34 @@ export function mountWebsiteLeads(root,workspace){
    card.append(heading,el('p','Received: '+(Number.isFinite(date.getTime())?date.toLocaleString():'Unknown')),desc,el('p','Preferred contact: '+(lead.preferred_contact==='email'?'Email':'Phone')));
    if(/^\+[1-9]\d{6,14}$/.test(lead.phone??'')){const a=el('a',lead.phone);a.href='tel:'+lead.phone;card.append(a,el('p'));}
    if(typeof lead.email==='string'&&lead.email){card.append(el('p','Email: '+lead.email));}
+   const dueAt=leadFollowUpDueAt(lead),followPanel=el('details');followPanel.append(el('summary','Follow-up reminder'));
+   if(dueAt!==null){
+    const due=dueAt<=Math.floor(Date.now()/1000);
+    followPanel.append(el('p',due?'Follow-up due now':'Suggested follow-up: '+new Date(dueAt*1000).toLocaleString()));
+    const draft=el('textarea'),copy=button('Copy message draft'),draftNotice=el('p');draft.rows=4;draft.value=leadFollowUpDraft(lead);draft.setAttribute('aria-label','Editable follow-up message');draft.style.width='100%';draftNotice.setAttribute('role','status');
+    copy.onclick=async()=>{if(!live())return;try{await navigator.clipboard.writeText(draft.value);draftNotice.textContent='Draft copied. Review before sending.';}catch{draft.focus();draft.select();draftNotice.textContent='Select and copy the message manually.';}};
+    followPanel.append(draft,copy,draftNotice,el('p','Use only for the original quote request. Do not treat request consent as marketing consent.'));
+   }else followPanel.append(el('p','No reminder for this lead status.'));
    const status=el('select');status.setAttribute('aria-label','Status for '+String(lead.name??'lead'));for(const s of statuses)status.add(new Option(labels[s],s));status.value=lead.status;
    const update=button('Save status'),remove=button('Delete lead'),notice=el('p');notice.setAttribute('role','status');let busy=false;
    async function mutate(method,body){
     if(busy||inboxBusy||ticket!==inboxTicket||!live())return;
-    busy=true;inboxBusy=true;filter.disabled=refresh.disabled=true;status.disabled=update.disabled=remove.disabled=true;notice.textContent='Saving…';
+    busy=true;inboxBusy=true;dueOnly.disabled=filter.disabled=refresh.disabled=true;status.disabled=update.disabled=remove.disabled=true;notice.textContent='Saving…';
     try{await api({id:lead.id,...(method==='DELETE'?{revision:lead.revision}:{})},{method,body});if(live()&&ticket===inboxTicket)notice.textContent='Saved.';}
     catch(error){if(live()&&ticket===inboxTicket)inboxNotice.textContent=error.status===409?'Lead changed elsewhere. Reloading is required.':'Could not save lead changes.';return;}
-    finally{busy=false;inboxBusy=false;if(live()&&ticket===inboxTicket){filter.disabled=refresh.disabled=false;status.disabled=update.disabled=remove.disabled=false;}}
+    finally{busy=false;inboxBusy=false;if(live()&&ticket===inboxTicket){dueOnly.disabled=filter.disabled=refresh.disabled=false;status.disabled=update.disabled=remove.disabled=false;}}
     if(live()&&ticket===inboxTicket)void loadInbox();
    }
-   update.onclick=()=>{if(statuses.includes(status.value))void mutate('PATCH',{status:status.value,revision:lead.revision});};
+   update.onclick=()=>{if(status.value===lead.status){notice.textContent='No status change. Use Record completed follow-up after actual contact.';return;}if(statuses.includes(status.value))void mutate('PATCH',{status:status.value,revision:lead.revision});};
+   if(dueAt!==null){
+    const done=button('Record completed follow-up');done.onclick=()=>{if(busy||inboxBusy||!live()||!confirm('Confirm you have actually followed up with this lead. Update the reminder date?'))return;void mutate('PATCH',{status:lead.status==='new'?'contacted':lead.status,revision:lead.revision});};followPanel.append(done);
+   }
    remove.onclick=()=>{if(!busy&&!inboxBusy&&confirm('Permanently delete this lead and its contact information?'))void mutate('DELETE');};
    const convert=button('Add to customers'),followUp=el('input');followUp.type='date';followUp.min='1900-01-01';followUp.max='2200-12-31';
    convert.onclick=async()=>{
     if(busy||inboxBusy||ticket!==inboxTicket||!live())return;
     if(!confirm('Add this lead as a prospective customer? The contact details and service request will be copied into this workspace. No messages will be sent.'))return;
-    busy=true;inboxBusy=true;filter.disabled=refresh.disabled=status.disabled=update.disabled=remove.disabled=convert.disabled=followUp.disabled=true;notice.textContent='Checking customer records…';
+    busy=true;inboxBusy=true;dueOnly.disabled=filter.disabled=refresh.disabled=status.disabled=update.disabled=remove.disabled=convert.disabled=followUp.disabled=true;notice.textContent='Checking customer records…';
     try{
      let doc;try{doc=await customerDocument(workspace,'customers');}catch(error){if(error.status!==404)throw error;doc={payload:{records:[]},revision:0};}
      if(!live()||ticket!==inboxTicket)return;
@@ -84,16 +96,16 @@ export function mountWebsiteLeads(root,workspace){
      await saveCustomerDocument(workspace,'customers',result.payload,doc.revision);
      if(live()&&ticket===inboxTicket){notice.textContent='Prospective customer added. Reload the Customer Manager to view the record. Lead status is unchanged.';convert.textContent='Added to customers';}
     }catch(error){if(live()&&ticket===inboxTicket)notice.textContent=error.status===409?'Customer records changed elsewhere. Retry to check the latest records.':error.status===413?'Customer storage limit reached.':'Unable to add customer. Check the follow-up date and try again.';}
-    finally{busy=false;inboxBusy=false;if(live()&&ticket===inboxTicket)filter.disabled=refresh.disabled=status.disabled=update.disabled=remove.disabled=convert.disabled=followUp.disabled=false;}
+    finally{busy=false;inboxBusy=false;if(live()&&ticket===inboxTicket)dueOnly.disabled=filter.disabled=refresh.disabled=status.disabled=update.disabled=remove.disabled=convert.disabled=followUp.disabled=false;}
    };
-   card.append(field('Lead status',status),update,remove,field('Optional customer follow-up date',followUp),convert,notice);list.append(card);
+   card.append(field('Lead status',status),update,followPanel,remove,field('Optional customer follow-up date',followUp),convert,notice);list.append(card);
   }
  }
  async function loadInbox(){
-  if(inboxBusy)return;const ticket=++inboxTicket;inboxBusy=true;filter.disabled=refresh.disabled=true;list.replaceChildren();inboxNotice.textContent='Loading private leads…';
-  try{const data=await api({view:'inbox',status:filter.value});if(!live()||ticket!==inboxTicket)return;renderLeads(data,ticket);inboxLoaded=true;}
+  if(inboxBusy)return;const ticket=++inboxTicket;inboxBusy=true;dueOnly.disabled=filter.disabled=refresh.disabled=true;list.replaceChildren();inboxNotice.textContent='Loading private leads…';
+  try{const data=await api({view:'inbox',status:filter.value,due:dueOnly.checked?'1':''});if(!live()||ticket!==inboxTicket)return;renderLeads(data,ticket);inboxLoaded=true;}
   catch{if(live()&&ticket===inboxTicket)inboxNotice.textContent='Unable to load leads. Verify the service is configured and refresh.';}
-  finally{inboxBusy=false;if(live()&&ticket===inboxTicket)filter.disabled=refresh.disabled=false;}
+  finally{inboxBusy=false;if(live()&&ticket===inboxTicket)dueOnly.disabled=filter.disabled=refresh.disabled=false;}
  }
- refresh.onclick=loadInbox;filter.onchange=loadInbox;inboxPanel.ontoggle=()=>{if(inboxPanel.open&&!inboxLoaded&&!inboxBusy)void loadInbox();};controls();
+ refresh.onclick=loadInbox;filter.onchange=loadInbox;dueOnly.onchange=loadInbox;inboxPanel.ontoggle=()=>{if(inboxPanel.open&&!inboxLoaded&&!inboxBusy)void loadInbox();};controls();
 }
