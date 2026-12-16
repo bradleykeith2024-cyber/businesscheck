@@ -21,7 +21,7 @@ export async function onRequestGet({request,env}){
    ["tips","SELECT id,workspace_id,account_id,amount_minor,state,provider_session_id,created_at,updated_at FROM tip_attempts WHERE state IN ('creating','open','uncertain')"+filter+" ORDER BY CASE state WHEN 'uncertain' THEN 0 WHEN 'creating' THEN 1 ELSE 2 END,created_at,id LIMIT 101"],
    ["refunds","SELECT id,workspace_id,provider_payment_id,reason_category,status,created_at FROM refund_reviews WHERE status IN ('pending','approved')"+filter+" ORDER BY created_at,id LIMIT 101"],
    ["cancelledSubscriptions","SELECT workspace_id,provider_subscription_id,plan_key,period_end FROM billing_accounts WHERE status='cancelled' AND provider_subscription_id IS NOT NULL"+filter+" ORDER BY period_end,workspace_id LIMIT 101"],
-   ["disputes","SELECT provider_payment_id,workspace_id,purpose,gross_minor,currency,status FROM payment_ledger WHERE status='disputed'"+filter+" ORDER BY provider_payment_id LIMIT 101"]
+   ["disputes","SELECT d.dispute_id,p.provider_payment_id,p.workspace_id,p.purpose,d.amount_minor,d.currency,d.provider_status AS status,d.due_at,d.observed_at FROM payment_dispute_observations d JOIN payment_ledger p ON p.provider_payment_id=d.payment_id WHERE NOT EXISTS (SELECT 1 FROM payment_dispute_observations later WHERE later.dispute_id=d.dispute_id AND (later.observed_at>d.observed_at OR (later.observed_at=d.observed_at AND later.rowid>d.rowid)))"+(workspace===null?"":" AND p.workspace_id=?")+" ORDER BY d.observed_at DESC,d.dispute_id LIMIT 101"]
   ];
   const results=await Promise.all(queries.map(([,sql])=>env.DB.prepare(sql).bind(...params).all()));
   const queues={};
