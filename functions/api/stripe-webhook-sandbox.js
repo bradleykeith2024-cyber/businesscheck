@@ -21,7 +21,7 @@ async function boundedBody(request){
  return raw;
 }
 export async function onRequestPost({request,env}){
- const cfg=sandboxConfig(request,env),webhookSecret=env.STRIPE_TEST_WEBHOOK_SECRET;
+ const cfg=await sandboxConfig(request,env),webhookSecret=env.STRIPE_TEST_WEBHOOK_SECRET;
  if(!cfg||typeof webhookSecret!=='string'||!/^whsec_[A-Za-z0-9_]+$/.test(webhookSecret))return reply({error:'Sandbox webhook unavailable.'},503);
  const signature=request.headers.get('Stripe-Signature');
  if(!signature||signature.length>4096)return reply({error:'Invalid signature.'},400);
