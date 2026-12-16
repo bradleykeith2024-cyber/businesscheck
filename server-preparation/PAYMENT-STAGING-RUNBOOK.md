@@ -30,6 +30,8 @@ Configure a separate OIDC test client and register the exact staging callback. S
 | STRIPE_TEST_WEBHOOK_SECRET | secret, whsec_ prefix, from the staging webhook endpoint |
 | STRIPE_TEST_PORTAL_CONFIGURATION | staging bpc_ configuration ID |
 | PAYMENT_SANDBOX_TIPS | false until tip tests |
+| PAYMENT_SANDBOX_ADMIN_ENABLED | false until authorized admin tests |
+| PAYMENT_SANDBOX_ADMIN_ACCOUNTS | JSON array of verified staging administrator account IDs; never customer-provided |
 | PAYMENT_SANDBOX_POLICY | server JSON, example below |
 
 Keep live email, AI and other optional services disabled unless separately tested. No live Stripe keys belong in this environment.
@@ -44,7 +46,7 @@ Create sandbox products and monthly recurring USD prices; quantity 1, licensed, 
 
 Configure a sandbox customer portal with invoice history and payment method updates enabled, plan changes disabled, cancellation at period end and no proration. Verify provider response fields against the pinned 2025-08-27.basil API version.
 
-Register a sandbox webhook at https://businesscheck-staging.pages.dev/api/stripe-webhook-sandbox (replace hostname) for checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted, refund.created and refund.updated. Use the endpoint's own signing secret. Verify test-mode delivery and retry behavior. Do not subscribe the live Stripe account.
+Register a sandbox webhook at https://businesscheck-staging.pages.dev/api/stripe-webhook-sandbox (replace hostname) for checkout.session.completed, checkout.session.expired, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted, refund.created and refund.updated. Use the endpoint's own signing secret. Verify test-mode delivery and retry behavior. Do not subscribe the live Stripe account.
 
 ## 4. Execute the test matrix
 
@@ -55,7 +57,8 @@ Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequ
 - Duplicate checkout and repeated webhook: no second subscription or ledger entry.
 - Test renewal: exactly one additional payment and consecutive paid period. Failed invoice does not erase already-paid access.
 - Portal: correct customer invoices, payment method and cancellation at period end; plan changes disabled.
-- Refund: use a previously approved test satisfaction review, verify full refund and cancelled subscription before recording completion. Nonqualifying and partial refunds require manual review.
+- Refund: visit /refund-sandbox.html, submit a test request as its purchaser, approve it as a separate authorized administrator, verify full refund and cancelled subscription before recording completion. Nonqualifying and partial refunds require manual review.
+- Fraud: visit /fraud-sandbox.html as an allowlisted staging administrator, confirm an independently reviewed test allegation and verify only the target test account loses access. Dismissed allegations must not restrict access.
 - Tip: explicitly opt in to a one-time test tip; verify tip ledger only and unchanged subscription/usage. Enable PAYMENT_SANDBOX_TIPS only for this test.
 - Unauthorized and cross-workspace attempts fail. Production origin must return 503 for both sandbox APIs.
 - Record test event IDs securely and verify D1 records, not just the browser redirect. Do not put secrets or payment identifiers into public documentation.
@@ -63,7 +66,7 @@ Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequ
 ## 5. Remaining blockers before commercial launch
 
 - Complete provider adapter-specific tests for portal, refund and tips, and real sandbox end-to-end checks.
-- Implement safe resolution of abandoned/uncertain checkout attempts, reconciliation and normal-cancellation resubscription. Stale or out-of-order events may need manual handling.
+- Verify expired checkout recovery and normal-cancellation resubscription against real sandbox responses. Uncertain attempts without a verified session ID, previously cancelled subscriptions, and stale or out-of-order events still need manual reconciliation.
 - Complete refund administration, dispute handling, production billing mode isolation and secure production configuration. Existing code deliberately rejects live keys.
 - Approve actual customer prices, allowances, taxes, refund terms and cost limits.
 - Verify deployed commit, migration state, login, database backups/restoration and public-site functionality.
