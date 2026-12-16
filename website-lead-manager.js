@@ -20,7 +20,7 @@ export function mountWebsiteLeads(root,workspace){
  root.replaceChildren(el('h2','Website leads'),pagePanel,inboxPanel);
  let revision=0,ready=false,pageBusy=false,publicEnabled=false,pageLoaded=false,inboxLoaded=false,inboxTicket=0,inboxBusy=false,dirty=false;
  const live=()=>root.isConnected;
- function controls(){for(const input of Object.values(inputs))input.disabled=!ready||pageBusy;enabled.disabled=!ready||pageBusy||!publicEnabled;save.disabled=!ready||pageBusy;refreshPage.disabled=pageBusy;}
+ function controls(){for(const input of Object.values(inputs))input.disabled=!ready||pageBusy;enabled.disabled=!ready||pageBusy||(!publicEnabled&&!enabled.checked);save.disabled=!ready||pageBusy;refreshPage.disabled=pageBusy;}
  function link(page){publicLink.hidden=true;publicLink.removeAttribute('href');if(publicEnabled&&page?.enabled&&/^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$/.test(page.slug)){publicLink.href='/quote/'+page.slug;publicLink.textContent='Open published quote page';publicLink.hidden=false;}}
  function pageError(error){return error.status===409?'Settings changed elsewhere or this page address is taken. Reload before editing again.':error.status===503?'Quote page service is not configured or is temporarily unavailable.':'Unable to load or save quote page settings.';}
  async function loadPage(){
@@ -34,7 +34,7 @@ export function mountWebsiteLeads(root,workspace){
    pageNotice.textContent=publicEnabled?'Ready. Saving does not publish unless you opt in.':'Public intake is disabled by the platform. You can save an unpublished draft.';
   }catch(error){if(live())pageNotice.textContent=pageError(error);}finally{pageBusy=false;if(live())controls();}
  }
- form.addEventListener('input',()=>{dirty=true;inputs.privacyUrl.required=enabled.checked;});
+ form.addEventListener('input',()=>{dirty=true;inputs.privacyUrl.required=enabled.checked;controls();});
  form.onsubmit=async event=>{
   event.preventDefault();if(!ready||pageBusy)return;
   const body={revision,enabled:enabled.checked};for(const [key,input] of Object.entries(inputs))body[key]=input.value.trim();
