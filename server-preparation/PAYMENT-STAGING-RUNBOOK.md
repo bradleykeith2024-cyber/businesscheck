@@ -30,11 +30,14 @@ Configure a separate OIDC test client and register the exact staging callback. S
 | STRIPE_TEST_WEBHOOK_SECRET | secret, whsec_ prefix, from the staging webhook endpoint |
 | STRIPE_TEST_PORTAL_CONFIGURATION | staging bpc_ configuration ID |
 | PAYMENT_SANDBOX_TIPS | false until tip tests |
+| PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED | true only for staging administrator diagnostics |
 | PAYMENT_SANDBOX_ADMIN_ENABLED | false until authorized admin tests |
 | PAYMENT_SANDBOX_ADMIN_ACCOUNTS | JSON array of verified staging administrator account IDs; never customer-provided |
 | PAYMENT_SANDBOX_POLICY | server JSON, example below |
 
 Keep live email, AI and other optional services disabled unless separately tested. No live Stripe keys belong in this environment.
+
+After staging login is working, an allowlisted administrator can visit /api/staging-readiness to check local configuration. It works before payments are enabled, does not expose secret values, and does not verify remote providers. Disable diagnostics after the test. Never mark production ready on this result alone.
 
 ## 3. Stripe sandbox
 
@@ -65,7 +68,7 @@ Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequ
 
 ## 5. Remaining blockers before commercial launch
 
-- Complete provider adapter-specific tests for portal, refund and tips, and real sandbox end-to-end checks.
+- Provider adapter mock tests for portal, refund, tips and subscription notices passed in the 279 application / 28 database test run. Real sandbox end-to-end checks remain mandatory.
 - Verify expired checkout recovery and normal-cancellation resubscription against real sandbox responses. Uncertain attempts without a verified session ID, previously cancelled subscriptions, and stale or out-of-order events still need manual reconciliation.
 - Complete refund administration, dispute handling, production billing mode isolation and secure production configuration. Existing code deliberately rejects live keys.
 - Approve actual customer prices, allowances, taxes, refund terms and cost limits.
