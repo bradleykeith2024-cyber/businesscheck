@@ -1,0 +1,71 @@
+# Isolated payment staging — deployment runbook
+
+Status: repository implementation only. No external services have been configured by this document.
+
+## 1. Provision an isolated test project
+
+- Create a separate Cloudflare Pages staging project connected to this repository. Do not turn payment flags on at businesscheck.pages.dev.
+- Choose a staging *.pages.dev hostname (the examples below use businesscheck-staging.pages.dev; availability is unverified).
+- Create a dedicated staging D1 database. Apply every numbered migration in database/ in ascending order, recording versions. Never copy production customer records.
+- Bind the staging database as DB for login and the application. Bind the same *staging* database as PAYMENT_SANDBOX_DB for the sandbox payment APIs, using the separate binding name. Never bind a production database to this project. The runtime object comparison is only a fail-closed guard, not proof of physical database isolation. If the platform presents both bindings as the same object, the current API will refuse activation; resolve the binding design before testing.
+- Confirm both bindings refer to the intended isolated database and that the auth callback writes sessions visible to the payment API. Do not manually fabricate browser session cookies or reuse production sessions.
+
+## 2. Identity and environment
+
+Configure a separate OIDC test client and register the exact staging callback. Store secrets only in the provider/Cloudflare secret settings.
+
+| Variable | Staging value |
+| --- | --- |
+| CUSTOMER_AUTH_ENABLED | true only after identity setup |
+| OIDC_LOGIN_ENABLED | true only after identity setup |
+| OIDC_ISSUER | verified issuer |
+| OIDC_AUTHORIZATION_ENDPOINT | verified authorization endpoint |
+| OIDC_CLIENT_ID | staging client ID |
+| OIDC_CLIENT_SECRET | secret |
+| OIDC_REDIRECT_URI | https://businesscheck-staging.pages.dev/api/auth-callback (replace hostname) |
+| PAYMENT_SANDBOX_ORIGIN | https://businesscheck-staging.pages.dev (replace hostname) |
+| PAYMENT_SANDBOX_ENABLED | false until all prerequisites are verified |
+| STRIPE_TEST_SECRET | secret, sk_test_ prefix |
+| STRIPE_TEST_WEBHOOK_SECRET | secret, whsec_ prefix, from the staging webhook endpoint |
+| STRIPE_TEST_PORTAL_CONFIGURATION | staging bpc_ configuration ID |
+| PAYMENT_SANDBOX_TIPS | false until tip tests |
+| PAYMENT_SANDBOX_POLICY | server JSON, example below |
+
+Keep live email, AI and other optional services disabled unless separately tested. No live Stripe keys belong in this environment.
+
+## 3. Stripe sandbox
+
+Create sandbox products and monthly recurring USD prices; quantity 1, licensed, per-unit, no trial, no discounts, no automatic tax for this restricted test configuration. Prices below are provisional test values, not approved customer pricing.
+
+```json
+{"enabled":true,"currency":"USD","interval":"month","prices":{"professional":{"amountMinor":1500,"providerPriceId":"price_REPLACE_TEST"},"business":{"amountMinor":3900,"providerPriceId":"price_REPLACE_TEST"},"business_plus":{"amountMinor":7900,"providerPriceId":"price_REPLACE_TEST"}}}
+```
+
+Configure a sandbox customer portal with invoice history and payment method updates enabled, plan changes disabled, cancellation at period end and no proration. Verify provider response fields against the pinned 2025-08-27.basil API version.
+
+Register a sandbox webhook at https://businesscheck-staging.pages.dev/api/stripe-webhook-sandbox (replace hostname) for checkout.session.completed, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted, refund.created and refund.updated. Use the endpoint's own signing secret. Verify test-mode delivery and retry behavior. Do not subscribe the live Stripe account.
+
+## 4. Execute the test matrix
+
+Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequisites are verified. Sign in with a test owner, then visit /payment-sandbox.html. Use only Stripe-provided test payment details. Do not enter real card data.
+
+- Successful subscription: checkout attempt open then completed; matching activation, one ledger record, paid-through date and correct entitlement.
+- Declined/abandoned checkout: no paid access; unresolved attempts require verified expiry or reconciliation. Do not simply delete attempts.
+- Duplicate checkout and repeated webhook: no second subscription or ledger entry.
+- Test renewal: exactly one additional payment and consecutive paid period. Failed invoice does not erase already-paid access.
+- Portal: correct customer invoices, payment method and cancellation at period end; plan changes disabled.
+- Refund: use a previously approved test satisfaction review, verify full refund and cancelled subscription before recording completion. Nonqualifying and partial refunds require manual review.
+- Tip: explicitly opt in to a one-time test tip; verify tip ledger only and unchanged subscription/usage. Enable PAYMENT_SANDBOX_TIPS only for this test.
+- Unauthorized and cross-workspace attempts fail. Production origin must return 503 for both sandbox APIs.
+- Record test event IDs securely and verify D1 records, not just the browser redirect. Do not put secrets or payment identifiers into public documentation.
+
+## 5. Remaining blockers before commercial launch
+
+- Complete provider adapter-specific tests for portal, refund and tips, and real sandbox end-to-end checks.
+- Implement safe resolution of abandoned/uncertain checkout attempts, reconciliation and normal-cancellation resubscription. Stale or out-of-order events may need manual handling.
+- Complete refund administration, dispute handling, production billing mode isolation and secure production configuration. Existing code deliberately rejects live keys.
+- Approve actual customer prices, allowances, taxes, refund terms and cost limits.
+- Verify deployed commit, migration state, login, database backups/restoration and public-site functionality.
+- Keep the public membership dashboard read-only and checkout disabled until a documented release decision.
+
+No external account access, fees, credentials, deployment or live payment activation are authorized or implied by this runbook.
