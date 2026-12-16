@@ -25,7 +25,7 @@ function render(page,{error='',success=false}={}){
 }
 async function lookup(env,slug){
  if(env.WEBSITE_LEADS_ENABLED!=='true'||!env.DB||!validLeadSlug(slug))return null;
- return env.DB.prepare('SELECT slug,business_name,service_summary,service_area,phone,trust_statement,privacy_url FROM website_lead_pages WHERE slug=? AND enabled=1').bind(slug).first();
+ return env.DB.prepare('SELECT workspace_id,revision,slug,business_name,service_summary,service_area,phone,trust_statement,privacy_url FROM website_lead_pages WHERE slug=? AND enabled=1').bind(slug).first();
 }
 async function readForm(request){
  if(!/^application\/x-www-form-urlencoded(?:\s*;|$)/i.test(request.headers.get('Content-Type')||''))throw Error('Invalid form');
@@ -47,7 +47,7 @@ export async function onRequestPost({request,env,params}){
   try{const p=await readForm(request);if(p.get('website'))return render(page,{error:'Please submit the form directly.'});lead=validateWebsiteLead({name:p.get('name'),serviceRequest:p.get('serviceRequest'),preferredContact:p.get('preferredContact'),phone:p.get('phone')??'',email:p.get('email')??'',contactConsent:p.get('contactConsent')==='yes'});}catch{return render(page,{error:'Check your contact information, required fields and consent, then try again.'});}
   const now=Math.floor(Date.now()/1000);
   // Atomic per-business burst cap; no IP or visitor fingerprint stored. Not a full bot defense.
-  const result=await env.DB.prepare("INSERT INTO website_leads(id,workspace_id,name,phone,email,service_request,preferred_contact,created_at,updated_at) SELECT ?,p.workspace_id,?,?,?,?,?,?,? FROM website_lead_pages p WHERE p.slug=? AND p.enabled=1 AND (SELECT COUNT(*) FROM website_leads l WHERE l.workspace_id=p.workspace_id AND l.created_at>=?)<30").bind(crypto.randomUUID(),lead.name,lead.phone,lead.email,lead.serviceRequest,lead.preferredContact,now,now,page.slug,now-600).run();
+  const result=await env.DB.prepare("INSERT INTO website_leads(id,workspace_id,name,phone,email,service_request,preferred_contact,created_at,updated_at) SELECT ?,p.workspace_id,?,?,?,?,?,?,? FROM website_lead_pages p WHERE p.slug=? AND p.workspace_id=? AND p.revision=? AND p.enabled=1 AND (SELECT COUNT(*) FROM website_leads l WHERE l.workspace_id=p.workspace_id AND l.created_at>=?)<30").bind(crypto.randomUUID(),lead.name,lead.phone,lead.email,lead.serviceRequest,lead.preferredContact,now,now,page.slug,page.workspace_id,page.revision,now-600).run();
   if(!result.success)throw Error('Insert failed');
   if(result.meta?.changes!==1)return html(document('Request not sent','<h1>Request not sent</h1><p>The page is unavailable or receiving too many requests. Please try again later or contact the business directly.</p><p><a href="/quote/'+escape(page.slug)+'">Return to quote page</a></p>'),429,{'Retry-After':'600'});
   return render(page,{success:true});
