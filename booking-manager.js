@@ -1,3 +1,4 @@
+import {buildBookingCalendar,googleBookingCalendarLink} from './booking-calendar-export.js';
 import {bookingContactTasks,bookingContactDraft} from './booking-contact.js';
 import {recurringBookingSlots} from './booking-recurrence.js';
 import {customerRequest} from './customer-api.js';
@@ -23,19 +24,33 @@ export function mountBookingManager(root,workspace){
  repeatForm.append(el('p','Use the service, start date/time and duration above. Select weekdays and repeat for up to 12 weeks. Existing appointments are not changed.'));
  for(const [i,name] of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].entries()){const check=el('input'),label=el('label');check.type='checkbox';check.checked=i>=1&&i<=5;days.push(check);label.append(check,document.createTextNode(' '+name+' '));repeatForm.append(label);}
  repeatForm.append(field('Number of weeks',weeks),repeatPreview,repeatSave,repeatResult);repeat.append(repeatForm);availability.append(repeat);
+ const exportPanel=el('details'),exportAll=button('Download upcoming confirmed appointments (.ics)'),includeService=el('input'),exportFeedback=el('p');
+ includeService.type='checkbox';exportFeedback.setAttribute('role','status');const exportLabel=el('label');exportLabel.append(includeService,document.createTextNode(' Include service type in event titles'));
+ exportPanel.append(el('summary','Calendar export & integrations'),el('p','Download an iCalendar file for Outlook, Apple Calendar or Google Calendar. Only confirmed appointments are exported. Names, phone numbers, emails and customer notes are excluded. Imports are snapshots; later cancellations or changes must be updated separately.'),exportLabel,exportAll,exportFeedback);
  const dateFilter=el('input'),clearDate=button('Show all dates');dateFilter.type='date';
  const slotList=el('div'),requestList=el('div'),statusFilter=el('select');statusFilter.add(new Option('All requests',''));for(const value of ['pending','confirmed','declined','cancelled','completed'])statusFilter.add(new Option(value[0].toUpperCase()+value.slice(1),value));
- body.append(counts,notice,refresh,link,config,availability,el('h3','Appointment calendar'),field('Filter by business date',dateFilter),clearDate,slotList,el('h3','Customer appointment requests'),field('Request status',statusFilter),requestList);
+ body.append(counts,notice,refresh,link,config,availability,exportPanel,el('h3','Appointment calendar'),field('Filter by business date',dateFilter),clearDate,slotList,el('h3','Customer appointment requests'),field('Request status',statusFilter),requestList);
  let data=null,busy=false,loaded=false,settingsDirty=false;
  const live=()=>root.isConnected;
  const allowed=()=>!busy&&loaded&&live();
  function controls(){
-  refresh.disabled=busy;
+  refresh.disabled=busy;exportAll.disabled=busy||!loaded;includeService.disabled=busy||!loaded;
   for(const control of [zone,publish,save,service,start,duration,create,dateFilter,clearDate,statusFilter])control.disabled=busy||!loaded;
   if(data&&(!data.publicBookingEnabled||!data.page?.enabled)&&!publish.checked)publish.disabled=true;
   create.disabled=busy||!loaded||settingsDirty;for(const control of [weeks,repeatSave,...days])control.disabled=busy||!loaded||settingsDirty;
   for(const b of [...slotList.querySelectorAll('button'),...requestList.querySelectorAll('button')])b.disabled=busy||!loaded;
  }
+ function exportAppointments(appointments){
+  if(!allowed())return;
+  if(!appointments.length){exportFeedback.textContent='No upcoming confirmed appointments to export.';return;}
+  try{
+   const text=buildBookingCalendar(appointments,{includeService:includeService.checked});
+   const objectUrl=URL.createObjectURL(new Blob([text],{type:'text/calendar;charset=utf-8'}));
+   const a=el('a');a.href=objectUrl;a.download='businesscheck-appointments.ics';document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);
+   exportFeedback.textContent=appointments.length+' confirmed appointment(s) exported. Import the file into your calendar.';
+  }catch{exportFeedback.textContent='Unable to export appointments.';}
+ }
+ exportAll.onclick=()=>{if(!allowed())return;if(data.truncated&&!confirm('Only the currently loaded appointments can be exported. Continue?'))return;exportAppointments(data.requests.filter(r=>r.status==='confirmed'&&r.ends_at>Math.floor(Date.now()/1000)));};
  function displayPreview(){
   if(!data||!start.value){preview.textContent='';return;}
   try{const epoch=bookingLocalToEpoch(start.value,data.settings.timezone);preview.textContent=bookingRangeLabel(epoch,epoch+Number(duration.value)*60,data.settings.timezone);}catch(error){preview.textContent=error.message;}
@@ -80,6 +95,12 @@ export function mountBookingManager(root,workspace){
    if(/^\+[1-9]\d{6,14}$/.test(req.phone??'')){const call=el('a',req.phone);call.href='tel:'+req.phone;article.append(call);}
    if(req.email)article.append(el('p',req.email));
    if(req.details){const details=el('p',req.details);details.style.whiteSpace='pre-wrap';article.append(details);}
+   if(req.status==='confirmed'&&req.ends_at>now){
+    const exportOne=button('Download calendar event'),google=button('Add to Google Calendar');
+    exportOne.onclick=()=>exportAppointments([req]);
+    google.onclick=()=>{if(!allowed())return;try{window.open(googleBookingCalendarLink(req,{includeService:includeService.checked}),'_blank','noopener,noreferrer');}catch{notice.textContent='Unable to open Google Calendar.';}};
+    article.append(exportOne,google);
+   }
    const tasks=bookingContactTasks(req,now);
    if(tasks.length){
     const contactPanel=el('details');contactPanel.append(el('summary','Customer confirmations & reminders'));
