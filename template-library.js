@@ -1,3 +1,4 @@
+import {contractStatuses,contractStatusLabels,contractDeadlines,localContractDate,validContractDate} from './contract-tracking.js';
 import {customerTemplateOptions,customerTemplateFields} from './document-customer-fields.js';
 import {openDocumentPrint} from './document-print.js';
 import {documentTemplates,populateTemplate,populateTemplateBody} from './document-templates.js';
@@ -10,7 +11,11 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  const saved=el('section'),list=el('ul'),name=el('input'),save=el('button','Save draft'),newDraft=el('button','New draft'),refresh=el('button','Refresh saved documents'),savedNotice=el('p');
  name.maxLength=160;save.type=newDraft.type=refresh.type='button';savedNotice.setAttribute('role','status');
  let records=[],templates=[],revision=0,current=null,templateId=null,ready=false,busy=false,dirty=false,customEditing=null;
- saved.append(el('h3','Saved business documents'),refresh,savedNotice,list,field('Document name',name),save,newDraft);
+ const trackingStatus=el('select'),expires=el('input'),renewal=el('input'),filterStatus=el('select'),deadlines=el('section');
+ for(const key of contractStatuses)trackingStatus.add(new Option(contractStatusLabels[key],key));
+ filterStatus.add(new Option('All statuses',''));for(const key of contractStatuses)filterStatus.add(new Option(contractStatusLabels[key],key));
+ for(const input of [expires,renewal]){input.type='date';input.min='1900-01-01';input.max='2200-12-31';}
+ saved.append(el('h3','Saved business documents'),refresh,savedNotice,deadlines,field('Filter documents',filterStatus),list,field('Document name',name),field('Tracking status',trackingStatus),field('Expiration date (optional)',expires),field('Renewal review date (optional)',renewal),el('p','Tracking status and dates are entered manually. They do not sign, renew, cancel or send an agreement. Review reminders appear here when you open the workspace.'),save,newDraft);
  const groups=new Map();
  for(const template of documentTemplates){if(!groups.has(template.category)){const group=el('optgroup');group.label=template.category;groups.set(template.category,group);select.append(group);}groups.get(template.category).append(new Option(template.name,template.id));}
  const customGroup=el('optgroup');customGroup.label='Your custom templates';select.append(customGroup);
@@ -27,7 +32,7 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  const customerPanel=el('section');customerPanel.append(field('Existing customer',customerSelect),customerRefresh,customerApply,customerNotice);
  form.prepend(field('Choose template',select),customerPanel);form.append(generate);
  root.replaceChildren(el('h2','Business document templates'),el('p','Editable starting drafts for service businesses. Contracts and employee forms must be reviewed for your jurisdiction and circumstances before use. These are not legal advice or guaranteed compliant forms. Information is not sent to AI. Drafts are stored in this business workspace only when you save them. Do not enter unnecessary sensitive personal information.'),saved,customPanel,form,el('h3','Document editor'),draft,copy,download,print,notice);
- form.onsubmit=e=>{e.preventDefault();if(busy)return;if(draft.value&&!window.confirm('Replace the current document draft?'))return;const custom=templates.find(t=>t.id===select.value),values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));templateId=custom?'custom':select.value;draft.value=custom?populateTemplateBody(custom.body,values):populateTemplate(select.value,values);dirty=true;if(!name.value.trim())name.value=custom?.name||documentTemplates.find(t=>t.id===templateId).name;sync();notice.textContent='Draft created. Review and complete all remaining bracketed sections.';};
+ form.onsubmit=e=>{e.preventDefault();if(busy)return;if(draft.value&&!window.confirm('Replace the current document draft?'))return;const custom=templates.find(t=>t.id===select.value),values=Object.fromEntries(Object.entries(fields).map(([k,v])=>[k,v.value]));templateId=custom?'custom':select.value;trackingStatus.value='draft';expires.value=renewal.value='';draft.value=custom?populateTemplateBody(custom.body,values):populateTemplate(select.value,values);dirty=true;if(!name.value.trim())name.value=custom?.name||documentTemplates.find(t=>t.id===templateId).name;sync();notice.textContent='Draft created. Review and complete all remaining bracketed sections.';};
  copy.onclick=async()=>{if(!draft.value.trim())return;try{await navigator.clipboard.writeText(draft.value);notice.textContent='Document copied.';}catch{draft.select();notice.textContent='Clipboard unavailable. Copy the selected text manually.';}};
  download.onclick=()=>{if(!draft.value.trim())return;const url=URL.createObjectURL(new Blob([draft.value],{type:'text/plain;charset=utf-8'}));const a=el('a');a.href=url;a.download='businesscheck-document.txt';root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);notice.textContent='Text document exported.';};
 
@@ -38,20 +43,25 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
   newDraft.disabled=refresh.disabled=busy;
   for(const control of form.elements)control.disabled=busy;
   customerSelect.disabled=customerRefresh.disabled=busy||customersLoading;customerApply.disabled=busy||customersLoading||!customers.some(c=>c.id===customerSelect.value);
-  name.disabled=draft.disabled=busy;
+  name.disabled=draft.disabled=trackingStatus.disabled=expires.disabled=renewal.disabled=busy;
+  deadlines.replaceChildren(el('h4','Renewal and expiration watch (next 30 days)'));
+  const due=contractDeadlines(records,localContractDate());
+  if(!due.length)deadlines.append(el('p','No recorded active or sent document deadlines due within 30 days.'));
+  else{const dl=el('ul');for(const item of due){const when=item.daysRemaining<0?Math.abs(item.daysRemaining)+' day(s) overdue':item.daysRemaining===0?'Due today':'Due in '+item.daysRemaining+' day(s)';dl.append(el('li',item.name+' — '+item.type+': '+item.date+' ('+when+')'));}deadlines.append(dl);}
   customName.disabled=customBody.disabled=customNew.disabled=busy||!ready;customSave.disabled=busy||!ready;
   customList.replaceChildren();for(const t of templates){const li=el('li'),edit=el('button',t.name),remove=el('button','Delete template');edit.type=remove.type='button';edit.disabled=remove.disabled=busy||!ready;edit.onclick=()=>{if(busy)return;if((customName.value||customBody.value)&&!window.confirm('Replace custom template editor contents?'))return;customEditing=t.id;customName.value=t.name;customBody.value=t.body;customPanel.open=true;};remove.onclick=()=>{if(!busy&&window.confirm('Delete this reusable template? Existing documents will be kept.'))void persist(records,current,false,templates.filter(x=>x.id!==t.id),true);};li.append(edit,remove);customList.append(li);}
   list.replaceChildren();
   for(const record of records){
+   const state=record.status??'draft';if(filterStatus.value&&filterStatus.value!==state)continue;
    const row=el('li'),open=el('button',record.name),remove=el('button','Delete');
    open.type=remove.type='button';open.disabled=remove.disabled=busy||!ready;
    remove.setAttribute('aria-label','Delete '+record.name);
-   open.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){current=record.id;templateId=record.templateId;if(templateId!=='custom')select.value=templateId;name.value=record.name;draft.value=record.body;dirty=false;sync();}};
+   open.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){current=record.id;templateId=record.templateId;if(templateId!=='custom')select.value=templateId;name.value=record.name;draft.value=record.body;trackingStatus.value=record.status??'draft';expires.value=record.expiresOn??'';renewal.value=record.renewalReviewOn??'';dirty=false;sync();}};
    remove.onclick=()=>{if(!busy&&window.confirm('Delete '+record.name+' from this workspace?'))void persist(records.filter(r=>r.id!==record.id),record.id===current?null:current,record.id===current);};
-   row.append(open,remove);list.append(row);
+   row.append(open,el('span',' — '+contractStatusLabels[state]+(record.expiresOn?' · Expires '+record.expiresOn:'')+(record.renewalReviewOn?' · Review '+record.renewalReviewOn:'')),remove);list.append(row);
   }
  }
- function clear(){current=null;templateId=null;name.value='';draft.value='';dirty=false;form.reset();fields.business.value=businessName;}
+ function clear(){current=null;templateId=null;name.value='';draft.value='';trackingStatus.value='draft';expires.value=renewal.value='';dirty=false;form.reset();fields.business.value=businessName;}
  async function load(){
   if(busy)return;busy=true;ready=false;sync();
   try{
@@ -76,8 +86,9 @@ export function mountTemplateLibrary(root,businessName='',workspace,logo=''){
  }
  customSave.onclick=()=>{if(busy||!ready)return;const n=customName.value.trim(),body=customBody.value;if(!n||!body.trim()){customNotice.textContent='Enter a name and reusable wording.';return;}const id=customEditing??'custom-'+crypto.randomUUID();void persist(records,current,false,[{id,name:n,body},...templates.filter(t=>t.id!==id)],true);};
  customNew.onclick=()=>{if(!busy&&window.confirm('Clear reusable template editor?')){customEditing=null;customName.value=customBody.value='';}};
- save.onclick=()=>{if(busy||!ready||!templateId||!draft.value.trim())return;if(!name.value.trim()){savedNotice.textContent='Enter a document name.';name.focus();return;}const id=current??crypto.randomUUID(),record={id,name:name.value.trim(),templateId,body:draft.value,updatedAt:Date.now()};void persist([record,...records.filter(r=>r.id!==id)],id);};
- name.oninput=draft.oninput=()=>{dirty=true;sync();};
+ save.onclick=()=>{if(busy||!ready||!templateId||!draft.value.trim())return;if(!name.value.trim()){savedNotice.textContent='Enter a document name.';name.focus();return;}if([expires,renewal].some(input=>input.validity.badInput||(input.value&&!validContractDate(input.value)))){savedNotice.textContent='Enter valid tracking dates.';return;}const id=current??crypto.randomUUID(),record={id,name:name.value.trim(),templateId,body:draft.value,status:trackingStatus.value,expiresOn:expires.value,renewalReviewOn:renewal.value,updatedAt:Date.now()};void persist([record,...records.filter(r=>r.id!==id)],id);};
+ name.oninput=()=>{dirty=true;sync();};draft.oninput=()=>{dirty=true;if(trackingStatus.value!=='draft')trackingStatus.value='draft';sync();};
+ trackingStatus.onchange=expires.onchange=renewal.onchange=()=>{dirty=true;sync();};filterStatus.onchange=sync;
  newDraft.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits?'))){clear();sync();}};
  refresh.onclick=()=>{if(!busy&&(!dirty||window.confirm('Discard unsaved edits and refresh?')))void load();};
  async function loadCustomers(){
