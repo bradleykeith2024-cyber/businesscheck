@@ -1,3 +1,4 @@
+import {recurringBookingSlots} from './booking-recurrence.js';
 import {customerRequest} from './customer-api.js';
 import {bookingLocalToEpoch,bookingDayKey,bookingRangeLabel} from './booking-calendar-time.js';
 export function mountBookingManager(root,workspace){
@@ -16,6 +17,11 @@ export function mountBookingManager(root,workspace){
  service.maxLength=120;service.required=true;start.type='datetime-local';start.required=true;create.type='submit';
  for(const minutes of [15,30,45,60,90,120,180,240,360,480])duration.add(new Option(minutes+' minutes',String(minutes)));duration.value='60';
  slotForm.append(field('Service or appointment type',service),field('Start date and time in saved business time zone',start),field('Appointment duration',duration),preview,create);availability.append(slotForm);
+ const repeat=el('details'),repeatForm=el('form'),weeks=el('input'),repeatSave=el('button','Create recurring slots'),repeatPreview=el('p'),repeatResult=el('div'),days=[];
+ repeat.append(el('summary','Repeat availability weekly'));weeks.type='number';weeks.min='1';weeks.max='12';weeks.value='4';weeks.required=true;repeatSave.type='submit';
+ repeatForm.append(el('p','Use the service, start date/time and duration above. Select weekdays and repeat for up to 12 weeks. Existing appointments are not changed.'));
+ for(const [i,name] of ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].entries()){const check=el('input'),label=el('label');check.type='checkbox';check.checked=i>=1&&i<=5;days.push(check);label.append(check,document.createTextNode(' '+name+' '));repeatForm.append(label);}
+ repeatForm.append(field('Number of weeks',weeks),repeatPreview,repeatSave,repeatResult);repeat.append(repeatForm);availability.append(repeat);
  const dateFilter=el('input'),clearDate=button('Show all dates');dateFilter.type='date';
  const slotList=el('div'),requestList=el('div'),statusFilter=el('select');statusFilter.add(new Option('All requests',''));for(const value of ['pending','confirmed','declined','cancelled','completed'])statusFilter.add(new Option(value[0].toUpperCase()+value.slice(1),value));
  body.append(counts,notice,refresh,link,config,availability,el('h3','Appointment calendar'),field('Filter by business date',dateFilter),clearDate,slotList,el('h3','Customer appointment requests'),field('Request status',statusFilter),requestList);
@@ -26,13 +32,26 @@ export function mountBookingManager(root,workspace){
   refresh.disabled=busy;
   for(const control of [zone,publish,save,service,start,duration,create,dateFilter,clearDate,statusFilter])control.disabled=busy||!loaded;
   if(data&&(!data.publicBookingEnabled||!data.page?.enabled)&&!publish.checked)publish.disabled=true;
-  create.disabled=busy||!loaded||settingsDirty;
+  create.disabled=busy||!loaded||settingsDirty;for(const control of [weeks,repeatSave,...days])control.disabled=busy||!loaded||settingsDirty;
   for(const b of [...slotList.querySelectorAll('button'),...requestList.querySelectorAll('button')])b.disabled=busy||!loaded;
  }
  function displayPreview(){
   if(!data||!start.value){preview.textContent='';return;}
   try{const epoch=bookingLocalToEpoch(start.value,data.settings.timezone);preview.textContent=bookingRangeLabel(epoch,epoch+Number(duration.value)*60,data.settings.timezone);}catch(error){preview.textContent=error.message;}
  }
+ function recurringInput(){return {start:start.value,timezone:data.settings.timezone,duration:Number(duration.value),service:service.value.trim(),weeks:Number(weeks.value),weekdays:days.flatMap((check,i)=>check.checked?[i]:[]),revision:data.settings.revision};}
+ function previewRepeat(){if(!data)return;try{const plan=recurringBookingSlots(recurringInput());repeatPreview.textContent=plan.slots.length+' proposed slot(s); '+plan.skipped.length+' invalid local time(s). Overlaps are checked on save.';}catch(error){repeatPreview.textContent=error.message;}}
+ repeatForm.oninput=previewRepeat;
+ repeatForm.onsubmit=async event=>{
+  event.preventDefault();if(!allowed()||settingsDirty)return;let payload;
+  try{payload=recurringInput();const plan=recurringBookingSlots(payload);if(!plan.slots.length)throw Error('No valid slots.');if(!confirm('Create up to '+plan.slots.length+' recurring slots? Conflicts will be skipped.'))return;}catch(error){repeatPreview.textContent=error.message;return;}
+  busy=true;controls();repeatResult.replaceChildren();notice.textContent='Creating recurring slots…';
+  try{const result=await api('recurring',payload);if(!live())return;repeatResult.append(el('p',result.added+' slot(s) added; '+result.skipped.length+' skipped.'));
+   for(const skipped of result.skipped){const when=skipped.local??(Number.isFinite(skipped.startsAt)?bookingRangeLabel(skipped.startsAt,skipped.startsAt+payload.duration*60,payload.timezone):'Unknown time');repeatResult.append(el('p',when+' — '+skipped.reason));}
+   try{await load();if(live())notice.textContent='Recurring availability processed.';}catch{if(live()){loaded=false;notice.textContent='Availability processed but refresh failed. Reload the calendar.';}}
+  }catch(error){if(live()){notice.textContent=errorText(error);if(error.status===409)loaded=false;}}
+  finally{busy=false;if(live())controls();}
+ };
  function item(title,detail){
   const article=el('article');article.style.cssText='border:1px solid #cbd5e1;border-radius:10px;padding:12px;margin:8px 0;overflow-wrap:anywhere;';article.append(el('h4',title),el('p',detail));return article;
  }
@@ -68,7 +87,7 @@ export function mountBookingManager(root,workspace){
    requestList.append(article);
   }
   if(!requestList.children.length)requestList.append(el('p','No matching appointment requests.'));
-  displayPreview();controls();
+  displayPreview();previewRepeat();controls();
  }
  async function load(resetSettings=false){
   const next=await api();if(!live())return;
@@ -94,6 +113,6 @@ export function mountBookingManager(root,workspace){
  settingsForm.oninput=()=>{settingsDirty=true;controls();};
  settingsForm.onsubmit=event=>{event.preventDefault();if(!allowed())return;try{new Intl.DateTimeFormat('en-US',{timeZone:zone.value.trim()});}catch{notice.textContent='Enter a valid time zone.';return;}if(publish.checked&&!confirm('Publish available appointment times and accept requests?'))return;void mutate('settings',{timezone:zone.value.trim(),enabled:publish.checked,revision:data.settings.revision});};
  slotForm.onsubmit=event=>{event.preventDefault();if(!allowed()||settingsDirty)return;try{const startsAt=bookingLocalToEpoch(start.value,data.settings.timezone);const endsAt=startsAt+Number(duration.value)*60;void mutate('slot',{service:service.value.trim(),startsAt,endsAt});}catch(error){notice.textContent=error.message;}};
- start.oninput=displayPreview;duration.onchange=displayPreview;dateFilter.onchange=render;statusFilter.onchange=render;clearDate.onclick=()=>{dateFilter.value='';render();};
+ start.oninput=()=>{displayPreview();previewRepeat();};duration.onchange=()=>{displayPreview();previewRepeat();};service.oninput=previewRepeat;dateFilter.onchange=render;statusFilter.onchange=render;clearDate.onclick=()=>{dateFilter.value='';render();};
  refresh.onclick=refreshCalendar;panel.ontoggle=()=>{if(panel.open&&!loaded&&!busy)void refreshCalendar();};controls();
 }
