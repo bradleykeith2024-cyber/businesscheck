@@ -1,7 +1,8 @@
+import {sandboxReturnUrl} from './stripe-return-url.js';
 import {validTipAmount,completeTip} from './voluntary-tips.js';
 import {verifyStripeSandboxEvent} from './stripe-webhook-signature.js';
 const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_-]{1,200}$/.test(v);
-const returnUrl='https://businesscheck.pages.dev/membership-management-preview.html';
+
 const configOk=secret=>typeof secret==='string'&&/^sk_test_[A-Za-z0-9_]+$/.test(secret);
 async function request(secret,fetcher,path,body,key){
  const r=await fetcher('https://api.stripe.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil',...(body?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},redirect:'error',signal:AbortSignal.timeout(10000),...(body?{body:body.toString()}:{})});
@@ -11,7 +12,8 @@ async function request(secret,fetcher,path,body,key){
  return data;
 }
 // Only a durable, explicitly opted-in server reservation may create a tip.
-export async function createStripeTipCheckout({reservation,workspace,secret,enabled,fetcher=fetch}){
+export async function createStripeTipCheckout({reservation,workspace,secret,enabled,origin,fetcher=fetch}){
+ const returnUrl=sandboxReturnUrl(origin);
  const attempt=reservation?.attemptId,amount=reservation?.amountMinor;
  if(enabled!==true||!configOk(secret)||reservation?.allowed!==true||!valid(attempt,'')||!valid(workspace,'')||!validTipAmount(amount)||reservation.idempotencyKey!=='businesscheck/tip/'+attempt)throw Error('Invalid tip reservation');
  const body=new URLSearchParams({mode:'payment',success_url:returnUrl,cancel_url:returnUrl,'payment_method_types[0]':'card','line_items[0][quantity]':'1','line_items[0][price_data][currency]':'usd','line_items[0][price_data][unit_amount]':String(amount),'line_items[0][price_data][product_data][name]':'Optional one-time BusinessCheck tip','adaptive_pricing[enabled]':'false','automatic_tax[enabled]':'false',allow_promotion_codes:'false',client_reference_id:attempt,'metadata[tip_id]':attempt,'metadata[workspace_id]':workspace,'metadata[purpose]':'tip','payment_intent_data[metadata][tip_id]':attempt,'payment_intent_data[metadata][workspace_id]':workspace,'payment_intent_data[metadata][purpose]':'tip'});
