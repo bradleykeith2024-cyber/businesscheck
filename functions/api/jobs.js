@@ -38,3 +38,15 @@ export async function onRequestPost({request,env}){
   return result.meta?.changes===1?reply({id,revision:1},201):reply({error:'Job unavailable or assignment denied.'},409);
  }catch{return reply({error:'Job service unavailable.'},503);}
 }
+
+export async function onRequestPatch({request,env}){
+ if(request.headers.get('Origin')!==new URL(request.url).origin)return reply({error:'Origin denied.'},403);
+ try{
+  const c=await context(request,env);if(c.error)return c.error;
+  const {db,account,workspace,now}=c,p=new URL(request.url).searchParams;
+  const id=p.get('id'),revision=Number(p.get('revision')),status=p.get('status');
+  if(!validId(id)||!Number.isSafeInteger(revision)||revision<1||revision>=Number.MAX_SAFE_INTEGER||!['scheduled','in_progress','completed','cancelled'].includes(status))return reply({error:'Invalid job change.'},400);
+  const result=await db.prepare("UPDATE scheduled_jobs SET status=?,revision=revision+1,updated_at=? WHERE id=? AND workspace_id=? AND revision=? AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=scheduled_jobs.workspace_id AND m.account_id=? AND (m.role IN ('owner','admin') OR (scheduled_jobs.assigned_account_id=m.account_id AND ((scheduled_jobs.status='scheduled' AND ?='in_progress') OR (scheduled_jobs.status='in_progress' AND ?='completed')))))").bind(status,now,id,workspace,revision,account,status,status).run();
+  return result.meta?.changes===1?reply({revision:revision+1}):reply({error:'Job unavailable, status denied or revision conflict.'},409);
+ }catch{return reply({error:'Job service unavailable.'},503);}
+}
