@@ -15,8 +15,10 @@ export async function onRequestGet({request,env}){
  try{
   const c=await context(request,env);if(c.error)return c.error;
   const {db,account,workspace}=c;
+  const month=new URL(request.url).searchParams.get("month")||"";
+  if(month&&!/^\d{4}-(0[1-9]|1[0-2])$/.test(month))return reply({error:"Invalid month."},400);
   // Members may see their assignments only. All reads require current membership.
-  const result=await db.prepare("SELECT "+fields+" FROM scheduled_jobs j JOIN memberships m ON m.workspace_id=j.workspace_id WHERE j.workspace_id=? AND m.account_id=? AND (m.role IN ('owner','admin') OR j.assigned_account_id=m.account_id) ORDER BY j.scheduled_date DESC,j.id LIMIT 201").bind(workspace,account).all();
+  const result=await db.prepare("SELECT "+fields+" FROM scheduled_jobs j JOIN memberships m ON m.workspace_id=j.workspace_id WHERE j.workspace_id=? AND m.account_id=? AND (m.role IN ('owner','admin') OR j.assigned_account_id=m.account_id) AND (?=\'\' OR substr(j.scheduled_date,1,7)=?) ORDER BY j.scheduled_date DESC,j.id LIMIT 201").bind(workspace,account,month,month).all();
   if(!result.success||!Array.isArray(result.results))throw Error('Lookup failed');
   return reply({jobs:result.results.slice(0,200),truncated:result.results.length>200});
  }catch{return reply({error:'Job service unavailable.'},503);}
