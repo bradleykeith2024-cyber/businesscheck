@@ -4,11 +4,15 @@ on:
     paths:
       - 'database/**'
       - 'tests/**'
+      - 'functions/api/**'
+      - 'server-preparation/**'
       - '.github/workflows/database-tests.yml'
   pull_request:
     paths:
       - 'database/**'
       - 'tests/**'
+      - 'functions/api/**'
+      - 'server-preparation/**'
       - '.github/workflows/database-tests.yml'
 permissions:
   contents: read
@@ -29,3 +33,20 @@ jobs:
           node-version: '24'
       - name: Check migrations in disposable local Cloudflare D1
         run: node tests/d1-local-smoke.mjs
+  local-d1-identity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned local D1 tool (no credentials)
+        run: npm install --prefix "$RUNNER_TEMP/bc-d1-tool" --no-audit --no-fund wrangler@4.173.1
+      - name: Verify identity and workspace isolation against migrated D1
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-account-integration.mjs

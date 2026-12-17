@@ -14,3 +14,7 @@ Before enabling registration:
 - Keep existing prototype registration disabled until these checks pass.
 
 External prerequisites: authorized identity-provider configuration, dedicated D1 database and Pages binding, secrets configured outside GitHub. No live credentials or provider are configured by this document.
+
+## Local D1 integration gate
+
+The Database regression tests workflow includes `tests/d1-account-integration.mjs`. It applies the reviewed SQL migrations to an invented local-only D1 database using pinned Wrangler, opens that exact disposable state using Cloudflare's Miniflare D1 binding, and tests the real server functions with fictional identities. It exercises login state consumption, invite admission, duplicate and conflicting registration, sessions, workspace isolation, role changes, CSRF, stale writes, logout, expiry and permanent restrictions. The verified identity exchange is deliberately a local test double; a green result does not prove live OIDC provider connectivity, JWT validation, account recovery, or browser callbacks. Keep staging and production registration closed until a separate managed OIDC test client, exact callback and privately invited test users are configured and the full live flow succeeds. No real customer records, Cloudflare API credentials, provider credentials, or remote writes are used in this CI test.
