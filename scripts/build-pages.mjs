@@ -83,6 +83,7 @@ export const publicFiles=Object.freeze([
  "website-project-gallery.js",
  "website-trust.js",
  "website-visibility.js",
+ "workspace-privacy.js",
  "welcome.html",
  "server-preparation/estimate-validation.js",
  "server-preparation/financial-validation.js",

@@ -18,6 +18,8 @@ For the current Pages hostname, the exact callback is https://businesscheck.page
 
 For the invitation-only pilot, set CUSTOMER_PILOT_ENABLED=true and CUSTOMER_PILOT_EMAILS to a private JSON array of explicitly invited verified email addresses (maximum 100). Default admission is denied, including repeat login. Configure these only in the intended environment; do not commit real addresses. The callback checks the verified identity before provisioning. Removal from the list prevents new login but does not invalidate existing sessions; revoke existing sessions separately when withdrawing access. Public registration remains closed.
 
+Keep WORKSPACE_PRIVACY_ENABLED off until migration 032, the owner-only export, and manual deletion-request review are verified; see WORKSPACE-PRIVACY.md. Do not treat pending requests as completed deletion.
+
 Test registration, verified email, repeat login, account recovery through the identity provider, logout, expired sessions, workspace isolation, role restrictions, data export and deletion. Do not automatically import prototype browser records.
 
 ## AI cost control
@@ -44,7 +46,7 @@ Checkout remains disabled until a payment provider, approved prices, usage limit
 ## Staging setup order
 
 1. Open the Cloudflare dashboard, create a separate Pages project connected to this repository, configure npm run build and dist, and record its exact hostname and deployed commit.
-2. Create a separate D1 database and bind it as DB in staging only. Apply all numbered migrations (currently through 031), recording applied versions. Verify the actual database ID before any writes. Follow the isolated payment runbook for the staging marker.
+2. Create a separate D1 database and bind it as DB in staging only. Apply all numbered migrations (currently through 032), recording applied versions. Verify the actual database ID before any writes. Follow the isolated payment runbook for the staging marker.
 3. Configure a managed OIDC test client and the exact callback for that hostname. Set pilot allowlist privately; enable customer authentication and pilot admission only for invited test addresses.
 4. Verify /account.html, the complete sign-in/logout flow, and workspace persistence using fictional records. Enable PILOT_FEEDBACK_ENABLED and set PILOT_FEEDBACK_ADMIN_ACCOUNTS only after checking owner access and the separate administrator account. Keep AI, automated mail and payments disabled initially.
 5. After setting the diagnostic flag and allowlisted staging administrator account as described in PAYMENT-STAGING-RUNBOOK.md, open /launch-readiness.html. Treat the page as local configuration evidence only, not provider connectivity or production approval.

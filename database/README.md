@@ -48,3 +48,7 @@ Expect an ordered migration history, no foreign key violations, and zero account
 6. Verify backup and restore procedures in a disposable staging environment before inviting testers. Record deployment commit, migration history, target database UUID privately, backup evidence and test results. Keep secrets and customer records out of Git.
 
 No live database operation is performed by this document. Cloudflare access and authorized human verification are still required.
+
+## Subsequent migration 032
+
+The separately reviewed workspace deletion-request migration is not part of the original 31-migration fresh-staging initialization. Do not rerun the original initialization workflow on the already migrated staging database. Apply only pending migrations after a separate protected preflight, recovery point and owner approval; follow server-preparation/WORKSPACE-PRIVACY.md. WORKSPACE_PRIVACY_ENABLED defaults off.

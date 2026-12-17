@@ -15,6 +15,7 @@ import {onRequestGet as session} from '../functions/api/session.js';
 import {onRequestGet as workspaces} from '../functions/api/workspaces.js';
 import {onRequestGet as documentGet,onRequestPost as documentPost,onRequestPut as documentPut} from '../functions/api/documents.js';
 import {onRequestGet as teamGet,onRequestPatch as teamPatch,onRequestDelete as teamDelete} from '../functions/api/team.js';
+import {onRequestGet as privacyGet,onRequestPost as privacyPost} from '../functions/api/workspace-privacy.js';
 import {onRequestPost as logout} from '../functions/api/logout.js';
 
 const origin='https://fictional-businesscheck.example.test';
@@ -170,6 +171,61 @@ try{
  await expectStatus(doc(documentGet,cookieB,wa.id),404);
  await expectStatus(teamDelete(context(teamPath(wa.id,{account:accountB,expectedRole:'member'}),{cookie:cookieA,method:'DELETE'})),200);
  assert.equal((await list(cookieB)).length,1);
+ // Workspace privacy requests are explicitly gated, owner-only and workspace-scoped.
+ const privacyPath=w=>'/api/workspace-privacy?'+new URLSearchParams({workspace:w});
+ await expectStatus(privacyGet(context(privacyPath(wa.id),{cookie:cookieA})),503);
+ env.WORKSPACE_PRIVACY_ENABLED='true'; // local disposable test only
+ const sendPrivacy=(w,cookie,body,from=origin)=>privacyPost(context(privacyPath(w),{cookie,method:'POST',body,from}));
+ const exportSection=(w,cookie,section)=>sendPrivacy(w,cookie,{action:'export',section});
+ await expectStatus(privacyGet(context(privacyPath(wa.id))),401);
+ await expectStatus(privacyGet(context(privacyPath(wa.id),{cookie:cookieB})),404);
+ await expectStatus(exportSection(wa.id,cookieB,'documents'),404);
+ await expectStatus(sendPrivacy(wa.id,cookieA,{action:'export',section:'documents'},'https://wrong.example.test'),403);
+ await expectStatus(exportSection(wa.id,cookieA,'account_sessions'),400);
+ // Check all allowlisted SQL against the real schema, not a mock.
+ for(const section of ['documents','jobs','leads','bookings','signatures','team','billing','document:customers']){
+  const response=await expectStatus(exportSection(wa.id,cookieA,section),200);
+  assert.equal(response.headers.get('Cache-Control'),'no-store');
+  assert.match(response.headers.get('Content-Disposition'),/attachment/);
+  const bundle=await response.json();
+  assert.equal(bundle.workspace.id,wa.id);
+  assert.equal(bundle.section,section);
+  const json=JSON.stringify(bundle);
+  assert.ok(!json.includes('fictional-bob')&&!json.includes('Fictional B')&&!json.includes('token_hash'));
+  if(section==='documents'||section==='document:customers')assert.deepEqual(bundle.data.documents.find(x=>x.document_key==='customers').payload,pa);
+ }
+ // An admin may work in the workspace but cannot export or request its deletion.
+ await DB.prepare("INSERT INTO memberships(workspace_id,account_id,role) VALUES(?,?,'admin')").bind(wa.id,accountB).run();
+ await expectStatus(exportSection(wa.id,cookieB,'jobs'),404);
+ await expectStatus(sendPrivacy(wa.id,cookieB,{action:'request_deletion',confirmation:'REQUEST WORKSPACE DELETION'}),404);
+ await DB.prepare("DELETE FROM memberships WHERE workspace_id=? AND account_id=?").bind(wa.id,accountB).run();
+ // Request creation, idempotency, cancellation and scope. Nothing may be erased by requesting deletion.
+ const deletion={action:'request_deletion',confirmation:'REQUEST WORKSPACE DELETION'};
+ await expectStatus(sendPrivacy(wa.id,cookieA,{action:'request_deletion',confirmation:'yes'}),400);
+ await expectStatus(sendPrivacy(wa.id,cookieA,deletion,'https://wrong.example.test'),403);
+ assert.equal(await count('workspace_deletion_requests'),0);
+ const created=await(await expectStatus(sendPrivacy(wa.id,cookieA,deletion),201)).json();
+ assert.equal(created.deletionPerformed,false);assert.ok(created.pending.id);
+ const repeated=await(await expectStatus(sendPrivacy(wa.id,cookieA,deletion),200)).json();
+ assert.equal(repeated.pending.id,created.pending.id);
+ assert.equal(await count('workspace_deletion_requests'),1);
+ assert.equal(await count('workspaces'),2);
+ assert.deepEqual((await(await doc(documentGet,cookieA,wa.id)).json()).payload,pa);
+ await expectStatus(sendPrivacy(wb.id,cookieB,{action:'cancel_deletion',requestId:created.pending.id}),409);
+ const original=await(await expectStatus(privacyGet(context(privacyPath(wa.id),{cookie:cookieA})),200)).json();
+ assert.equal(original.pending.id,created.pending.id);
+ await expectStatus(sendPrivacy(wa.id,cookieA,{action:'cancel_deletion',requestId:created.pending.id}),200);
+ const cleared=await(await expectStatus(privacyGet(context(privacyPath(wa.id),{cookie:cookieA})),200)).json();
+ assert.equal(cleared.pending,null);
+ const second=await(await expectStatus(sendPrivacy(wa.id,cookieA,deletion),201)).json();
+ assert.notEqual(second.pending.id,created.pending.id);
+ await expectStatus(sendPrivacy(wa.id,cookieA,{action:'cancel_deletion',requestId:created.pending.id}),409);
+ assert.equal(await count('workspace_deletion_requests'),2);
+ // Cap self-service records without pretending truncated exports are complete.
+ const bulk=Array.from({length:251},(_,i)=>DB.prepare("INSERT INTO scheduled_jobs(id,workspace_id,title,scheduled_date,created_at,updated_at) VALUES(?,?,?,?,?,?)").bind('fictional-job-'+i,wb.id,'Fictional job','2030-01-01',now(),now()));
+ for(let i=0;i<bulk.length;i+=50)await DB.batch(bulk.slice(i,i+50));
+ await expectStatus(exportSection(wb.id,cookieB,'jobs'),413);
+ console.log('PASS: owner-only workspace export, real SQL, cross-workspace and admin denial, secret exclusion, origin, export size cap, deletion request idempotency and cancellation without deleting customer data.');
  // Real D1 revocation and expiry affect subsequent requests immediately. One
  // customer's logout or ban must not revoke the other customer's session.
  await expectStatus(session(context('/api/session',{cookie:cookieA})),200);
