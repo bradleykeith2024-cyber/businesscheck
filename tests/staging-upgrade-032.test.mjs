@@ -11,7 +11,12 @@ function fixture({databases=[{name:'businesscheck-staging',uuid:id}],historyCoun
    calls.push(sql);
    if(sql.includes('d1_migrations ORDER BY')){verified++;return MIGRATIONS.slice(0,applied&&!badAfter?32:historyCount).map(name=>({name}));}
    if(sql.includes("type='table'"))return current().map(name=>({name}));
-   if(sql.includes('COUNT(*)'))return current().map(name=>({name,total:nonEmpty||race&&verified>1?1:0}));
+   if(sql.includes('COUNT(*)')){
+    const names=[...sql.matchAll(/SELECT '([a-z_]+)' AS name, COUNT\(\*\) AS total FROM \1/g)].map(m=>m[1]);
+    assert.ok(names.length>0&&names.length<=8);
+    assert.ok(names.every(name=>current().includes(name)));
+    return names.map(name=>({name,total:nonEmpty||race&&verified>1?1:0}));
+   }
    if(sql.includes('foreign_key_check'))return foreignKeys;
    if(sql.includes("type='index'"))return ['workspace_deletion_history','workspace_deletion_one_pending'].map(name=>({name}));
    throw Error('Unexpected query');
