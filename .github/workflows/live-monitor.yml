@@ -1,0 +1,93 @@
+name: Live availability and access checks
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/live-monitor.yml'
+permissions: {}
+concurrency:
+  group: businesscheck-live-monitor
+  cancel-in-progress: false
+jobs:
+  public-probes:
+    if: github.repository == 'bradleykeith2024-cyber/businesscheck'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check both sites without authentication or mutations
+        run: |
+          node --input-type=module <<'NODE'
+          import assert from 'node:assert/strict';
+          import {setTimeout as sleep} from 'node:timers/promises';
+          const production='https://businesscheck.pages.dev';
+          const staging='https://businesscheck-staging.pages.dev';
+          // Production account access is deliberately disabled pending release.
+          // Update its expected responses only after explicit release approval.
+          const checks=[production,staging].flatMap(origin=>{
+            const live=origin===production;
+            const disabled='Customer authentication is not enabled.';
+            return [
+              {origin,path:'/welcome',status:200,title:'BusinessCheck AI | Your small business command center'},
+              {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
+              {origin,path:'/api/session',status:live?503:401,json:live?{authenticated:false,error:disabled}:{authenticated:false}},
+              {origin,path:'/api/workspaces',status:live?503:401,json:{error:live?disabled:'Unauthorized.'}}
+            ];
+          });
+          function requireCondition(ok,message){if(!ok)throw new Error(message);}
+          async function inspect(check,fetcher=fetch){
+            const r=await fetcher(check.origin+check.path,{
+              method:'GET',redirect:'error',cache:'no-store',
+              credentials:'omit',signal:AbortSignal.timeout(12000)
+            });
+            requireCondition(r.status===check.status,'unexpected HTTP status '+r.status+' (expected '+check.status+')');
+            const type=r.headers.get('content-type')||'';
+            if(check.title){
+              requireCondition(type.toLowerCase().includes('text/html'),'unexpected page content type');
+              requireCondition((await r.text()).includes('<title>'+check.title+'</title>'),'expected page title missing');
+            }else{
+              requireCondition(type.toLowerCase().includes('application/json'),'unexpected API content type');
+              requireCondition(/(?:^|,)\s*no-store\s*(?:,|$)/i.test(r.headers.get('cache-control')||''),'missing API no-store');
+              let json;
+              try{json=await r.json();}catch{throw new Error('invalid API JSON');}
+              // Exact keys ensure anonymous requests never return customer records.
+              requireCondition(json!==null&&typeof json==='object'&&!Array.isArray(json)&&
+                Object.keys(json).length===Object.keys(check.json).length&&
+                Object.entries(check.json).every(([k,v])=>json[k]===v),'unexpected anonymous API response');
+            }
+          }
+          // Verify a healthy response and that outages, invalid content and
+          // accidental anonymous data exposure actually fail the monitor.
+          const sample=checks.find(c=>c.origin===staging&&c.path==='/api/session');
+          const fake=(body,status=401,headers={'content-type':'application/json','cache-control':'no-store'})=>
+            async()=>new Response(body,{status,headers});
+          await inspect(sample,fake('{"authenticated":false}'));
+          await assert.rejects(inspect(sample,fake('{"authenticated":false}',503)),/unexpected HTTP status/);
+          await assert.rejects(inspect(sample,fake('{"authenticated":true,"records":[]}')),/unexpected anonymous/);
+          await assert.rejects(inspect(sample,fake('{"authenticated":false}',401,{'content-type':'application/json'})),/missing API no-store/);
+          await assert.rejects(inspect(sample,fake('not json')),/invalid API JSON/);
+          await assert.rejects(inspect(sample,async()=>{throw new Error('simulated network outage');}));
+          console.log('PASS monitor failure-detection self-tests');
+          if(process.env.BC_MONITOR_SELF_TEST_ONLY==='1')process.exit(0);
+          const outcomes=await Promise.all(checks.map(async check=>{
+            const label=check.origin+check.path;
+            for(let attempt=1;attempt<=2;attempt++){
+              try{
+                await inspect(check);
+                console.log('PASS '+label+' (expected HTTP '+check.status+')'+(attempt===2?' after retry':''));
+                return true;
+              }catch(error){
+                // Never print responses, headers, credentials, or arbitrary error text.
+                const safe=/^(unexpected HTTP status \d+ \(expected \d+\)|unexpected page content type|expected page title missing|unexpected API content type|missing API no-store|invalid API JSON|unexpected anonymous API response)$/.test(error?.message)?error.message:'network, timeout or redirect failure';
+                console.log('FAIL '+label+' attempt '+attempt+': '+safe);
+                if(attempt===1)await sleep(3000);
+              }
+            }
+            return false;
+          }));
+          const passed=outcomes.filter(Boolean).length;
+          console.log('Live checks: '+passed+'/'+outcomes.length+' passed');
+          if(passed!==outcomes.length)process.exitCode=1;
+          NODE
