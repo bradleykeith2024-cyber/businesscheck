@@ -29,10 +29,10 @@ assert.ok(files.length>=31);
 const installation=process.env.D1_TOOL_ROOT;
 assert.ok(installation&&isAbsolute(installation),'Provide the absolute directory containing pinned Wrangler');
 const require=createRequire(join(installation,'node_modules','wrangler','package.json'));
-const {Miniflare}=require('miniflare');
+const {getPlatformProxy}=require('wrangler');
 const wrangler=join(installation,'node_modules','.bin','wrangler');
 const dir=mkdtempSync(join(tmpdir(),'bc-d1-account-test-'));
-let mf;
+let platform;
 const cookiePair=value=>value.split(';',1)[0];
 
 try{
@@ -53,13 +53,10 @@ try{
  });
  // Wrangler v4 places D1 data in its versioned state directory. Use the actual
  // disposable migration state, not a second schema or an account database.
- const candidates=[join(state,'v3','d1'),join(state,'d1')].filter(existsSync);
- assert.equal(candidates.length,1,'Expected one local D1 persistence directory');
- mf=new Miniflare({
-  modules:true,script:'export default { fetch(){ return new Response("Local test only"); } };',
-  compatibilityDate:'2025-11-01',d1Databases:{DB:databaseId},d1Persist:candidates[0]
- });
- const DB=await mf.getD1Database('DB');
+ const persistenceRoot=join(state,'v3');
+ assert.ok(existsSync(join(persistenceRoot,'d1')),'Expected Wrangler local D1 persistence directory');
+ platform=await getPlatformProxy({configPath:config,persist:{path:persistenceRoot},remoteBindings:false});
+ const DB=platform.env.DB;
  const env={DB,CUSTOMER_AUTH_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',OIDC_CLIENT_ID:'fictional-client',OIDC_AUTHORIZATION_ENDPOINT:issuer+'/authorize',OIDC_REDIRECT_URI:redirect,CUSTOMER_PILOT_ENABLED:'true',CUSTOMER_PILOT_EMAILS:JSON.stringify([alice.email,bob.email])};
  const now=()=>Math.floor(Date.now()/1000);
  const count=async(table)=>(await DB.prepare('SELECT COUNT(*) AS total FROM '+table).first()).total;
@@ -191,6 +188,6 @@ try{
  assert.deepEqual((await DB.prepare('PRAGMA foreign_key_check').all()).results,[]);
  console.log('PASS: real local D1 identity state, invitation admission, account provisioning, repeat login, email collision, sessions, tenant isolation, role changes, revision conflicts, CSRF, logout, expiry, restrictions and foreign keys.');
 }finally{
- if(mf)await mf.dispose();
+ if(platform)await platform.dispose();
  rmSync(dir,{recursive:true,force:true});
 }
