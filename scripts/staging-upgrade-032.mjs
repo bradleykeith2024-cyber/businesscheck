@@ -22,11 +22,10 @@ async function verify(client,upgraded){
  check(same(names?.map(r=>r.name),expected),'Unexpected schema; stop without applying.');
  // All names are fixed reviewed constants, not untrusted remote names.
  const counts=[];
- // D1 limits compound SELECT terms; check every table in bounded batches.
- for(let i=0;i<expected.length;i+=8){
-  const batch=expected.slice(i,i+8);
-  const rows=await client.query(batch.map(name=>"SELECT '"+name+"' AS name, COUNT(*) AS total FROM "+name).join(' UNION ALL ')+' ORDER BY name');
-  check(Array.isArray(rows)&&same(rows.map(r=>r.name),batch),'Unexpected table count response.');
+ // Avoid compound SELECT entirely; check each reviewed table independently.
+ for(const name of expected){
+  const rows=await client.query("SELECT '"+name+"' AS name, COUNT(*) AS total FROM "+name);
+  check(Array.isArray(rows)&&rows.length===1&&rows[0].name===name&&rows[0].total===0,'Unexpected or nonempty staging table; stop without applying.');
   counts.push(...rows);
  }
  check(same(counts?.map(r=>r.name),expected)&&counts.every(r=>r.total===0),'Staging is no longer empty; stop and arrange a separate review.');

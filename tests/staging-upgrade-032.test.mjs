@@ -13,7 +13,7 @@ function fixture({databases=[{name:'businesscheck-staging',uuid:id}],historyCoun
    if(sql.includes("type='table'"))return current().map(name=>({name}));
    if(sql.includes('COUNT(*)')){
     const names=[...sql.matchAll(/SELECT '([a-z_]+)' AS name, COUNT\(\*\) AS total FROM \1/g)].map(m=>m[1]);
-    assert.ok(names.length>0&&names.length<=8);
+    assert.ok(names.length===1);
     assert.ok(names.every(name=>current().includes(name)));
     return names.map(name=>({name,total:nonEmpty||race&&verified>1?1:0}));
    }
