@@ -9,6 +9,7 @@ on:
     paths:
       - 'database/**'
       - 'tests/**'
+      - '.github/workflows/database-tests.yml'
 permissions:
   contents: read
 jobs:
@@ -18,3 +19,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 -m unittest discover -s tests -p 'test_database.py' -v
+  local-d1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Check migrations in disposable local Cloudflare D1
+        run: node tests/d1-local-smoke.mjs

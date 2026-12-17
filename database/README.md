@@ -17,11 +17,15 @@ cf d1 migrations list STAGING_DATABASE_UUID --dir database
 
 Replace STAGING_DATABASE_UUID only after comparing it with the new staging database in the dashboard. Expect 31 pending numbered migrations (001–031) at the time this guide was written, or any later reviewed additions. Stop if the database is not fresh, the UUID is uncertain, or the migration history is unexpected.
 
-4. Apply migrations first to local development state, then to the explicitly verified remote staging database. The CLI records applied migrations. Do not concatenate files or replay already applied SQL.
+4. Verify the same migrations in a disposable local D1 emulator before remotely applying anything. The local test uses pinned Wrangler, a fake database ID, and explicit `--local` for every command; it verifies migration history, foreign keys, empty initial tables and a repeat apply. The Cloudflare `cf` migration commands shown in step 3 are remote; do not use an undocumented `--local` flag with them. Run:
 
 ```sh
-cf d1 migrations apply STAGING_DATABASE_UUID --dir database --local
-cf d1 migrations list STAGING_DATABASE_UUID --dir database --local
+node tests/d1-local-smoke.mjs
+```
+
+This test also runs in the Database regression tests GitHub workflow. A green local test does not prove remote execution. Once this test passes, use authenticated `cf` in an interactive terminal to apply the migrations to the explicitly verified staging database. The CLI records applied migrations. Do not concatenate files or replay already applied SQL.
+
+```sh
 cf d1 migrations apply STAGING_DATABASE_UUID --dir database
 cf d1 migrations list STAGING_DATABASE_UUID --dir database
 ```
