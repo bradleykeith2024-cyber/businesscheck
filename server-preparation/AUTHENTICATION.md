@@ -18,3 +18,21 @@ External prerequisites: authorized identity-provider configuration, dedicated D1
 ## Local D1 integration gate
 
 The Database regression tests workflow includes `tests/d1-account-integration.mjs`. It applies the reviewed SQL migrations to an invented local-only D1 database using pinned Wrangler, opens that exact disposable state using Wrangler's local-only platform proxy backed by workerd, and tests the real server functions with fictional identities. It exercises login state consumption, invite admission, duplicate and conflicting registration, sessions, workspace isolation, role changes, CSRF, stale writes, logout, expiry and permanent restrictions. The verified identity exchange is deliberately a local test double; a green result does not prove live OIDC provider connectivity, JWT validation, account recovery, or browser callbacks. Keep staging and production registration closed until a separate managed OIDC test client, exact callback and privately invited test users are configured and the full live flow succeeds. No real customer records, Cloudflare API credentials, provider credentials, or remote writes are used in this CI test.
+
+## Google sign-in staging setup (pending console access)
+
+Use a dedicated Google Auth Platform project/client for **BusinessCheck AI Staging** in Testing status rather than reusing a production client. Do not enable Google Cloud billing, paid APIs, or public publishing for this test. Request only the existing `openid email` scopes; no Gmail, Drive or other Google permissions. See [Google OIDC setup](https://developers.google.com/identity/openid-connect/openid-connect) and [OAuth app testing](https://support.google.com/cloud/answer/13461325).
+
+Create a Web application OAuth client. Register exactly `https://businesscheck-staging.pages.dev/api/auth-callback`; never add wildcard or preview callbacks. This server-side flow does not require a JavaScript origin. Add only individually approved testers in Google if the console requires them; enforce the server-side invite list regardless of provider testing mode. Keep all branding accurate. If the console requires domain verification or other changes, stop and confirm before enabling anything; do not purchase a domain just to run the staging test.
+
+Configure the existing **staging Pages project only** (staging D1 binding already isolated):
+- `OIDC_ISSUER`: `https://accounts.google.com` (no trailing slash)
+- `OIDC_AUTHORIZATION_ENDPOINT`: `https://accounts.google.com/o/oauth2/v2/auth`
+- `OIDC_REDIRECT_URI`: `https://businesscheck-staging.pages.dev/api/auth-callback`
+- `OIDC_CLIENT_ID`: the new staging client ID
+- `OIDC_CLIENT_SECRET`: privately stored encrypted Cloudflare secret
+- `CUSTOMER_PILOT_EMAILS`: privately stored JSON array of specifically approved testers; never commit values
+
+Keep `CUSTOMER_AUTH_ENABLED`, `OIDC_LOGIN_ENABLED` and `CUSTOMER_PILOT_ENABLED` false until setup and tester approval are complete. Only then enable the three together for the isolated staging deployment. Keep production, payments, customer AI, and actual sending disabled. Test allowed sign-in, logout, repeat sign-in, denied uninvited identity and both account/tenant boundaries before opening any customer pilot.
+
+The actual OIDC library regression test uses synthetic RSA-signed tokens and local mock discovery/JWKS responses; it requires signatures, tests claim rejection, and checks configured authorization endpoint consistency. This does not validate real Google credentials, Google console setup or live browser callbacks.

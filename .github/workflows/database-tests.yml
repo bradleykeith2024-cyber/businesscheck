@@ -50,3 +50,15 @@ jobs:
           D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
           CLOUDFLARE_SEND_METRICS: 'false'
         run: node tests/d1-account-integration.mjs
+  oidc-signatures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: node --test tests/oidc-signatures.test.mjs
