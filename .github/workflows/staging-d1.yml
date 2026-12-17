@@ -1,0 +1,60 @@
+name: Initialize isolated staging D1 (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Read-only preflight or initialize fresh staging database
+        required: true
+        type: choice
+        options:
+          - plan
+          - apply
+        default: plan
+      confirmation:
+        description: For apply only, type INITIALIZE businesscheck-staging
+        type: string
+        required: false
+permissions:
+  contents: read
+concurrency:
+  group: businesscheck-staging-d1
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && (inputs.operation == 'plan' || inputs.confirmation == 'INITIALIZE businesscheck-staging')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/staging-d1.test.mjs
+      - run: node tests/d1-local-smoke.mjs
+  staging:
+    needs: verify
+    # This environment must be explicitly configured with an owner reviewer,
+    # selected branch main, and temporary D1-only environment secrets.
+    environment: staging-d1
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned Wrangler before exposing Cloudflare credentials
+        run: npm install --prefix "$RUNNER_TEMP/staging-wrangler" --no-audit --no-fund wrangler@4.173.1
+      - name: Verify target and perform authorized operation
+        env:
+          STAGING_ACTION: ${{ inputs.operation }}
+          STAGING_CONFIRMATION: ${{ inputs.confirmation }}
+          STAGING_D1_ID: ${{ secrets.STAGING_D1_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          WRANGLER_BIN: ${{ runner.temp }}/staging-wrangler/node_modules/.bin/wrangler
+        run: node scripts/staging-d1.mjs

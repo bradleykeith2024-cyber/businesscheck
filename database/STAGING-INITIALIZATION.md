@@ -1,0 +1,14 @@
+# Owner-approved staging initialization
+
+The staging migration workflow is **manual only** and must never be used for the production database. The existing local D1 test does not connect to any Cloudflare account.
+
+## Prepare protected credentials
+
+1. Verify in Cloudflare that `businesscheck-staging` is the dedicated, empty staging D1 database and that only the separate staging Pages project uses it as `DB`. Record its UUID separately from any production project. Keep all commercial, registration, AI and email flags disabled.
+2. In GitHub repository Settings → Environments create `staging-d1`. Set a required reviewer (the repository owner), enable only the selected branch `main` and prevent bypass where available. Do not use a repository-wide secret. If environment protection cannot be configured, stop and use the interactive Cloudflare CLI procedure instead.
+3. Create a short-lived Cloudflare API token limited to **D1** access on the intended single account. Use D1 Read for a read-only plan or D1 Edit for initialization; do not grant Workers, DNS, registrar, billing, or other scopes. D1 Edit is account-level rather than a guarantee of per-database isolation; verify there is no production D1 database at risk. Store the token directly as the protected environment secret `CLOUDFLARE_API_TOKEN`, never in chat, Git, a workflow input, or a log. Store the verified account ID as `CLOUDFLARE_ACCOUNT_ID` and the verified staging database UUID as `STAGING_D1_ID` in the same environment.
+4. Review the exact main commit and the workflow. Run **Initialize isolated staging D1 (manual)** with operation `plan`; review the environment approval and approve only the intended main commit. The plan verifies identity and an empty schema and makes no schema changes.
+5. After the read-only plan succeeds, explicitly dispatch with operation `apply`, typing `INITIALIZE businesscheck-staging`, and approve the protected job. It runs the isolated local test first, checks the remote target again, then applies the 31 reviewed migrations using the official pinned Wrangler CLI. It verifies the recorded migration history, integrity and empty customer tables. The workflow refuses any database with existing application schema, including partial initialization, and never replays migrations on a populated database.
+6. If any phase fails, stop; do not rerun apply, reset data, or remove migration records. Privately examine the database history and backup evidence. After success, record the results and deployment commit privately. Revoke the short-lived token in Cloudflare and delete the environment token secret in GitHub. A separately authorized future migration requires its own reviewed process.
+
+This workflow does not enable registration, payments or AI, change Pages routing, or deploy customer data. The migration result is not proof of complete launch readiness.
