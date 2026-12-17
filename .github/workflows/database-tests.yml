@@ -55,6 +55,11 @@ jobs:
           D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
           CLOUDFLARE_SEND_METRICS: 'false'
         run: node tests/d1-backup-recovery.mjs
+      - name: Test guarded 031 to 032 upgrade in disposable local D1
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-incremental-032.mjs
   oidc-signatures:
     runs-on: ubuntu-latest
     timeout-minutes: 5
