@@ -8,7 +8,7 @@ Repository CI is not proof of a working live deployment. Complete the following 
 - Never publish the repository root as static output. Verify the generated build and browser imports in CI, then confirm that /database/ and internal runbooks are not served as source files by the staged site. Check the actual production build settings separately.
 - Use a separate staging D1 database, bound as DB; never copy customer data into staging.
 - Back up existing databases before applying pending numbered SQL migrations in ascending order. Record applied migrations. Do not reset an existing database.
-- Verify schema and foreign keys on D1, and practice restoration in staging.
+- Verify schema and foreign keys on D1, and practice restoration in staging. Follow DATABASE-RECOVERY.md and the local backup-recovery regression test; a local rehearsal alone is not a remote restore.
 - Confirm the AI binding and actual Pages deployment status.
 
 ## Customer identity

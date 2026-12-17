@@ -50,6 +50,11 @@ jobs:
           D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
           CLOUDFLARE_SEND_METRICS: 'false'
         run: node tests/d1-account-integration.mjs
+      - name: Rehearse backup restoration in separate disposable local D1 databases
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-backup-recovery.mjs
   oidc-signatures:
     runs-on: ubuntu-latest
     timeout-minutes: 5
