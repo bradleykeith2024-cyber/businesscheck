@@ -54,7 +54,7 @@ async function snapshot(db){
 }
 const now=Math.floor(Date.now()/1000);
 const origin='https://fictional-restore.example.test';
-const token='a'.repeat(64),token2='b'.repeat(64);
+const token='a'.repeat(64),token2='b'.repeat(64),blockedToken='9'.repeat(64);
 const cookie=t=>'__Host-bc_session='+t;
 const request=(db,path,t)=>({request:new Request(origin+path,{headers:{Cookie:cookie(t)}}),env:{DB:db,CUSTOMER_AUTH_ENABLED:'true'}});
 try{
@@ -64,6 +64,7 @@ try{
  const seed=[
   ['INSERT INTO accounts(id,email) VALUES (?,?)',['a','alice@example.test']],
   ['INSERT INTO accounts(id,email) VALUES (?,?)',['b','bob@example.test']],
+  ['INSERT INTO accounts(id,email) VALUES (?,?)',['blocked','blocked@example.test']],
   ['INSERT INTO workspaces(id,name) VALUES (?,?)',['wa','Fictional A']],
   ['INSERT INTO workspaces(id,name) VALUES (?,?)',['wb','Fictional B']],
   ["INSERT INTO memberships(workspace_id,account_id,role) VALUES (?,?,'owner')",['wa','a']],
@@ -80,11 +81,18 @@ try{
   ['INSERT INTO payment_ledger(provider_payment_id,workspace_id,purpose,currency,gross_minor,status,received_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',['fictional-payment','wa','subscription','usd',1000,'succeeded','2030-01-01','2030-01-01']],
   ['INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)',[await sessionHash(token),'a',now+3600,now]],
   ['INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)',[await sessionHash(token2),'b',now+3600,now]],
+  ['INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)',[await sessionHash(blockedToken),'blocked',now+3600,now]],
+  ['INSERT INTO fraud_reviews(id,account_id,evidence_ref,category,created_at) VALUES (?,?,?,?,?)',['fictional-confirmed','blocked','fictional-evidence-1','account_abuse',now-10]],
+  ['INSERT INTO fraud_reviews(id,account_id,evidence_ref,category,created_at) VALUES (?,?,?,?,?)',['fictional-dismissed','b','fictional-evidence-2','account_abuse',now-10]],
+  ['INSERT INTO fraud_review_decisions(review_id,actor_id,outcome,decided_at) VALUES (?,?,?,?)',['fictional-confirmed','fictional-platform-admin','confirmed',now]],
+  ['INSERT INTO fraud_review_decisions(review_id,actor_id,outcome,decided_at) VALUES (?,?,?,?)',['fictional-dismissed','fictional-platform-admin','dismissed',now]],
   ['INSERT INTO oidc_login_state(state_hash,browser_hash,nonce,verifier,expires_at) VALUES (?,?,?,?,?)',['c'.repeat(64),'d'.repeat(64),'e'.repeat(64),'f'.repeat(64),now+600]]
  ];
  await DB.batch(seed.map(([sql,args])=>DB.prepare(sql).bind(...args)));
  assert.deepEqual(await rows(DB,'PRAGMA foreign_key_check'),[]);
  assert.equal((await session(request(DB,'/api/session',token))).status,200);
+ assert.equal((await session(request(DB,'/api/session',blockedToken))).status,401);
+ assert.equal((await session(request(DB,'/api/session',token2))).status,200);
  const expected=await snapshot(DB);
  assert.equal(expected.data.d1_migrations.length,files.length);
  await close();
@@ -98,6 +106,12 @@ try{
  assert.deepEqual(await snapshot(DB),expected,'Backup must reproduce every application table, row, index and trigger');
  assert.deepEqual(await rows(DB,'PRAGMA foreign_key_check'),[]);
  assert.deepEqual((await rows(DB,'SELECT name FROM d1_migrations ORDER BY id')).map(r=>r.name),files);
+ // Reviewed lifetime restrictions must survive recovery without blocking dismissed allegations.
+ assert.equal((await session(request(DB,'/api/session',blockedToken))).status,401);
+ assert.equal((await session(request(DB,'/api/session',token2))).status,200);
+ assert.deepEqual(await rows(DB,"SELECT account_id,kind,reason,revoked_at FROM account_restrictions ORDER BY account_id"),[{account_id:'blocked',kind:'permanent',reason:'confirmed_fraud',revoked_at:null}]);
+ assert.deepEqual(await rows(DB,"SELECT target_id,reason_code FROM admin_audit ORDER BY target_id"),[{target_id:'fictional-confirmed',reason_code:'confirmed'},{target_id:'fictional-dismissed',reason_code:'dismissed'}]);
+ await assert.rejects(async()=>DB.prepare("UPDATE fraud_review_decisions SET outcome='dismissed' WHERE review_id='fictional-confirmed'").run(),/decision is immutable/i);
  // Check actual server authorization against restored data before session sanitization.
  const docPath='/api/documents?workspace=wa&key=customers';
  const owned=await documents(request(DB,docPath,token));
@@ -123,7 +137,7 @@ try{
  // Recovery must invalidate ALL pre-restore login transactions and sessions before reopening.
  await DB.batch([DB.prepare('UPDATE account_sessions SET revoked_at=? WHERE revoked_at IS NULL').bind(now),
   DB.prepare('DELETE FROM oidc_login_state')]);
- for(const t of [token,token2])assert.equal((await session(request(DB,'/api/session',t))).status,401);
+ for(const t of [token,token2,blockedToken])assert.equal((await session(request(DB,'/api/session',t))).status,401);
  assert.equal((await rows(DB,'SELECT COUNT(*) AS n FROM oidc_login_state'))[0].n,0);
  assert.deepEqual(await rows(DB,'PRAGMA foreign_key_check'),[]);
  // No migration should be re-applied after a full restore.
@@ -132,7 +146,7 @@ try{
  DB=await connect(restored);
  assert.deepEqual((await rows(DB,'SELECT name FROM d1_migrations ORDER BY id')).map(r=>r.name),files);
  assert.equal((await rows(DB,'SELECT COUNT(*) AS n FROM workspace_documents'))[0].n,2);
- console.log('PASS: full logical backup, separate local D1 restore, schema/data/migration comparison, workspace and feedback isolation, deletion-request history/constraints, preservation of records, session invalidation and repeat migration.');
+ console.log('PASS: full logical backup, separate local D1 restore, schema/data/migration comparison, workspace and feedback isolation, deletion-request history/constraints, reviewed fraud restrictions and audit history, preservation of records, session invalidation and repeat migration.');
 }finally{
  await close();
  rmSync(dir,{recursive:true,force:true});
