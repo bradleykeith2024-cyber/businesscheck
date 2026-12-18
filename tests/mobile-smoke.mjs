@@ -74,6 +74,96 @@ try{
    assert.equal(submissions,1);
    await fit(page,'Saved feedback '+label);
    console.log('PASS: mobile viewport '+label+' — welcome, gated account and membership, voluntary feedback.');
+
+   // Read/write mocks remain in memory, never use a real account or provider.
+   await page.unroute('**/api/**');
+   const workspace='mobile-fixture';
+   const docs=new Map();
+   const jobs=[];
+   const mutations=[];
+   await page.route('**/api/**',async route=>{
+    const req=route.request(),url=new URL(req.url()),method=req.method();
+    let status=404,body={error:'Unrecognized fictional fixture'};
+    const ok=value=>{status=200;body=value;};
+    const scoped=url.searchParams.get('workspace')===workspace;
+    if(url.pathname==='/api/session'&&method==='GET')ok({account:{id:'owner-fixture'}});
+    else if(url.pathname==='/api/workspaces'&&method==='GET')ok({workspaces:[{id:workspace,name:'Mobile fixture business',role:'owner'}]});
+    else if(url.pathname==='/api/team'&&scoped&&method==='GET')ok({members:[]});
+    else if(url.pathname==='/api/documents'&&scoped){
+     const key=url.searchParams.get('key'),previous=docs.get(key);
+     if(method==='GET'){if(previous)ok(previous);}
+     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts'].includes(key)){
+      const data=req.postDataJSON();
+      if(data.revision!==(previous?.revision??0)||method!==(previous?'PUT':'POST')){status=409;body={error:'Revision conflict'};}
+      else {const saved={payload:data.payload,revision:data.revision+1};docs.set(key,saved);mutations.push(key);ok(saved);}
+     }
+    }else if(url.pathname==='/api/jobs'&&scoped){
+     if(method==='GET')ok({jobs:jobs.filter(job=>job.scheduled_date.startsWith(url.searchParams.get('month')+'-'))});
+     else if(method==='POST'){
+      const data=req.postDataJSON();assert.ok(!data.assigned_account_id);
+      const job={...data,id:'job-fixture',status:'scheduled',revision:1};jobs.push(job);mutations.push('job');ok(job);
+     }
+    }
+    // Any unrecognized write is a failure, not a real request.
+    if(!['GET','HEAD'].includes(method)&&status===404)throw Error('Unexpected mock write '+method+' '+url.pathname);
+    await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+   });
+   await page.goto(origin+'/account.html');
+   await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'Set up profile',exact:true}).click();
+   await page.getByRole('textbox',{name:'Business display name'}).fill('Mobile fixture business');
+   await page.getByRole('textbox',{name:'Industry (optional)'}).fill('Lawn care');
+   await page.getByRole('textbox',{name:'Services offered (optional)'}).fill('Fictional mowing');
+   await fit(page,'Authenticated profile '+label);
+   await page.getByRole('button',{name:'Save business profile'}).click();
+   await page.getByText('Business profile saved.',{exact:true}).waitFor();
+   assert.equal(docs.get('profile').payload.name,'Mobile fixture business');
+   await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
+   await page.getByRole('button',{name:'Open customers',exact:true}).click();
+   const customerForm=page.locator('form').filter({has:page.getByRole('button',{name:'Add customer',exact:true})});
+   await customerForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Mobile fictional customer');
+   await customerForm.getByRole('textbox',{name:'Service',exact:true}).fill('Fictional mowing');
+   await fit(page,'Authenticated customer form '+label);
+   await customerForm.getByRole('button',{name:'Add customer',exact:true}).click();
+   await page.getByText('Customer saved.',{exact:true}).waitFor();
+   assert.equal(docs.get('customers').payload.records[0].name,'Mobile fictional customer');
+   await page.getByRole('button',{name:'Open quotes',exact:true}).click();
+   const quoteForm=page.locator('form').filter({has:page.getByRole('textbox',{name:'Service description',exact:true})});
+   await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Mobile fictional customer');
+   await quoteForm.getByRole('textbox',{name:'Service description',exact:true}).fill('Fictional mowing');
+   await quoteForm.getByRole('spinbutton',{name:'Quantity',exact:true}).fill('2');
+   await quoteForm.getByRole('spinbutton',{name:'Unit price ($)',exact:true}).fill('45');
+   await page.getByRole('button',{name:'Preview quote',exact:true}).click();
+   await page.getByRole('heading',{name:'Total: $90.00',exact:true}).waitFor();
+   await fit(page,'Authenticated quote preview '+label);
+   await page.getByRole('button',{name:'Save current quote',exact:true}).click();
+   await page.getByText('Quote saved.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.quotes[0].total,9000);
+   await page.getByRole('button',{name:'Open jobs',exact:true}).click();
+   const month=await page.getByLabel('Schedule month',{exact:true}).inputValue();
+   const date=month+'-20';
+   await page.getByLabel('Job title',{exact:true}).fill('Mobile fictional job');
+   await page.getByLabel('Scheduled date',{exact:true}).fill(date);
+   await page.getByLabel('Job location',{exact:true}).fill('Fictional site');
+   await page.getByRole('button',{name:'Schedule job',exact:true}).click();
+   await page.getByRole('heading',{name:'Mobile fictional job',exact:true}).waitFor();
+   await page.getByRole('button',{name:date+', 1 jobs',exact:true}).click();
+   await page.getByText('1 job(s) shown.',{exact:true}).waitFor();
+   await fit(page,'Authenticated calendar '+label);
+   await page.reload();
+   await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
+   await page.getByRole('button',{name:'Open customers',exact:true}).click();
+   await page.getByText('Mobile fictional customer · active · Fictional mowing',{exact:false}).first().waitFor();
+   await page.getByRole('button',{name:'Open quotes',exact:true}).click();
+   await page.getByText('Saved quotes',{exact:true}).click();
+   await page.getByText(/Mobile fictional customer · \$90\.00/).waitFor();
+   await page.getByRole('button',{name:'Open jobs',exact:true}).click();
+   await page.getByRole('heading',{name:'Mobile fictional job',exact:true}).waitFor();
+   await fit(page,'Authenticated restored workspace '+label);
+   assert.deepEqual(mutations,['profile','customers','drafts','job']);
+   console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job and reload persistence.');
+
   }finally{await context.close();}
  }
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
