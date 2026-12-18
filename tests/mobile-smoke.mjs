@@ -81,6 +81,8 @@ try{
    const docs=new Map();
    const jobs=[];
    const mutations=[];
+   let pendingPrivacy=null,badPrivacyConfirmation=false;
+   const privacyActions=[];
    await page.route('**/api/**',async route=>{
     const req=route.request(),url=new URL(req.url()),method=req.method();
     let status=404,body={error:'Unrecognized fictional fixture'};
@@ -96,6 +98,18 @@ try{
       const data=req.postDataJSON();
       if(data.revision!==(previous?.revision??0)||method!==(previous?'PUT':'POST')){status=409;body={error:'Revision conflict'};}
       else {const saved={payload:data.payload,revision:data.revision+1};docs.set(key,saved);mutations.push(key);ok(saved);}
+     }
+    }else if(url.pathname==='/api/workspace-privacy'&&scoped){
+     if(method==='GET')ok({pending:pendingPrivacy});
+     else if(method==='POST'){
+      const data=req.postDataJSON();privacyActions.push(data.action);
+      if(data.action==='request_deletion'){
+       assert.equal(data.confirmation,'REQUEST WORKSPACE DELETION');
+       pendingPrivacy={id:'fictional-deletion-request',requested_at:1797616800};
+       ok(badPrivacyConfirmation?{pending:null}:{pending:pendingPrivacy,deletionPerformed:false});
+      }else if(data.action==='cancel_deletion'){
+       assert.equal(data.requestId,pendingPrivacy.id);pendingPrivacy=null;ok({pending:null,cancelled:true});
+      }
      }
     }else if(url.pathname==='/api/jobs'&&scoped){
      if(method==='GET')ok({jobs:jobs.filter(job=>job.scheduled_date.startsWith(url.searchParams.get('month')+'-'))});
@@ -161,8 +175,26 @@ try{
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    await page.getByRole('heading',{name:'Mobile fictional job',exact:true}).waitFor();
    await fit(page,'Authenticated restored workspace '+label);
+   await page.getByText('Workspace data & privacy',{exact:true}).click();
+   await page.getByText('Data controls ready.',{exact:true}).waitFor();
+   const confirmation=page.getByRole('textbox',{name:'Type REQUEST WORKSPACE DELETION',exact:true});
+   const requestDeletion=page.getByRole('button',{name:'Submit deletion request',exact:true});
+   assert.equal(await requestDeletion.isEnabled(),false);
+   await confirmation.fill('REQUEST WORKSPACE DELETION');
+   await requestDeletion.click();
+   await page.getByText('Deletion request submitted for manual review. No data has been deleted.',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'Cancel pending request',exact:true}).click();
+   await page.getByText('Pending deletion request cancelled.',{exact:true}).waitFor();
+   badPrivacyConfirmation=true;
+   await confirmation.fill('REQUEST WORKSPACE DELETION');
+   await requestDeletion.click();
+   await page.getByText('Unable to verify the deletion request status. Reload this workspace before retrying.',{exact:true}).waitFor();
+   assert.equal(await requestDeletion.isVisible(),false);
+   assert.equal(await page.getByRole('button',{name:'Download JSON',exact:true}).isEnabled(),false);
+   assert.deepEqual(privacyActions,['request_deletion','cancel_deletion','request_deletion']);
+   await fit(page,'Authenticated privacy controls '+label);
    assert.deepEqual(mutations,['profile','customers','drafts','job']);
-   console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job and reload persistence.');
+   console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job, reload persistence and privacy response guards.');
 
   }finally{await context.close();}
  }
