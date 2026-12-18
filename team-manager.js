@@ -7,7 +7,7 @@ export function mountTeamManager(root,workspace){
  root.replaceChildren(el('h2','Team management'),el('p','Owners can grant or remove administrator access. Administrators can access private business records; members have limited access. Owners cannot be removed here.'),refresh,status,list);
  let busy=false;
  const route=params=>'team?'+new URLSearchParams({workspace,...params});
- function setBusy(value){busy=value;refresh.disabled=value;for(const control of list.querySelectorAll('button'))control.disabled=value;}
+ function setBusy(value){busy=value;refresh.disabled=value;for(const control of list.querySelectorAll('button'))control.disabled=value||control.dataset.planBlocked==='true';}
  function render(data){
   if(!Array.isArray(data.members))throw Error('Invalid team roster');
   list.replaceChildren();
@@ -17,7 +17,8 @@ export function mountTeamManager(root,workspace){
    if(member.role!=='owner'){
     const role=member.role==='admin'?'member':'admin';
     const change=el('button',role==='admin'?'Make administrator':'Make member'),remove=el('button','Remove access');
-    change.type=remove.type='button';change.setAttribute('aria-label',change.textContent+' for '+member.email);remove.setAttribute('aria-label','Remove access for '+member.email);
+    change.type=remove.type='button';
+    if(role==='admin'&&member.canPromote===false){change.dataset.planBlocked='true';change.disabled=true;change.title='Current plan, seat capacity or account restrictions do not permit administrator promotion.';}change.setAttribute('aria-label',change.textContent+' for '+member.email);remove.setAttribute('aria-label','Remove access for '+member.email);
     change.onclick=()=>void mutate(member,role);
     remove.onclick=()=>void mutate(member,null);
     row.append(change,remove);
@@ -25,6 +26,7 @@ export function mountTeamManager(root,workspace){
    list.append(row);
   }
   status.textContent=data.truncated?'Showing first 200 team members.':'Team roster loaded.';
+  if(data.members.some(m=>m.role==='member'&&m.canPromote===false))status.textContent+=' Some administrator promotions are unavailable under current plan, capacity or account restrictions. Demotion and removal remain available.';
  }
  async function load(){
   if(busy)return;
