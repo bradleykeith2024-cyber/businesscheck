@@ -6,7 +6,7 @@ import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readdirSync,rmSync,writeFi
 import {tmpdir} from 'node:os';
 import {join,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {sessionHash} from '../server-preparation/sessions.js';
+import {fictionalSeedSql} from '../scripts/recovery-remote-fixture.mjs';
 import {onRequestGet as session} from '../functions/api/session.js';
 import {onRequestGet as documents} from '../functions/api/documents.js';
 import {onRequestGet as feedback} from '../functions/api/pilot-feedback.js';
@@ -18,6 +18,7 @@ const wrangler=join(install,'node_modules','.bin','wrangler');
 const dir=mkdtempSync(join(tmpdir(),'bc-d1-recovery-'));
 const schema=fileURLToPath(new URL('../database/',import.meta.url));
 const files=readdirSync(schema).filter(name=>/^\d{3}_.*\.sql$/.test(name)).sort();
+assert.ok(files.length>0&&files.every(name=>/^\d{3}_[a-z0-9_]+\.sql$/i.test(name)),'Migration filenames must meet remote adapter allowlist');
 const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!/^(CF_|CLOUDFLARE_)/i.test(k)));
 Object.assign(env,{CI:'true',CLOUDFLARE_SEND_METRICS:'false'});
 const backup=join(dir,'fictional-backup.sql');
@@ -60,35 +61,11 @@ const request=(db,path,t)=>({request:new Request(origin+path,{headers:{Cookie:co
 try{
  const [src,restored]=configs;
  cli(src,['migrations','apply','DB','--persist-to',src.state]);
+ // Exercise the exact SQL fixture used by the future isolated remote adapter, against local D1 only.
+ const seedFile=join(dir,'fictional-seed.sql');
+ writeFileSync(seedFile,fictionalSeedSql(now),{mode:0o600});
+ cli(src,['execute','DB','--file',seedFile,'--persist-to',src.state,'--yes']);
  let DB=await connect(src);
- const seed=[
-  ['INSERT INTO accounts(id,email) VALUES (?,?)',['a','alice@example.test']],
-  ['INSERT INTO accounts(id,email) VALUES (?,?)',['b','bob@example.test']],
-  ['INSERT INTO accounts(id,email) VALUES (?,?)',['blocked','blocked@example.test']],
-  ['INSERT INTO workspaces(id,name) VALUES (?,?)',['wa','Fictional A']],
-  ['INSERT INTO workspaces(id,name) VALUES (?,?)',['wb','Fictional B']],
-  ["INSERT INTO memberships(workspace_id,account_id,role) VALUES (?,?,'owner')",['wa','a']],
-  ["INSERT INTO memberships(workspace_id,account_id,role) VALUES (?,?,'owner')",['wb','b']],
-  ['INSERT INTO account_identities(issuer,subject,account_id) VALUES (?,?,?)',['https://identity.example.test','a','a']],
-  ['INSERT INTO account_identities(issuer,subject,account_id) VALUES (?,?,?)',['https://identity.example.test','b','b']],
-  ['INSERT INTO workspace_documents(workspace_id,document_key,payload,revision) VALUES (?,?,?,?)',['wa','customers','[{"name":"Fictional client A"}]',3]],
-  ['INSERT INTO workspace_documents(workspace_id,document_key,payload,revision) VALUES (?,?,?,?)',['wb','customers','[{"name":"Fictional client B"}]',2]],
-  ['INSERT INTO scheduled_jobs(id,workspace_id,title,scheduled_date,assigned_account_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',['job','wa','Fictional service','2030-01-01','a',now,now]],
-  ['INSERT INTO pilot_feedback(workspace_id,profile_completed,customer_test_completed,quote_test_completed,job_test_completed,ease,return_intent,payment_interest,blocker,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',['wa',1,1,1,0,4,'yes','maybe','jobs',now]],
-  ['INSERT INTO pilot_feedback(workspace_id,profile_completed,customer_test_completed,quote_test_completed,job_test_completed,ease,return_intent,payment_interest,blocker,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',['wb',1,0,0,0,2,'maybe','not_answered','navigation',now]],
-  ['INSERT INTO workspace_deletion_requests(id,workspace_id,requested_by,requested_at,cancelled_at) VALUES (?,?,?,?,?)',['fictional-cancelled','wa','a',now-20,now-10]],
-  ['INSERT INTO workspace_deletion_requests(id,workspace_id,requested_by,requested_at) VALUES (?,?,?,?)',['fictional-pending','wa','a',now]],
-  ['INSERT INTO payment_ledger(provider_payment_id,workspace_id,purpose,currency,gross_minor,status,received_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',['fictional-payment','wa','subscription','usd',1000,'succeeded','2030-01-01','2030-01-01']],
-  ['INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)',[await sessionHash(token),'a',now+3600,now]],
-  ['INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)',[await sessionHash(token2),'b',now+3600,now]],
-  ['INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)',[await sessionHash(blockedToken),'blocked',now+3600,now]],
-  ['INSERT INTO fraud_reviews(id,account_id,evidence_ref,category,created_at) VALUES (?,?,?,?,?)',['fictional-confirmed','blocked','fictional-evidence-1','account_abuse',now-10]],
-  ['INSERT INTO fraud_reviews(id,account_id,evidence_ref,category,created_at) VALUES (?,?,?,?,?)',['fictional-dismissed','b','fictional-evidence-2','account_abuse',now-10]],
-  ['INSERT INTO fraud_review_decisions(review_id,actor_id,outcome,decided_at) VALUES (?,?,?,?)',['fictional-confirmed','fictional-platform-admin','confirmed',now]],
-  ['INSERT INTO fraud_review_decisions(review_id,actor_id,outcome,decided_at) VALUES (?,?,?,?)',['fictional-dismissed','fictional-platform-admin','dismissed',now]],
-  ['INSERT INTO oidc_login_state(state_hash,browser_hash,nonce,verifier,expires_at) VALUES (?,?,?,?,?)',['c'.repeat(64),'d'.repeat(64),'e'.repeat(64),'f'.repeat(64),now+600]]
- ];
- await DB.batch(seed.map(([sql,args])=>DB.prepare(sql).bind(...args)));
  assert.deepEqual(await rows(DB,'PRAGMA foreign_key_check'),[]);
  assert.equal((await session(request(DB,'/api/session',token))).status,200);
  assert.equal((await session(request(DB,'/api/session',blockedToken))).status,401);
