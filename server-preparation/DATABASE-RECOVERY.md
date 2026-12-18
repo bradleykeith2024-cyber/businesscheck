@@ -17,4 +17,12 @@ The CI recovery test `tests/d1-backup-recovery.mjs` uses only two invented D1 id
 5. Reconcile invoices, payments, tips, refunds, disputes, entitlement changes, email delivery claims, booking changes and AI usage/idempotency against authoritative external records and incident evidence. Never automatically repeat an unresolved payment, email, or AI call. Keep external processing disabled until each reconciliation is reviewed. Restoring D1 cannot undo external transactions or messages.
 6. Have an approved account owner verify successful re-login, access boundaries and restored customer records with restricted access. Re-enable services individually only after checks pass; monitor for discrepancies. Preserve incident evidence and explicitly document lost/unrecoverable writes, if any.
 
-No remote restore, backup export, credentials, provider records or live customer data are handled by the CI rehearsal. A remote recovery drill remains a release gate.
+No remote restore, backup export, credentials, provider records or live customer data are handled by the CI rehearsal. A full application-schema remote recovery drill remains a release gate. See the limited remote evidence below.
+
+
+## December 18, 2026 — observed recovery evidence
+
+- The separate Cloudflare D1 recovery-drill database has one synthetic application table. The query history shows the original insertion of two fictional records, a later revision change and a later insertion. A read-only check on December 18 returned exactly the two original rows, each at revision 1, with the later insertion absent. This is consistent with the expected checkpoint restoration; the current check did not initiate a restore or independently measure the prior operation's duration.
+- The staging and recovery-drill databases are distinct. The Time Travel panels for both advertised a seven-day recovery history; the displayed available windows started at each database's creation time because they were newer than seven days. No rollback was initiated, and no staging data was changed or exported.
+- Latest CI (commit 244df02) passed the local full-schema backup/restore rehearsal, migration upgrade and isolation checks, and all 335 application tests. The remote synthetic-table evidence is narrower than the local full-schema rehearsal. A full application-schema remote drill, incident reconciliation and production-specific configuration/backup checks remain outstanding.
+- Never infer production recovery readiness from these results. Keep customer access limited and external processing disabled until the corresponding gates are approved.
