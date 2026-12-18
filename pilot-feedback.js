@@ -10,7 +10,7 @@ async function load(){
   const {feedback}=await customerRequest('pilot-feedback?'+new URLSearchParams({workspace}));
   if(feedback){for(const k of fields)form.elements[k].checked=feedback[k]===true;for(const k of keys)form.elements[k].value=String(feedback[k]);}
   form.hidden=false;status(feedback?'Saved feedback loaded. You can update or remove it.':'Feedback is voluntary.');
- }catch{status('Pilot feedback is unavailable.');}finally{lock(false);}
+ }catch(e){status(e.status===503?'Pilot feedback has not been enabled for this environment yet.':'Pilot feedback is unavailable.');if(select.options.length===1)$('owner').hidden=true;}finally{lock(false);}
 }
 async function summary(){
  $('summary').hidden=true;$('metrics').replaceChildren();
