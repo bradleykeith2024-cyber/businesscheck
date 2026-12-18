@@ -59,7 +59,7 @@ test('an invitation cannot be accepted after its issuer loses ownership',async t
  assert.equal((await call('bob',{action:'accept',id},'POST')).status,409);
 });
 
-const planGate={CUSTOMER_TEAM_PLAN_REQUIRED:'true'};
+const planGate={CUSTOMER_TEAM_PLAN_REQUIRED:'true',CUSTOMER_TEAM_SEAT_LIMITS:JSON.stringify({business:5,business_plus:20})};
 const send=(call,email='bob@example.test',workspace='a')=>call('alice',{action:'invite',workspace},'POST',{email},'https://example.com',planGate);
 const accept=(call,id)=>call('bob',{action:'accept',id},'POST',undefined,'https://example.com',planGate);
 const bill=(sql,plan,status,end,workspace='a')=>sql.prepare("INSERT INTO billing_accounts(workspace_id,plan_key,status,period_end) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET plan_key=excluded.plan_key,status=excluded.status,period_end=excluded.period_end").run(workspace,plan,status,end);
@@ -103,4 +103,48 @@ test('paid cooldown prevents invite and acceptance even with eligible workspace 
  sql.exec("DELETE FROM account_restrictions");
  sql.prepare("INSERT INTO account_restrictions VALUES ('alice','permanent',?,NULL,NULL)").run(now-1);
  assert.equal((await accept(call,id)).status,409);
+});
+
+test('missing or malformed seat limits fail closed when plan enforcement is enabled',async t=>{
+ const {call,sql,now}=await fixture(t);
+ bill(sql,'business','active',now+3600);
+ for(const raw of [undefined,'{}','{"business":2,"business_plus":0}','{"business":2.5,"business_plus":3}','{"business":2,"business_plus":3,"enterprise":10}','{"business":1001,"business_plus":3}']){
+  const config={...planGate,CUSTOMER_TEAM_SEAT_LIMITS:raw};
+  assert.equal((await call('alice',{action:'invite',workspace:'a'},'POST',{email:'bob@example.test'},'https://example.com',config)).status,503);
+ }
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM team_invitations').get().n,0);
+});
+test('pending invitation reserves capacity; cancellation releases it; owner counts as a seat',async t=>{
+ const {call,sql,now}=await fixture(t);
+ bill(sql,'business','active',now+3600);
+ const config={...planGate,CUSTOMER_TEAM_SEAT_LIMITS:'{"business":2,"business_plus":3}'};
+ const create=email=>call('alice',{action:'invite',workspace:'a'},'POST',{email},'https://example.com',config);
+ const first=await create('bob@example.test');assert.equal(first.status,201);const {id}=await first.json();
+ assert.equal((await create('carol@example.test')).status,409);
+ assert.equal((await call('alice',{id,workspace:'a'},'DELETE',undefined,'https://example.com',config)).status,200);
+ assert.equal((await create('carol@example.test')).status,201);
+});
+test('expired invitations release reserved seat capacity',async t=>{
+ const {call,sql,now}=await fixture(t);
+ bill(sql,'business','active',now+3600);
+ const config={...planGate,CUSTOMER_TEAM_SEAT_LIMITS:'{"business":2,"business_plus":3}'};
+ const create=email=>call('alice',{action:'invite',workspace:'a'},'POST',{email},'https://example.com',config);
+ const first=await create('bob@example.test');const {id}=await first.json();
+ sql.prepare('UPDATE team_invitations SET created_at=?,expires_at=? WHERE id=?').run(now-100,now-1,id);
+ assert.equal((await create('carol@example.test')).status,201);
+});
+test('acceptance rechecks current capacity without double-counting its pending invitation',async t=>{
+ const {call,sql,now}=await fixture(t);
+ bill(sql,'business_plus','active',now+3600);
+ const config={...planGate,CUSTOMER_TEAM_SEAT_LIMITS:'{"business":2,"business_plus":3}'};
+ const create=email=>call('alice',{action:'invite',workspace:'a'},'POST',{email},'https://example.com',config);
+ const first=await create('bob@example.test');assert.equal(first.status,201);const {id}=await first.json();
+ assert.equal((await create('carol@example.test')).status,201);
+ sql.exec("INSERT INTO account_identities VALUES ('issuer','carol','carol')");
+ const second=sql.prepare("SELECT id FROM team_invitations WHERE email='carol@example.test'").get().id;
+ bill(sql,'business','active',now+3600);
+ assert.equal((await call('bob',{action:'accept',id},'POST',undefined,'https://example.com',config)).status,200);
+ assert.equal((await call('carol',{action:'accept',id:second},'POST',undefined,'https://example.com',config)).status,409);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM memberships WHERE workspace_id='a'").get().n,2);
+ assert.equal(sql.prepare('SELECT accepted_at FROM team_invitations WHERE id=?').get(second).accepted_at,null);
 });
