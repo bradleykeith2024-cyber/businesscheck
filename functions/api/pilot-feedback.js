@@ -36,7 +36,10 @@ async function handle({request,env},post){
   }catch{return reply({error:'Invalid request.'},400);}
   if(body?.action==='clear'){
    const r=await env.DB.prepare("DELETE FROM pilot_feedback WHERE workspace_id=? AND EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role='owner')").bind(workspace,workspace,account).run();
-   if(!r.success)throw Error('Delete failed');return reply({cleared:true});
+   if(!r.success)throw Error('Delete failed');
+   if(r.meta?.changes===0){const stillOwner=await env.DB.prepare("SELECT 1 AS allowed FROM memberships WHERE workspace_id=? AND account_id=? AND role='owner'").bind(workspace,account).first();if(!stillOwner)return reply({error:'Forbidden.'},403);}
+   else if(r.meta?.changes!==1)throw Error('Unexpected delete count');
+   return reply({cleared:true});
   }
   if(body?.action!=='submit'||body.consent!==true||!validFeedback(body))return reply({error:'Voluntary valid feedback required.'},400);
   const r=await env.DB.prepare("INSERT INTO pilot_feedback(workspace_id,profile_completed,customer_test_completed,quote_test_completed,job_test_completed,ease,return_intent,payment_interest,blocker,updated_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role='owner') ON CONFLICT(workspace_id) DO UPDATE SET profile_completed=excluded.profile_completed,customer_test_completed=excluded.customer_test_completed,quote_test_completed=excluded.quote_test_completed,job_test_completed=excluded.job_test_completed,ease=excluded.ease,return_intent=excluded.return_intent,payment_interest=excluded.payment_interest,blocker=excluded.blocker,updated_at=excluded.updated_at").bind(workspace,...fields.map(k=>body[k]?1:0),body.ease,body.return_intent,body.payment_interest,body.blocker,now,workspace,account).run();
