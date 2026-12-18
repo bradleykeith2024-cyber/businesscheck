@@ -1,0 +1,28 @@
+name: Recovery drill guard tests
+on:
+  push:
+    paths:
+      - 'scripts/recovery-remote-*.mjs'
+      - 'tests/recovery-remote-*.test.mjs'
+      - '.github/workflows/recovery-drill-guard.yml'
+  pull_request:
+    paths:
+      - 'scripts/recovery-remote-*.mjs'
+      - 'tests/recovery-remote-*.test.mjs'
+      - '.github/workflows/recovery-drill-guard.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  offline-guard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Verify read-only identity checks and mocked write guard
+        run: node --test tests/recovery-remote-preflight.test.mjs tests/recovery-remote-drill-core.test.mjs
