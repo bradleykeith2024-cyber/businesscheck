@@ -1,6 +1,6 @@
 # First-customer acquisition — invitation-only pilot
 
-Status: outreach preparation only. No invitations have been sent, no accounts have been opened and no payment has been collected. The public development preview is not a verified commercial deployment.
+Status: invitation-only pilot preparation. No external participants have been invited or enrolled and no payment has been collected. Two controlled test accounts have been used for internal staging checks. The public preview is not an unrestricted commercial deployment.
 
 ## Target the first three businesses
 
@@ -89,3 +89,12 @@ Measure invited businesses, completed onboarding, completed core workflows, repe
 Only after real sandbox payment tests, approved pricing and usage limits, applicable policies, production configuration and release approval: invite satisfied pilot customers to choose a paid plan with clear terms. No forced AI credit purchases, automatic overages or pressure to tip. The planned 14-day guarantee must be reflected in approved customer terms. Do not send payment links until the checkout release gate passes.
 
 See PRODUCTION-LAUNCH.md and PAYMENT-STAGING-RUNBOOK.md for technical requirements.
+
+
+## Internal staging validation — December 18, 2026
+
+- Verified sign-in and isolation using two controlled test accounts; separate business profiles and fictional customer records persisted across refresh and account switching.
+- Verified a fictional $90 quote, internal acceptance, invoice draft and scheduled job through completion and refresh. No message, dispatch or payment request was sent.
+- Verified privacy export and review-only deletion request cancellation. This does not establish production backup or deletion readiness.
+- Added responsive workspace, calendar and membership changes and three local regression checks. Actual phone viewport visual verification remains pending.
+- External account invitations, live payments, paid AI and automated outreach remain gated. Use synthetic records for further tests.
