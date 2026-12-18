@@ -1,7 +1,16 @@
+import {featureAllowed} from '../../server-preparation/feature-permissions.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const validId=s=>typeof s==='string'&&s.length>0&&s.length<=128;
 const validEmail=s=>typeof s==='string'&&s.length<=254&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(s);
+
+ // This switch is deliberately off for the existing invitation-only pilot until
+ // plan assignments are approved. Enterprise has no implicit team grant.
+ const teamPlans=['free','professional','business','business_plus','enterprise'].filter(plan=>featureAllowed({allowed:true,plan},'team'));
+ const planSlots=teamPlans.map(()=>'?').join(',');
+ const paidTeam=(workspaceExpr)=>`EXISTS (SELECT 1 FROM billing_accounts b WHERE b.workspace_id=${workspaceExpr} AND b.status='active' AND b.period_end>? AND b.plan_key IN (${planSlots}))`;
+ const noPaidRestriction=(accountsExpr)=>`NOT EXISTS (SELECT 1 FROM account_restrictions r WHERE r.account_id IN (${accountsExpr}) AND r.kind IN ('permanent','paid_cooldown') AND r.revoked_at IS NULL AND r.starts_at<=? AND (r.ends_at IS NULL OR r.ends_at>?))`;
+
 async function context(request,env){
  if(env.CUSTOMER_AUTH_ENABLED!=='true'||!env.DB)return {error:reply({error:'Customer authentication is not enabled.'},503)};
  const now=Math.floor(Date.now()/1000),account=await authenticatedAccount(env.DB,request,now);
@@ -25,9 +34,13 @@ export async function onRequestPost({request,env}){
  try{
   const c=await context(request,env);if(c.error)return c.error;
   const {db,account,now}=c,params=new URL(request.url).searchParams,action=params.get('action');
+  const requireTeamPlan=env.CUSTOMER_TEAM_PLAN_REQUIRED==='true';
   if(action==='accept'){
    const id=params.get('id');if(!validId(id))return reply({error:'Invalid invitation.'},400);
-   const result=await db.prepare("UPDATE team_invitations SET accepted_at=?,accepted_by=? WHERE id=? AND accepted_at IS NULL AND revoked_at IS NULL AND created_at<=? AND expires_at>? AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=? AND a.email=team_invitations.email COLLATE NOCASE AND EXISTS (SELECT 1 FROM account_identities ai WHERE ai.account_id=a.id)) AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=team_invitations.workspace_id AND m.account_id=team_invitations.invited_by AND m.role='owner') AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=team_invitations.workspace_id AND m.account_id=?)").bind(now,account,id,now,now,account,account).run();
+   // Recheck billing and restrictions in the same write that grants membership.
+   const acceptGuard=requireTeamPlan?' AND '+paidTeam('team_invitations.workspace_id')+' AND '+noPaidRestriction('team_invitations.invited_by,?'):'';
+   const acceptArgs=requireTeamPlan?[now,...teamPlans,account,now,now]:[];
+   const result=await db.prepare("UPDATE team_invitations SET accepted_at=?,accepted_by=? WHERE id=? AND accepted_at IS NULL AND revoked_at IS NULL AND created_at<=? AND expires_at>? AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=? AND a.email=team_invitations.email COLLATE NOCASE AND EXISTS (SELECT 1 FROM account_identities ai WHERE ai.account_id=a.id)) AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=team_invitations.workspace_id AND m.account_id=team_invitations.invited_by AND m.role='owner') AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=team_invitations.workspace_id AND m.account_id=?)"+acceptGuard).bind(now,account,id,now,now,account,account,...acceptArgs).run();
    return result.meta?.changes===1?reply({accepted:true}):reply({error:'Invitation unavailable.'},409);
   }
   if(action!=='invite')return reply({error:'Invalid action.'},400);
@@ -40,8 +53,11 @@ export async function onRequestPost({request,env}){
   const email=typeof data?.email==='string'?data.email.trim().toLowerCase():'';
   if(!validEmail(email))return reply({error:'Invalid email.'},400);
   const id=crypto.randomUUID(),expires=now+7*86400;
-  const result=await db.prepare("INSERT INTO team_invitations(id,workspace_id,email,invited_by,created_at,expires_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=? AND m.account_id=? AND m.role='owner') AND NOT EXISTS (SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id WHERE m.workspace_id=? AND a.email=? COLLATE NOCASE) AND NOT EXISTS (SELECT 1 FROM team_invitations i WHERE i.workspace_id=? AND i.email=? COLLATE NOCASE AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>?) AND (SELECT count(*) FROM team_invitations i WHERE i.workspace_id=? AND i.created_at>?)<50").bind(id,workspace,email,account,now,expires,workspace,account,workspace,email,workspace,email,now,workspace,now-86400).run();
-  return result.meta?.changes===1?reply({id,expires_at:expires},201):reply({error:'Invitation unavailable, already pending, or daily limit reached.'},409);
+  // Check the current paid plan atomically with owner authorization and invitation creation.
+  const inviteGuard=requireTeamPlan?' AND '+paidTeam('?')+' AND '+noPaidRestriction('?'):'';
+  const inviteArgs=requireTeamPlan?[workspace,now,...teamPlans,account,now,now]:[];
+  const result=await db.prepare("INSERT INTO team_invitations(id,workspace_id,email,invited_by,created_at,expires_at) SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=? AND m.account_id=? AND m.role='owner') AND NOT EXISTS (SELECT 1 FROM memberships m JOIN accounts a ON a.id=m.account_id WHERE m.workspace_id=? AND a.email=? COLLATE NOCASE) AND NOT EXISTS (SELECT 1 FROM team_invitations i WHERE i.workspace_id=? AND i.email=? COLLATE NOCASE AND i.accepted_at IS NULL AND i.revoked_at IS NULL AND i.expires_at>?) AND (SELECT count(*) FROM team_invitations i WHERE i.workspace_id=? AND i.created_at>?)<50"+inviteGuard).bind(id,workspace,email,account,now,expires,workspace,account,workspace,email,workspace,email,now,workspace,now-86400,...inviteArgs).run();
+  return result.meta?.changes===1?reply({id,expires_at:expires},201):reply({error:requireTeamPlan?'Invitation unavailable, eligible team plan required, already pending, or daily limit reached.':'Invitation unavailable, already pending, or daily limit reached.'},409);
  }catch{return reply({error:'Invitation service unavailable.'},503);}
 }
 export async function onRequestDelete({request,env}){
