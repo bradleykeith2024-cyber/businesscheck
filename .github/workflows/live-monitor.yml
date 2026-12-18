@@ -17,19 +17,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Check both sites without authentication or mutations
+      - name: Check production, custom domains and staging without authentication or mutations
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
           import {setTimeout as sleep} from 'node:timers/promises';
           const production='https://businesscheck.pages.dev';
           const staging='https://businesscheck-staging.pages.dev';
+          const custom='https://businesscheckai.com';
+          const www='https://www.businesscheckai.com';
           // Production account access is deliberately disabled pending release.
           // Update its expected responses only after explicit release approval.
-          const checks=[production,staging].flatMap(origin=>{
-            const live=origin===production;
+          const checks=[production,custom,www,staging].flatMap(origin=>{
+            const live=origin!==staging;
             const disabled='Customer authentication is not enabled.';
             return [
+              {origin,path:'/',status:200,title:'BusinessCheck AI'},
               {origin,path:'/welcome',status:200,title:'BusinessCheck AI | Your small business command center'},
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
               {origin,path:'/api/session',status:live?503:401,json:live?{authenticated:false,error:disabled}:{authenticated:false}},
@@ -38,10 +41,15 @@ jobs:
           });
           function requireCondition(ok,message){if(!ok)throw new Error(message);}
           async function inspect(check,fetcher=fetch){
-            const r=await fetcher(check.origin+check.path,{
-              method:'GET',redirect:'error',cache:'no-store',
-              credentials:'omit',signal:AbortSignal.timeout(12000)
-            });
+            const request=()=>({method:'GET',redirect:'manual',cache:'no-store',
+              credentials:'omit',signal:AbortSignal.timeout(12000)});
+            let r=await fetcher(check.origin+check.path,request());
+            // WWW may serve the site directly or redirect to the identical HTTPS apex path.
+            // Never follow arbitrary redirects, downgrade HTTPS, or accept another destination.
+            if(check.origin===www&&[301,302,307,308].includes(r.status)){
+              requireCondition(r.headers.get('location')===custom+check.path,'unexpected canonical redirect');
+              r=await fetcher(custom+check.path,request());
+            }
             requireCondition(r.status===check.status,'unexpected HTTP status '+r.status+' (expected '+check.status+')');
             const type=r.headers.get('content-type')||'';
             if(check.title){
@@ -69,6 +77,14 @@ jobs:
           await assert.rejects(inspect(sample,fake('{"authenticated":false}',401,{'content-type':'application/json'})),/missing API no-store/);
           await assert.rejects(inspect(sample,fake('not json')),/invalid API JSON/);
           await assert.rejects(inspect(sample,async()=>{throw new Error('simulated network outage');}));
+          const wwwSample=checks.find(c=>c.origin===www&&c.path==='/api/session');
+          const wwwBody=JSON.stringify(wwwSample.json);
+          const redirect=(location)=>new Response(null,{status:301,headers:{location}});
+          let hops=[];
+          await inspect(wwwSample,async url=>{hops.push(url);return url.startsWith(www)?redirect(custom+wwwSample.path):new Response(wwwBody,{status:503,headers:{'content-type':'application/json','cache-control':'no-store'}});});
+          assert.deepEqual(hops,[www+wwwSample.path,custom+wwwSample.path]);
+          await assert.rejects(inspect(wwwSample,async()=>redirect('http://businesscheckai.com'+wwwSample.path)),/unexpected canonical redirect/);
+          await assert.rejects(inspect(wwwSample,async()=>redirect(custom+'/welcome')),/unexpected canonical redirect/);
           console.log('PASS monitor failure-detection self-tests');
           if(process.env.BC_MONITOR_SELF_TEST_ONLY==='1')process.exit(0);
           const outcomes=await Promise.all(checks.map(async check=>{
@@ -80,7 +96,7 @@ jobs:
                 return true;
               }catch(error){
                 // Never print responses, headers, credentials, or arbitrary error text.
-                const safe=/^(unexpected HTTP status \d+ \(expected \d+\)|unexpected page content type|expected page title missing|unexpected API content type|missing API no-store|invalid API JSON|unexpected anonymous API response)$/.test(error?.message)?error.message:'network, timeout or redirect failure';
+                const safe=/^(unexpected HTTP status \d+ \(expected \d+\)|unexpected canonical redirect|unexpected page content type|expected page title missing|unexpected API content type|missing API no-store|invalid API JSON|unexpected anonymous API response)$/.test(error?.message)?error.message:'network, timeout or redirect failure';
                 console.log('FAIL '+label+' attempt '+attempt+': '+safe);
                 if(attempt===1)await sleep(3000);
               }
