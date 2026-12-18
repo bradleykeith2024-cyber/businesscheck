@@ -15,13 +15,13 @@ export function onboardingState(profile,role){
 export function mountOnboarding(root,{profile,role,targets}){
  const state=onboardingState(profile,role);root.replaceChildren();root.hidden=!state;if(!state)return;
  const heading=document.createElement('h2');heading.textContent='Get started';
- const intro=document.createElement('p');intro.textContent='Choose a starting point. You can use the other available tools without completing these suggestions.';root.append(heading,intro);
+ const intro=document.createElement('p');intro.textContent='Choose a starting point. For pilot testing, use fictional records only. You can use the other tools without completing these suggestions.';root.append(heading,intro);
  for(const step of state.steps){
   const target=targets[step.key];if(!target||target.hidden)continue;
   const item=document.createElement('div');item.className='onboarding-step';
   const text=document.createElement('div'),title=document.createElement('strong'),description=document.createElement('p');
   title.textContent=step.label;description.textContent=step.description;text.append(title,description);
-  const button=document.createElement('button');button.type='button';button.textContent=step.complete?'Review profile':'Open';
+  const button=document.createElement('button');button.type='button';button.textContent=step.complete?'Review profile':({profile:'Set up profile',jobs:'Open jobs',customers:'Open customers',quotes:'Open quotes',assistant:'Open assistant'})[step.key]??'Open';
   button.addEventListener('click',()=>{if(target.hidden||!target.isConnected)return;if(target.tagName==='DETAILS')target.open=true;target.scrollIntoView({block:'start',behavior:'auto'});const focus=target.querySelector('summary,input:not([disabled]),textarea:not([disabled]),button:not([disabled])');focus?.focus({preventScroll:true});});
   item.append(text,button);root.append(item);
  }
