@@ -22,12 +22,15 @@ async function handle({request,env},post){
   }
   const workspace=url.searchParams.get('workspace');
   if(!valid(workspace))return reply({error:'Invalid workspace.'},400);
+  if(!post){
+   // Read through the owner membership in the same SQL statement, including when no response exists.
+   const row=await env.DB.prepare("SELECT f.workspace_id AS feedback_workspace,f.profile_completed,f.customer_test_completed,f.quote_test_completed,f.job_test_completed,f.ease,f.return_intent,f.payment_interest,f.blocker,f.updated_at FROM memberships m LEFT JOIN pilot_feedback f ON f.workspace_id=m.workspace_id WHERE m.workspace_id=? AND m.account_id=? AND m.role='owner'").bind(workspace,account).first();
+   if(!row)return reply({error:'Forbidden.'},403);
+   const {feedback_workspace,...feedback}=row;
+   return reply({feedback:feedback_workspace?{...feedback,...Object.fromEntries(fields.map(k=>[k,feedback[k]===1]))}:null,voluntary:true});
+  }
   const owner=await env.DB.prepare("SELECT 1 AS allowed FROM memberships WHERE workspace_id=? AND account_id=? AND role='owner'").bind(workspace,account).first();
   if(!owner)return reply({error:'Forbidden.'},403);
-  if(!post){
-   const feedback=await env.DB.prepare("SELECT profile_completed,customer_test_completed,quote_test_completed,job_test_completed,ease,return_intent,payment_interest,blocker,updated_at FROM pilot_feedback WHERE workspace_id=?").bind(workspace).first();
-   return reply({feedback:feedback?{...feedback,...Object.fromEntries(fields.map(k=>[k,feedback[k]===1]))}:null,voluntary:true});
-  }
   let body;
   try{
    if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type')||'')||!request.body)throw Error('Invalid body');
