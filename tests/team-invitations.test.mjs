@@ -7,7 +7,7 @@ import {onRequestGet,onRequestPost,onRequestDelete} from '../functions/api/team-
 
 async function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
- for(const name of ['001_workspace','005_identity','010_team_invitations'])sql.exec(readFileSync(new URL('../database/'+name+'.sql',import.meta.url),'utf8'));
+ for(const name of ['001_workspace','002_commercial','005_identity','010_team_invitations'])sql.exec(readFileSync(new URL('../database/'+name+'.sql',import.meta.url),'utf8'));
  sql.exec(`CREATE TABLE account_sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,revoked_at INTEGER,created_at INTEGER,expires_at INTEGER);
  CREATE TABLE account_restrictions(account_id TEXT,kind TEXT,starts_at INTEGER,ends_at INTEGER,revoked_at INTEGER);
  INSERT INTO accounts(id,email) VALUES ('alice','alice@example.test'),('bob','bob@example.test'),('carol','carol@example.test');
@@ -17,9 +17,9 @@ async function fixture(t){
  const tokens={alice:'a'.repeat(64),bob:'b'.repeat(64),carol:'c'.repeat(64)},now=Math.floor(Date.now()/1000);
  for(const [account,token] of Object.entries(tokens))sql.prepare('INSERT INTO account_sessions VALUES (?,?,NULL,?,?)').run(await sessionHash(token),account,now-60,now+3600);
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({success:true,results:sql.prepare(query).all(...args)}),run:async()=>({meta:{changes:Number(sql.prepare(query).run(...args).changes)}})};}};}};
- async function call(account,params={},method='GET',body,origin='https://example.com'){
+ async function call(account,params={},method='GET',body,origin='https://example.com',config={}){
   const request=new Request('https://example.com/api/team-invitations?'+new URLSearchParams(params),{method,headers:{Cookie:'__Host-bc_session='+tokens[account],Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
-  return ({GET:onRequestGet,POST:onRequestPost,DELETE:onRequestDelete})[method]({request,env:{DB,CUSTOMER_AUTH_ENABLED:'true'}});
+  return ({GET:onRequestGet,POST:onRequestPost,DELETE:onRequestDelete})[method]({request,env:{DB,CUSTOMER_AUTH_ENABLED:'true',...config}});
  }
  async function invite(email='bob@example.test'){const response=await call('alice',{action:'invite',workspace:'a'},'POST',{email});assert.equal(response.status,201);return (await response.json()).id;}
  return {sql,call,invite,now};
@@ -57,4 +57,50 @@ test('an invitation cannot be accepted after its issuer loses ownership',async t
  const {call,invite,sql}=await fixture(t);const id=await invite();
  sql.prepare("UPDATE memberships SET role='admin' WHERE workspace_id='a' AND account_id='alice'").run();
  assert.equal((await call('bob',{action:'accept',id},'POST')).status,409);
+});
+
+const planGate={CUSTOMER_TEAM_PLAN_REQUIRED:'true'};
+const send=(call,email='bob@example.test',workspace='a')=>call('alice',{action:'invite',workspace},'POST',{email},'https://example.com',planGate);
+const accept=(call,id)=>call('bob',{action:'accept',id},'POST',undefined,'https://example.com',planGate);
+const bill=(sql,plan,status,end,workspace='a')=>sql.prepare("INSERT INTO billing_accounts(workspace_id,plan_key,status,period_end) VALUES(?,?,?,?) ON CONFLICT(workspace_id) DO UPDATE SET plan_key=excluded.plan_key,status=excluded.status,period_end=excluded.period_end").run(workspace,plan,status,end);
+test('team plan gate denies free, professional, expired or unsupported plans without creating records',async t=>{
+ const {call,sql,now}=await fixture(t);
+ assert.equal((await send(call)).status,409);
+ for(const [plan,status,end] of [['free','active',now+3600],['professional','active',now+3600],['business','active',now-1],['business_plus','past_due',now+3600],['enterprise','active',now+3600],['unknown','active',now+3600]]){
+  bill(sql,plan,status,end);
+  assert.equal((await send(call)).status,409);
+ }
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM team_invitations').get().n,0);
+});
+test('eligible paid team plan permits invitation and acceptance but owner authority is still required',async t=>{
+ const {call,sql,now}=await fixture(t);
+ bill(sql,'business','active',now+3600);
+ bill(sql,'business_plus','active',now+3600,'b');
+ assert.equal((await send(call,'carol@example.test','b')).status,409);
+ const response=await send(call);assert.equal(response.status,201);
+ const {id}=await response.json();
+ assert.equal((await accept(call,id)).status,200);
+ assert.equal(sql.prepare("SELECT role FROM memberships WHERE workspace_id='a' AND account_id='bob'").get().role,'member');
+});
+test('plan downgrade blocks outstanding invitation acceptance; cancellation remains available',async t=>{
+ const {call,sql,now}=await fixture(t);
+ bill(sql,'business_plus','active',now+3600);
+ const response=await send(call);assert.equal(response.status,201);const {id}=await response.json();
+ bill(sql,'professional','active',now+3600);
+ assert.equal((await accept(call,id)).status,409);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM memberships WHERE workspace_id='a' AND account_id='bob'").get().n,0);
+ const cancel=await call('alice',{id,workspace:'a'},'DELETE',undefined,'https://example.com',planGate);assert.equal(cancel.status,200);
+});
+test('paid cooldown prevents invite and acceptance even with eligible workspace billing',async t=>{
+ const {call,sql,now}=await fixture(t);
+ bill(sql,'business','active',now+3600);
+ sql.prepare("INSERT INTO account_restrictions VALUES ('alice','paid_cooldown',?,?,NULL)").run(now-1,now+3600);
+ assert.equal((await send(call)).status,409);
+ sql.exec("DELETE FROM account_restrictions");
+ const response=await send(call);assert.equal(response.status,201);const {id}=await response.json();
+ sql.prepare("INSERT INTO account_restrictions VALUES ('bob','paid_cooldown',?,?,NULL)").run(now-1,now+3600);
+ assert.equal((await accept(call,id)).status,409);
+ sql.exec("DELETE FROM account_restrictions");
+ sql.prepare("INSERT INTO account_restrictions VALUES ('alice','permanent',?,NULL,NULL)").run(now-1);
+ assert.equal((await accept(call,id)).status,409);
 });
