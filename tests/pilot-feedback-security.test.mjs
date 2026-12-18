@@ -18,15 +18,15 @@ async function setup(t){
  sql.exec(readFileSync(new URL('../database/031_pilot_feedback.sql',import.meta.url),'utf8'));
  const now=Math.floor(Date.now()/1000);
  for(const [id,token] of Object.entries(tokens))sql.prepare('INSERT INTO account_sessions VALUES(?,?,?,?,NULL)').run(await sessionHash(token),id,now-10,now+600);
- let removeOnDelete=false;
+ let removeOnDelete=false,removeOnRead=false;
  const DB={prepare(query){return {bind(...args){return {
- first:async()=>sql.prepare(query).get(...args),
+ first:async()=>{if(removeOnRead&&query.startsWith('SELECT')&&query.includes('pilot_feedback'))sql.exec("DELETE FROM memberships WHERE account_id='a' AND workspace_id='wa'");return sql.prepare(query).get(...args);},
  all:async()=>({success:true,results:sql.prepare(query).all(...args)}),
  run:async()=>{if(removeOnDelete&&query.startsWith('DELETE FROM pilot_feedback'))sql.exec("DELETE FROM memberships WHERE account_id='a' AND workspace_id='wa'");return {success:true,meta:{changes:Number(sql.prepare(query).run(...args).changes)}};}
  };}};}};
  const env={DB,CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',PILOT_FEEDBACK_ENABLED:'true',PILOT_FEEDBACK_ADMIN_ACCOUNTS:'["b"]'};
  const call=(id,query,body,patch={},site=origin)=>{const headers={};if(tokens[id])headers.Cookie='__Host-bc_session='+tokens[id];if(body!==undefined){headers.Origin=site;headers['Content-Type']='application/json';}return (body===undefined?get:post)({env:{...env,...patch},request:new Request(origin+'/api/pilot-feedback?'+query,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)})});};
- return {call,sql,revokeAtDelete:()=>{removeOnDelete=true;}};
+ return {call,sql,revokeAtDelete:()=>{removeOnDelete=true;},revokeAtRead:()=>{removeOnRead=true;}};
 }
 test('pilot feedback is voluntary, isolated, editable and removable',async t=>{
  const {call}=await setup(t);
@@ -84,4 +84,18 @@ test('aggregate updates reflect one response per workspace and cascade deletion'
  d=await aggregate();assert.equal(d.summary.responses,1);assert.equal(d.summary.average_ease,2);
  assert.equal((await (await call('b','workspace=wb',{action:'clear'})).json()).cleared,true);
  d=await aggregate();assert.equal(d.summary.responses,0);assert.equal(d.summary.average_ease,null);assert.deepEqual(d.blockers,[]);
+});
+
+test('feedback read rechecks owner membership in the same query as the private response',async t=>{
+ const {call,sql,revokeAtRead}=await setup(t);
+ assert.equal((await (await call('a','workspace=wa')).json()).feedback,null);
+ assert.equal((await call('a','workspace=wa',valid)).status,200);
+ const before=await (await call('a','workspace=wa')).json();
+ assert.equal(before.feedback.ease,4);
+ assert.equal(Object.hasOwn(before.feedback,'feedback_workspace'),false);
+ revokeAtRead();
+ const result=await call('a','workspace=wa');
+ assert.equal(result.status,403);
+ assert.deepEqual(await result.json(),{error:'Forbidden.'});
+ assert.equal(sql.prepare('SELECT COUNT(*) n FROM pilot_feedback').get().n,1);
 });
