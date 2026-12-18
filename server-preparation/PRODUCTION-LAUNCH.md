@@ -26,6 +26,10 @@ Test registration, verified email, repeat login, account recovery through the id
 
 Keep CUSTOMER_AI_ENABLED disabled until the identity and AI bindings work and CUSTOMER_AI_POLICY contains approved per-plan limits, request rate limits, estimated request costs and the global spending ceiling. Verify failed authentication cannot call the provider. Remove the shared TEST_PASSWORD prototype access from commercial production. Do not promise unlimited usage or activate overage charges.
 
+## Paid team feature gate (provisional)
+ 
+`CUSTOMER_TEAM_PLAN_REQUIRED=true` enables atomic server-side plan checks for creating and accepting team invitations. Until plan assignments are approved, leave it unset in the invitation-only pilot; do not treat an unset flag as commercial entitlement enforcement. The existing proposed feature map permits the Business and Business Plus plans only. Enterprise has no implicit grant. The billing record must be active and paid through a future date; active permanent restrictions or paid cooldowns deny paid invitation operations. Owner authorization and plan checks are part of the same SQL write, so a downgrade blocks acceptance of an outstanding invitation. Owners can still inspect and cancel invitations and manage existing access. This gate does not remove existing memberships, enforce team seats, or restrict all team features after downgrade. Complete those policies and UI messaging before enabling commercial registration. Test the flag in isolated staging with synthetic billing records, not real transactions, before production activation.
+
 ## Website leads and appointments
 
 Keep WEBSITE_LEADS_ENABLED and WEBSITE_BOOKING_ENABLED disabled until migrations 013–015 and private owner controls work on D1. Test public publishing, required consent, request rate limits, conflicting appointment slots, tenant boundaries and manual contact history.
