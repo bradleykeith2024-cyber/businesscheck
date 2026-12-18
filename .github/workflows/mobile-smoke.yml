@@ -1,0 +1,24 @@
+name: Mobile browser smoke tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  mobile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned browser test package
+        run: npm install --no-save --package-lock=false --ignore-scripts --no-audit --no-fund playwright@1.56.1
+      - name: Install Chromium test browser
+        run: npx playwright install --with-deps chromium
+      - name: Build public site
+        run: npm run build
+      - name: Test phone portrait and landscape layouts with fictional API responses
+        run: node tests/mobile-smoke.mjs
