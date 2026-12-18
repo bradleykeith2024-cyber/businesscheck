@@ -1,3 +1,4 @@
+import {configuredTeamSeatLimits} from '../../server-preparation/seat-limits.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {restrictionStatus} from '../../server-preparation/restrictions.js';
 import {resolveEntitlement} from '../../server-preparation/entitlements.js';
@@ -14,15 +15,17 @@ export async function onRequestGet({request,env}){
   if(!workspace||workspace.length>128)return reply({error:'Invalid workspace.'},400);
   const membership=await env.DB.prepare("SELECT role FROM memberships WHERE workspace_id=? AND account_id=? AND role='owner'").bind(workspace,account).first();
   if(membership?.role!=='owner')return reply({error:'Not found.'},404);
-  const period=new Date(now*1000).toISOString().slice(0,7);
+  const utc=new Date(now*1000),period=utc.toISOString().slice(0,7);
+  const usageResetAt=Math.floor(Date.UTC(utc.getUTCFullYear(),utc.getUTCMonth()+1,1)/1000);
   const guard="EXISTS(SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role='owner')";
-  const [billing,usage,restrictions,seatCount]=await env.DB.batch([
+  const [billing,usage,restrictions,seatCount,pendingCount]=await env.DB.batch([
    env.DB.prepare("SELECT plan_key,status,period_end FROM billing_accounts WHERE workspace_id=? AND "+guard).bind(workspace,workspace,account),
    env.DB.prepare("SELECT ai_requests,search_requests FROM usage_periods WHERE workspace_id=? AND period_key=? AND "+guard).bind(workspace,period,workspace,account),
    env.DB.prepare("SELECT kind,starts_at,ends_at,revoked_at FROM account_restrictions WHERE account_id=?").bind(account),
-   env.DB.prepare("SELECT COUNT(*) AS total FROM memberships WHERE workspace_id=? AND "+guard).bind(workspace,workspace,account)
+   env.DB.prepare("SELECT COUNT(*) AS total FROM memberships WHERE workspace_id=? AND "+guard).bind(workspace,workspace,account),
+   env.DB.prepare("SELECT COUNT(*) AS total FROM team_invitations WHERE workspace_id=? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>? AND "+guard).bind(workspace,now,workspace,account)
   ]);
-  if(![billing,usage,restrictions,seatCount].every(r=>r.success&&Array.isArray(r.results)))throw Error('Membership query failed');
+  if(![billing,usage,restrictions,seatCount,pendingCount].every(r=>r.success&&Array.isArray(r.results)))throw Error('Membership query failed');
   const restriction=restrictionStatus(restrictions.results,now);
   if(restriction.blocked)return reply({error:'Unauthorized.'},401);
   if(!seatCount.results[0]?.total)return reply({error:'Not found.'},404);
@@ -35,6 +38,13 @@ export async function onRequestGet({request,env}){
   }catch{/* No invented allowances when policy is unavailable. */}
   const paid=record.status==='active'&&Number.isSafeInteger(record.period_end)&&record.period_end>now&&!restriction.paidBlocked;
   const effectivePlan=paid&&planKeys.includes(record.plan_key)?record.plan_key:'free';
-  return reply({plan:effectivePlan,billingStatus:['active','free','cancelled','past_due'].includes(record.status)?record.status:'review_required',paidThrough:paid?record.period_end:null,teamSeats:seatCount.results[0].total,period,usage:{ai:used.ai_requests,search:used.search_requests},allowances:entitlement?.allowed&&entitlement.plan===effectivePlan?{ai:entitlement.ai,search:entitlement.search}:null,paidRestricted:restriction.paidBlocked,checkoutAvailable:false,portalAvailable:false,tipsAvailable:false});
+  const teamSeats=seatCount.results[0].total,pending=pendingCount.results[0]?.total;
+  if(!Number.isSafeInteger(teamSeats)||teamSeats<1||!Number.isSafeInteger(pending)||pending<0)throw Error('Invalid team counts');
+  const enforced=env.CUSTOMER_TEAM_PLAN_REQUIRED==='true',limits=enforced?configuredTeamSeatLimits(env.CUSTOMER_TEAM_SEAT_LIMITS):null;
+  const limit=limits&&Object.hasOwn(limits,effectivePlan)?limits[effectivePlan]:null;
+  const teamCapacity={pending,limit,remaining:limit===null?null:Math.max(0,limit-teamSeats-pending),state:!enforced?'not_enforced':!limits?'unconfigured':limit===null?'plan_not_eligible':'limited'};
+  const allowances=entitlement?.allowed&&entitlement.plan===effectivePlan?{ai:entitlement.ai,search:entitlement.search}:null;
+  const remaining=allowances?{ai:Math.max(0,allowances.ai-used.ai_requests),search:Math.max(0,allowances.search-used.search_requests)}:null;
+  return reply({plan:effectivePlan,billingStatus:['active','free','cancelled','past_due'].includes(record.status)?record.status:'review_required',paidThrough:paid?record.period_end:null,teamSeats,teamCapacity,period,usageResetAt,aiServiceEnabled:env.CUSTOMER_AI_ENABLED==='true',usage:{ai:used.ai_requests,search:used.search_requests},allowances,remaining,paidRestricted:restriction.paidBlocked,checkoutAvailable:false,portalAvailable:false,tipsAvailable:false});
  }catch{return reply({error:'Membership service unavailable.'},503);}
 }
