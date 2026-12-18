@@ -98,3 +98,26 @@ See PRODUCTION-LAUNCH.md and PAYMENT-STAGING-RUNBOOK.md for technical requiremen
 - Verified privacy export and review-only deletion request cancellation. This does not establish production backup or deletion readiness.
 - Added responsive workspace, calendar and membership changes and three local regression checks. Actual phone viewport visual verification remains pending.
 - External account invitations, live payments, paid AI and automated outreach remain gated. Use synthetic records for further tests.
+
+## Latest deployment and regression evidence — December 18, 2026
+
+- GitHub commit `31271d5ff0893b08f598ed328d1bd1bc6bc7a0a1`: both AI endpoint tests and database regression workflows succeeded (runs 50354103999 and 50354103655).
+- The staging Pages dashboard reported the same commit as its current deployed main revision. The staging feedback page, opened without an authenticated session, requested customer sign-in. The custom-domain account page at https://businesscheckai.com/account stated that customer accounts are not currently available.
+- The feedback read authorization regression reproduced a stale-owner read against the previous implementation and passed against the patched implementation, alongside the four other targeted feedback tests. Live authenticated ownership-race testing was not performed.
+- No new participant was invited, real data was entered, or money was collected. The above checks are not evidence of full production readiness.
+
+## Mobile acceptance checklist (pending visual verification)
+
+Use the staging hostname only with an existing controlled tester account and fictional data. Record the commit, device/browser, viewport, date, outcome and any reproducible issue without including personal information or session credentials. At minimum check a narrow 360px viewport and a typical 390px viewport, plus landscape rotation and one actual handset before approving the pilot.
+
+| Surface | Required behavior |
+| --- | --- |
+| Welcome and public preview | Main action is visible, navigation works, preview safety notice is readable, no unintended horizontal page scrolling. |
+| Sign-in | Sign-in button and error messages are readable; successful sign-in and logout return to expected pages. |
+| Workspace and onboarding | Workspace selection and profile save work; form labels, errors and save actions remain visible with the keyboard open. |
+| Customers and quotes | Add a fictional customer and sample quote, reload, then verify persistence; no clipped action buttons or accidental submissions. |
+| Jobs and calendar | Open a sample job, change its status, verify persistence, and navigate calendar without overlapping controls. |
+| Membership and feedback | Controls remain readable; unavailable features are labeled, voluntary feedback requires consent, and no private records appear before sign-in. |
+| Accessibility | Keyboard focus is visible on desktop; zoom/text enlargement does not obscure essential controls, and touch targets are usable. |
+
+Fail the mobile gate for blocked navigation, off-screen essential actions, unsaved changes, exposure of private data or misleading success states. Do not enable public registration, payments, automated messages or paid AI solely because mobile checks pass.
