@@ -1,0 +1,45 @@
+name: Remote recovery readiness (read only)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: businesscheck-remote-recovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node --test tests/recovery-remote-preflight.test.mjs
+  preflight:
+    needs: verify
+    # Configure this separate environment with main-only deployment and owner review
+    # before providing any short-lived D1 Read credential. Never reuse staging secrets.
+    environment: recovery-d1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned Wrangler before exposing credentials
+        run: npm install --prefix "$RUNNER_TEMP/recovery-wrangler" --no-audit --no-fund wrangler@4.173.1
+      - name: Read-only identity and empty-schema checks
+        env:
+          RECOVERY_SOURCE_ID: ${{ secrets.RECOVERY_SOURCE_ID }}
+          RECOVERY_TARGET_ID: ${{ secrets.RECOVERY_TARGET_ID }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.RECOVERY_CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.RECOVERY_CF_READ_TOKEN }}
+          WRANGLER_BIN: ${{ runner.temp }}/recovery-wrangler/node_modules/.bin/wrangler
+        run: node scripts/recovery-remote-preflight.mjs
