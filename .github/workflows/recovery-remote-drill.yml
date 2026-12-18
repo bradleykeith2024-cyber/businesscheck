@@ -1,0 +1,113 @@
+name: Isolated remote recovery drill (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Verify locally, or execute an explicitly approved fictional-only remote drill
+        type: choice
+        required: true
+        default: verify-only
+        options:
+          - verify-only
+          - execute-fictional-drill
+      confirmation:
+        description: For remote write only, enter BUSINESSCHECK_FIXTURE_DRILL_ONLY
+        type: string
+        required: false
+        default: ''
+      expected_commit:
+        description: For remote write only, enter the full reviewed main commit SHA
+        type: string
+        required: false
+        default: ''
+      bindings_verified:
+        description: For remote write only, attest BOTH dedicated databases are empty and unbound after fresh review
+        type: boolean
+        required: true
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: businesscheck-remote-recovery
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Reject incomplete write authorization, changed commit, and rerun attempts
+        env:
+          MODE: ${{ inputs.mode }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          BINDINGS_VERIFIED: ${{ inputs.bindings_verified }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$MODE" = verify-only ]; then
+            echo "Local verification only; no cloud credentials supplied."
+          elif [ "$MODE" = execute-fictional-drill ] &&
+               [ "$CONFIRMATION" = BUSINESSCHECK_FIXTURE_DRILL_ONLY ] &&
+               [ "$EXPECTED_COMMIT" = "$GITHUB_SHA" ] &&
+               [ "$BINDINGS_VERIFIED" = true ] &&
+               [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
+            echo "Explicit write dispatch validated; protected owner review is still required."
+          else
+            echo "Incomplete isolated-write authorization or unsafe rerun; stop." >&2
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Verify the offline recovery guards and adapter
+        run: node --test tests/recovery-remote-preflight.test.mjs tests/recovery-remote-drill-core.test.mjs tests/recovery-remote-drill-adapter.test.mjs
+      - name: Install pinned local Wrangler with no provider credentials
+        run: npm install --prefix "$RUNNER_TEMP/recovery-wrangler" --no-audit --no-fund wrangler@4.173.1
+      - name: Rehearse the exact fictional SQL against isolated local D1
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/recovery-wrangler
+        run: node tests/d1-backup-recovery.mjs
+  remote-drill:
+    needs: verify
+    if: >-
+      needs.verify.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'execute-fictional-drill' &&
+      inputs.confirmation == 'BUSINESSCHECK_FIXTURE_DRILL_ONLY' &&
+      inputs.expected_commit == github.sha &&
+      inputs.bindings_verified == true
+    environment: recovery-d1-write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - name: Install pinned Wrangler before exposing environment credentials
+        run: npm install --prefix "$RUNNER_TEMP/recovery-wrangler" --no-audit --no-fund wrangler@4.173.1
+      - name: Check exact reviewed checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Execute approved fictional-only isolated recovery drill
+        env:
+          RECOVERY_SOURCE_ID: ${{ secrets.RECOVERY_WRITE_SOURCE_ID }}
+          RECOVERY_TARGET_ID: ${{ secrets.RECOVERY_WRITE_TARGET_ID }}
+          RECOVERY_CF_ACCOUNT_ID: ${{ secrets.RECOVERY_WRITE_CF_ACCOUNT_ID }}
+          RECOVERY_CF_WRITE_TOKEN: ${{ secrets.RECOVERY_WRITE_CF_TOKEN }}
+          WRANGLER_BIN: ${{ runner.temp }}/recovery-wrangler/node_modules/.bin/wrangler
+          RECOVERY_WRITE_APPROVED: ${{ inputs.confirmation }}
+          RECOVERY_BINDINGS_VERIFIED: SOURCE_AND_TARGET_UNBOUND
+        run: node scripts/recovery-remote-drill-adapter.mjs --execute-fictional-drill
