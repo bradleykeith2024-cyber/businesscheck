@@ -121,3 +121,9 @@ Use the staging hostname only with an existing controlled tester account and fic
 | Accessibility | Keyboard focus is visible on desktop; zoom/text enlargement does not obscure essential controls, and touch targets are usable. |
 
 Fail the mobile gate for blocked navigation, off-screen essential actions, unsaved changes, exposure of private data or misleading success states. Do not enable public registration, payments, automated messages or paid AI solely because mobile checks pass.
+
+### Automated mobile smoke evidence — December 18, 2026
+
+- Commit `df8c6cf387c592b305e5df69644d2b52f41ae90d`: [mobile workflow run 50357829386](https://github.com/bradleykeith2024-cyber/businesscheck/actions/runs/50357829386) passed after pinning the runner to Ubuntu 24.04 for Playwright 1.56.1 compatibility. AI endpoint workflow 50357829251 also passed.
+- Headless Chromium passed 360×800 and 390×844 portrait and 844×390 landscape, including welcome navigation, unauthenticated account/membership/feedback gating, page-width checks and a fictional owner's consent-required feedback submission.
+- The test uses a local site build and intercepted fictional API responses; no real account, payment, provider call or customer data was used. It does not complete physical handset, authenticated staging, keyboard, full customer/job/calendar workflow or accessibility acceptance. Keep the pilot gate pending until those checks and remaining launch requirements are satisfied.
