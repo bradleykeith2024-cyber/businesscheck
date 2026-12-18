@@ -6,6 +6,19 @@ const groups=[
  ['team','Team and invitations'],['billing','Membership, payments and usage']
 ];
 const documents=['profile','preferences','drafts','customers','campaigns','performance','training','jobs','estimates','contracts','insights','content','chats'];
+// A malformed 2xx response must never be reported as a successful privacy operation.
+const validPending=p=>p!==null&&typeof p==='object'&&!Array.isArray(p)&&
+ typeof p.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(p.id)&&Number.isSafeInteger(p.requested_at)&&p.requested_at>=0;
+class UnverifiedPrivacyResponse extends Error {}
+export function verifiedPrivacyState(action,result){
+ if(result===null||typeof result!=='object'||Array.isArray(result)||!Object.hasOwn(result,'pending'))throw new UnverifiedPrivacyResponse('Missing privacy state');
+ const pending=result.pending;
+ if(action==='status'&&(pending===null||validPending(pending)))return pending;
+ if(action==='request_deletion'&&validPending(pending)&&result.deletionPerformed===false)return pending;
+ if(action==='cancel_deletion'&&pending===null&&result.cancelled===true)return null;
+ throw new UnverifiedPrivacyResponse('Unverified privacy state');
+}
+
 export async function mountPrivacyControls(root,workspace){
  const description=document.createElement('p');
  description.textContent='Download records from this cloud workspace. Exports can contain confidential business and customer information; store them securely. Browser-only records, login credentials, internal records and external provider data are not included.';
@@ -40,7 +53,7 @@ export async function mountPrivacyControls(root,workspace){
  try{
   const state=await customerRequest(path);
   if(!root.isConnected)return;
-  pending=state.pending??null;ready=true;
+  pending=verifiedPrivacyState('status',state);ready=true;
   setStatus(pending?'A deletion request is pending review. No data has been deleted.':'Data controls ready.');
  }catch{
   setStatus('Workspace data controls are unavailable.');update();return;
@@ -60,10 +73,11 @@ export async function mountPrivacyControls(root,workspace){
     root.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
     setStatus('Export downloaded. Keep it private.');
    }else{
-    pending=result.pending??null;confirmation.value='';
+    pending=verifiedPrivacyState(action,result);confirmation.value='';
     setStatus(pending?'Deletion request submitted for manual review. No data has been deleted.':'Pending deletion request cancelled.');
    }
   }catch(error){
+   if(error instanceof UnverifiedPrivacyResponse){ready=false;setStatus('Unable to verify the deletion request status. Reload this workspace before retrying.');return;}
    setStatus(error.status===413?'That section is too large. Download individual saved records or contact support.':error.status===429?'Too many requests. Try again later.':error.status===409?'Request changed. Reload this workspace before retrying.':'Unable to complete the request. Try again.');
   }finally{busy=false;if(root.isConnected)update();}
  }
