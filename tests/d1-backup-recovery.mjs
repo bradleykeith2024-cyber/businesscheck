@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {onRequestGet as session} from '../functions/api/session.js';
 import {onRequestGet as documents} from '../functions/api/documents.js';
+import {onRequestGet as feedback} from '../functions/api/pilot-feedback.js';
 
 const install=process.env.D1_TOOL_ROOT;
 assert.ok(install&&isAbsolute(install),'Provide the pinned local Wrangler installation');
@@ -72,6 +73,10 @@ try{
   ['INSERT INTO workspace_documents(workspace_id,document_key,payload,revision) VALUES (?,?,?,?)',['wa','customers','[{"name":"Fictional client A"}]',3]],
   ['INSERT INTO workspace_documents(workspace_id,document_key,payload,revision) VALUES (?,?,?,?)',['wb','customers','[{"name":"Fictional client B"}]',2]],
   ['INSERT INTO scheduled_jobs(id,workspace_id,title,scheduled_date,assigned_account_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?)',['job','wa','Fictional service','2030-01-01','a',now,now]],
+  ['INSERT INTO pilot_feedback(workspace_id,profile_completed,customer_test_completed,quote_test_completed,job_test_completed,ease,return_intent,payment_interest,blocker,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',['wa',1,1,1,0,4,'yes','maybe','jobs',now]],
+  ['INSERT INTO pilot_feedback(workspace_id,profile_completed,customer_test_completed,quote_test_completed,job_test_completed,ease,return_intent,payment_interest,blocker,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',['wb',1,0,0,0,2,'maybe','not_answered','navigation',now]],
+  ['INSERT INTO workspace_deletion_requests(id,workspace_id,requested_by,requested_at,cancelled_at) VALUES (?,?,?,?,?)',['fictional-cancelled','wa','a',now-20,now-10]],
+  ['INSERT INTO workspace_deletion_requests(id,workspace_id,requested_by,requested_at) VALUES (?,?,?,?)',['fictional-pending','wa','a',now]],
   ['INSERT INTO payment_ledger(provider_payment_id,workspace_id,purpose,currency,gross_minor,status,received_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',['fictional-payment','wa','subscription','usd',1000,'succeeded','2030-01-01','2030-01-01']],
   ['INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)',[await sessionHash(token),'a',now+3600,now]],
   ['INSERT INTO account_sessions(token_hash,account_id,expires_at,created_at) VALUES (?,?,?,?)',[await sessionHash(token2),'b',now+3600,now]],
@@ -101,6 +106,20 @@ try{
  assert.equal(doc.revision,3);
  assert.deepEqual(doc.payload,[{name:'Fictional client A'}]);
  assert.equal((await documents(request(DB,docPath,token2))).status,404);
+ // New privacy-sensitive pilot records must survive recovery and remain isolated.
+ const feedbackRequest=(workspace,t)=>{const ctx=request(DB,'/api/pilot-feedback?workspace='+workspace,t);return {...ctx,env:{...ctx.env,CUSTOMER_PILOT_ENABLED:'true',PILOT_FEEDBACK_ENABLED:'true'}};};
+ const ownFeedback=await feedback(feedbackRequest('wa',token));
+ assert.equal(ownFeedback.status,200);
+ assert.equal((await ownFeedback.json()).feedback.ease,4);
+ assert.equal((await feedback(feedbackRequest('wa',token2))).status,403);
+ const otherFeedback=await feedback(feedbackRequest('wb',token2));
+ assert.equal(otherFeedback.status,200);
+ assert.equal((await otherFeedback.json()).feedback.ease,2);
+ const history=await rows(DB,'SELECT id,cancelled_at FROM workspace_deletion_requests WHERE workspace_id=? ORDER BY requested_at','wa');
+ assert.deepEqual(history,[{id:'fictional-cancelled',cancelled_at:now-10},{id:'fictional-pending',cancelled_at:null}]);
+ // The restored partial UNIQUE index still prevents a second pending deletion request.
+ await assert.rejects(async()=>DB.prepare('INSERT INTO workspace_deletion_requests(id,workspace_id,requested_by,requested_at) VALUES (?,?,?,?)').bind('fictional-duplicate','wa','a',now).run(),/UNIQUE constraint failed/i);
+ assert.equal((await rows(DB,'SELECT COUNT(*) AS n FROM workspace_deletion_requests WHERE workspace_id=?','wa'))[0].n,2);
  // Recovery must invalidate ALL pre-restore login transactions and sessions before reopening.
  await DB.batch([DB.prepare('UPDATE account_sessions SET revoked_at=? WHERE revoked_at IS NULL').bind(now),
   DB.prepare('DELETE FROM oidc_login_state')]);
@@ -113,7 +132,7 @@ try{
  DB=await connect(restored);
  assert.deepEqual((await rows(DB,'SELECT name FROM d1_migrations ORDER BY id')).map(r=>r.name),files);
  assert.equal((await rows(DB,'SELECT COUNT(*) AS n FROM workspace_documents'))[0].n,2);
- console.log('PASS: full logical backup, separate local D1 restore, schema/data/migration comparison, workspace isolation, preservation of records, session invalidation and repeat migration.');
+ console.log('PASS: full logical backup, separate local D1 restore, schema/data/migration comparison, workspace and feedback isolation, deletion-request history/constraints, preservation of records, session invalidation and repeat migration.');
 }finally{
  await close();
  rmSync(dir,{recursive:true,force:true});
