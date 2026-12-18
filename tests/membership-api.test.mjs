@@ -7,7 +7,7 @@ import {onRequestGet} from '../functions/api/membership.js';
 
 async function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
- for(const name of ['001_workspace','002_commercial','004_admin_review','008_sessions_rate'])sql.exec(readFileSync(new URL('../database/'+name+'.sql',import.meta.url),'utf8'));
+ for(const name of ['001_workspace','002_commercial','004_admin_review','005_identity','008_sessions_rate','010_team_invitations'])sql.exec(readFileSync(new URL('../database/'+name+'.sql',import.meta.url),'utf8'));
  const now=Math.floor(Date.now()/1000),period=new Date(now*1000).toISOString().slice(0,7);
  sql.exec("INSERT INTO accounts(id,email) VALUES('alice','alice@example.test'),('bob','bob@example.test'),('carol','carol@example.test'); INSERT INTO workspaces(id,name) VALUES('w1','A'),('w2','B'); INSERT INTO memberships VALUES('w1','alice','owner'),('w1','bob','member'),('w2','carol','owner');");
  const tokens={alice:'a'.repeat(64),bob:'b'.repeat(64),carol:'c'.repeat(64)};
@@ -43,4 +43,36 @@ test('permanent restrictions and disabled authentication deny membership access'
 });
 test('missing usage configuration never invents allowances and new business has zero recorded usage',async t=>{
  const {call}=await fixture(t);const d=await (await call('carol','w2',{CUSTOMER_AI_POLICY:'invalid'})).json();assert.equal(d.plan,'free');assert.deepEqual(d.usage,{ai:0,search:0});assert.equal(d.allowances,null);
+});
+
+test('owner sees recorded usage remaining, UTC reset and disabled AI status',async t=>{
+ const {call,now}=await fixture(t);const d=await (await call()).json(),utc=new Date(now*1000);
+ assert.deepEqual(d.remaining,{ai:43,search:8});
+ assert.equal(d.usageResetAt,Date.UTC(utc.getUTCFullYear(),utc.getUTCMonth()+1,1)/1000);
+ assert.equal(d.aiServiceEnabled,false);
+ assert.deepEqual(d.teamCapacity,{pending:0,limit:null,remaining:null,state:'not_enforced'});
+});
+test('seat summary uses the actual configured plan, includes owner and pending invitations only',async t=>{
+ const {call,sql,now}=await fixture(t);
+ sql.exec("UPDATE billing_accounts SET plan_key='business' WHERE workspace_id='w1'");
+ const row=sql.prepare("INSERT INTO team_invitations(id,workspace_id,email,invited_by,created_at,expires_at,revoked_at) VALUES(?,?,?,?,?,?,?)");
+ row.run('open','w1','test1@example.test','alice',now-60,now+3600,null);
+ row.run('expired','w1','test2@example.test','alice',now-60,now-1,null);
+ row.run('revoked','w1','test3@example.test','alice',now-60,now+3600,now-1);
+ row.run('other','w2','test4@example.test','carol',now-60,now+3600,null);
+ const config={CUSTOMER_TEAM_PLAN_REQUIRED:'true',CUSTOMER_TEAM_SEAT_LIMITS:'{"business":5,"business_plus":20}'};
+ const d=await (await call('alice','w1',config)).json();
+ assert.equal(d.teamSeats,2);assert.deepEqual(d.teamCapacity,{pending:1,limit:5,remaining:2,state:'limited'});
+ assert.ok(!JSON.stringify(d).includes('test1@example.test'));assert.ok(!JSON.stringify(d).includes('test4@example.test'));
+ assert.equal((await call('carol','w1',config)).status,404);
+ sql.exec("UPDATE billing_accounts SET plan_key='professional' WHERE workspace_id='w1'");
+ assert.deepEqual((await (await call('alice','w1',config)).json()).teamCapacity,{pending:1,limit:null,remaining:null,state:'plan_not_eligible'});
+});
+test('invalid seat configuration is explicit and over-cap remaining never becomes negative',async t=>{
+ const {call,sql}=await fixture(t);
+ sql.exec("UPDATE billing_accounts SET plan_key='business' WHERE workspace_id='w1'");
+ let d=await (await call('alice','w1',{CUSTOMER_TEAM_PLAN_REQUIRED:'true'})).json();
+ assert.deepEqual(d.teamCapacity,{pending:0,limit:null,remaining:null,state:'unconfigured'});
+ d=await (await call('alice','w1',{CUSTOMER_TEAM_PLAN_REQUIRED:'true',CUSTOMER_TEAM_SEAT_LIMITS:'{"business":1,"business_plus":2}'})).json();
+ assert.deepEqual(d.teamCapacity,{pending:0,limit:1,remaining:0,state:'limited'});
 });
