@@ -282,7 +282,7 @@ test('signed failed payment and cancellation notices preserve verified paid acce
   if(url.endsWith('/invoices/in_failed'))return Response.json(invoice);
   assert.ok(url.endsWith('/subscriptions/sub_purchase'));return Response.json(sub);
  });
- const event={id:'evt_failed',object:'event',created:now,livemode:false,type:'invoice.payment_failed',data:{object:{id:invoice.id}}};
+ const event={id:'evt_failed',object:'event',created:now-2,livemode:false,type:'invoice.payment_failed',data:{object:{id:invoice.id}}};
  const count=table=>sql.prepare('SELECT count(*) AS n FROM '+table).get().n;
  function retained(){const b=sql.prepare("SELECT plan_key,status,period_end FROM billing_accounts WHERE workspace_id='w1'").get();assert.equal(b.plan_key,'professional');assert.equal(b.status,'active');assert.equal(b.period_end,period);assert.equal(count('payment_ledger'),1);assert.equal(count('account_restrictions'),0);}
  assert.equal((await eventRequest(event,'invalid')).status,400);assert.equal(reads,0);
@@ -295,14 +295,15 @@ test('signed failed payment and cancellation notices preserve verified paid acce
  assert.equal((await eventRequest(event)).status,200);assert.equal(count('subscription_notices'),1);retained();
  const before=reads;assert.deepEqual(await (await eventRequest(event)).json(),{received:true,replayed:true});assert.equal(reads,before);
  sub.status='active';sub.cancel_at_period_end=true;
- const update={...event,id:'evt_schedule',type:'customer.subscription.updated',data:{object:{id:sub.id,cancel_at_period_end:true},previous_attributes:{cancel_at_period_end:false}}};
+ const update={...event,id:'evt_schedule',created:now-1,type:'customer.subscription.updated',data:{object:{id:sub.id,cancel_at_period_end:true},previous_attributes:{cancel_at_period_end:false}}};
+ assert.equal((await eventRequest({...update,id:'evt_stale_schedule',created:now-2})).status,503);assert.equal(count('subscription_notices'),1);retained();
  assert.equal((await eventRequest(update)).status,200);assert.equal(count('subscription_notices'),2);retained();
  sub.cancel_at_period_end=false;
- const reversed={...update,id:'evt_reverse',data:{object:{id:sub.id,cancel_at_period_end:false},previous_attributes:{cancel_at_period_end:true}}};
+ const reversed={...update,id:'evt_reverse',created:now,data:{object:{id:sub.id,cancel_at_period_end:false},previous_attributes:{cancel_at_period_end:true}}};
  assert.equal((await eventRequest(reversed)).status,200);assert.equal(count('subscription_notices'),3);retained();
  assert.deepEqual(sql.prepare('SELECT kind FROM subscription_notices ORDER BY rowid').all().map(r=>r.kind),['payment_failed','cancel_scheduled','cancel_reversed']);
  sub.status='canceled';sub.ended_at=now;
- const deletion={...event,id:'evt_early_delete',type:'customer.subscription.deleted',data:{object:{id:sub.id}}};
+ const deletion={...event,id:'evt_early_delete',created:now,type:'customer.subscription.deleted',data:{object:{id:sub.id}}};
  assert.equal((await eventRequest(deletion)).status,503);assert.equal(count('subscription_notices'),3);retained();
 });
 test('signed approved satisfaction refund reconciles exactly once without revoking the first customer session',async t=>{
