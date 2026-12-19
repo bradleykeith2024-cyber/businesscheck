@@ -11,8 +11,10 @@ class StripeRequestError extends Error{
 export function createStripeSandbox({secret,enabled,origin,fetcher=fetch}){
  if(enabled!==true||typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)||typeof fetcher!=='function')throw Error('Stripe sandbox unavailable');
  const returnUrl=sandboxReturnUrl(origin);
+ // Do not follow redirects carrying Stripe credentials. Use manual mode for
+ // Cloudflare compatibility dates before 2026-12-22; non-2xx is rejected below.
  async function request(path,body,key){
-  const response=await fetcher(root+path,{method:body?'POST':'GET',redirect:'error',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil',...(body?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},...(body?{body:body.toString()}:{}),signal:AbortSignal.timeout(10000)});
+  const response=await fetcher(root+path,{method:body?'POST':'GET',redirect:'manual',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil',...(body?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},...(body?{body:body.toString()}:{}),signal:AbortSignal.timeout(10000)});
   if(!response.ok)throw new StripeRequestError(response.status);
   const data=await response.json();
   if(data.livemode!==false)throw Error('Unexpected Stripe mode');

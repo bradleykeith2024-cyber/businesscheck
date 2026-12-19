@@ -5,7 +5,7 @@ const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_
 
 const configOk=secret=>typeof secret==='string'&&/^sk_test_[A-Za-z0-9_]+$/.test(secret);
 async function request(secret,fetcher,path,body,key){
- const r=await fetcher('https://api.stripe.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil',...(body?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},redirect:'error',signal:AbortSignal.timeout(10000),...(body?{body:body.toString()}:{})});
+ const r=await fetcher('https://api.stripe.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil',...(body?{'Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':key}:{})},redirect:'manual',signal:AbortSignal.timeout(10000),...(body?{body:body.toString()}:{})});
  if(!r.ok)throw Error('Stripe tip requires reconciliation');
  const data=await r.json();
  if(data.livemode!==false)throw Error('Unexpected Stripe mode');

@@ -10,7 +10,7 @@ export async function readStripeRenewal({event,secret,fetcher=fetch}){
  const invoiceId=event.data?.object?.id;
  if(!valid(invoiceId,'in_'))return null;
  async function get(path){
-  const r=await fetcher('https://api.stripe.com/v1/'+path,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'error',signal:AbortSignal.timeout(10000)});
+  const r=await fetcher('https://api.stripe.com/v1/'+path,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'manual',signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error('Stripe renewal requires reconciliation');
   return r.json();
  }

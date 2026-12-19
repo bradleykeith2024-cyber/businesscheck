@@ -8,7 +8,7 @@ export async function reconcileExpiredStripeSession({db,event,secret,now,fetcher
  if(!db||typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)||event?.livemode!==false||event.type!=='checkout.session.expired'||!valid(event.id,'evt_')||!Number.isSafeInteger(now))return {applied:false,reason:'invalid_event'};
  const sessionId=event.data?.object?.id;
  if(!valid(sessionId,'cs_test_'))return {applied:false,reason:'invalid_event'};
- const r=await fetcher('https://api.stripe.com/v1/checkout/sessions/'+sessionId,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'error',signal:AbortSignal.timeout(10000)});
+ const r=await fetcher('https://api.stripe.com/v1/checkout/sessions/'+sessionId,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'manual',signal:AbortSignal.timeout(10000)});
  if(!r.ok)throw Error('Session expiry requires reconciliation');
  const s=await r.json();
  if(s.id!==sessionId||s.object!=='checkout.session'||s.livemode!==false||s.status!=='expired'||s.payment_status!=='unpaid'||s.subscription!=null||s.payment_intent!=null||!Number.isSafeInteger(s.expires_at)||s.expires_at>now)return {applied:false,reason:'reconciliation_required'};

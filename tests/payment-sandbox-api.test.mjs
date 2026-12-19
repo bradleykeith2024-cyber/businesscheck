@@ -73,7 +73,7 @@ test('unauthorized requests, cross-origin posts and invalid bodies cannot create
 test('authenticated checkout reserves once, uses approved price and returns to staging',async t=>{
  const {call,sql}=await fixture(t);let calls=0;
  t.mock.method(globalThis,'fetch',async (url,options)=>{
-  calls++;
+  calls++;assert.equal(options.redirect,'manual');
   if(url.endsWith('/prices/price_test'))return Response.json({id:'price_test',object:'price',livemode:false,active:true,type:'recurring',currency:'usd',unit_amount:1500,recurring:{interval:'month',interval_count:1,usage_type:'licensed'},billing_scheme:'per_unit'});
   assert.ok(url.endsWith('/checkout/sessions'));const p=new URLSearchParams(options.body);
   assert.equal(p.get('line_items[0][price]'),'price_test');assert.equal(p.get('success_url'),origin+'/payment-sandbox.html');assert.equal(p.get('cancel_url'),origin+'/payment-sandbox.html');
@@ -98,6 +98,27 @@ test('read-only price failure records a failed attempt without calling checkout 
  assert.deepEqual(sql.prepare('SELECT state,provider_session_id FROM checkout_attempts').all().map(r=>({...r})),[{state:'failed',provider_session_id:null}]);assert.equal(posts,0);assert.equal(gets,1);
  reject=false;assert.equal((await call({body})).status,200);assert.equal(posts,1);assert.equal(gets,2);
  assert.deepEqual(sql.prepare('SELECT state FROM checkout_attempts ORDER BY state').all().map(r=>r.state),['failed','open']);assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+});
+test('Cloudflare-compatible Stripe transport rejects preflight redirects without sending a checkout POST',async t=>{
+ const {call,sql}=await fixture(t);let requests=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  requests++;assert.equal(options.redirect,'manual');assert.equal(options.method,'GET');assert.equal(new URL(url).origin,'https://api.stripe.com');
+  return new Response(null,{status:302,headers:{Location:'https://untrusted.example/redirect'}});
+ });
+ const r=await call({body:{workspace:'w1',action:'subscription',plan:'professional'}});
+ assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'Test checkout configuration unavailable.'});
+ assert.equal(requests,1);assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'failed');
+});
+test('Stripe checkout POST redirect remains uncertain and cannot be retried',async t=>{
+ const {call,sql}=await fixture(t);let gets=0,posts=0;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  assert.equal(options.redirect,'manual');assert.equal(new URL(url).origin,'https://api.stripe.com');
+  if(options.method==='GET'){gets++;return Response.json(approvedStripePrice);}
+  posts++;return new Response(null,{status:307,headers:{Location:'https://untrusted.example/redirect'}});
+ });
+ const body={workspace:'w1',action:'subscription',plan:'professional'};
+ assert.equal((await call({body})).status,503);assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
+ assert.equal((await call({body})).status,409);assert.equal(gets,1);assert.equal(posts,1);assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
 });
 test('a mismatched read-only test price is failed safely before Stripe session creation',async t=>{
  const {call,sql}=await fixture(t);let calls=0;

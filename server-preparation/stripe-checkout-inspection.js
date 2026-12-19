@@ -9,7 +9,7 @@ export async function inspectCheckout({db,kind,attemptId,secret,now,fetcher=fetc
  const base={kind,attemptId:a.id,workspace:a.workspace_id,localState:a.state,checkedAt:now,readOnly:true};
  if(!['creating','open','uncertain'].includes(a.state))return {...base,providerVerified:false,assessment:'not_unresolved'};
  if(typeof a.provider_session_id!=='string'||!/^cs_test_[A-Za-z0-9_]{1,190}$/.test(a.provider_session_id))return {...base,providerVerified:false,assessment:'manual_review_missing_session'};
- const r=await fetcher('https://api.stripe.com/v1/checkout/sessions/'+a.provider_session_id,{method:'GET',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'error',signal:AbortSignal.timeout(10000)});
+ const r=await fetcher('https://api.stripe.com/v1/checkout/sessions/'+a.provider_session_id,{method:'GET',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'manual',signal:AbortSignal.timeout(10000)});
  if(!r.ok)return {...base,providerVerified:false,assessment:'provider_unavailable'};
  const s=await r.json();
  const mode=kind==='subscription'?'subscription':'payment',key=kind==='subscription'?'checkout_id':'tip_id';
