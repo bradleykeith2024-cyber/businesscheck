@@ -10,7 +10,7 @@ export async function createStripeBillingPortal({db,account,workspace,now,secret
  const billing=await db.prepare("SELECT b.provider_customer_id FROM billing_accounts b JOIN memberships m ON m.workspace_id=b.workspace_id WHERE b.workspace_id=? AND m.account_id=? AND m.role='owner' AND NOT EXISTS(SELECT 1 FROM account_restrictions r WHERE r.account_id=m.account_id AND r.kind='permanent' AND r.revoked_at IS NULL AND r.starts_at<=?)").bind(workspace,account,now).first();
  if(!valid(billing?.provider_customer_id,'cus_'))return {allowed:false};
  async function request(path,body){
-  const r=await fetcher('https://api.stripe.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil',...(body?{'Content-Type':'application/x-www-form-urlencoded'}:{})},redirect:'error',signal:AbortSignal.timeout(10000),...(body?{body:body.toString()}:{})});
+  const r=await fetcher('https://api.stripe.com/v1/'+path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil',...(body?{'Content-Type':'application/x-www-form-urlencoded'}:{})},redirect:'manual',signal:AbortSignal.timeout(10000),...(body?{body:body.toString()}:{})});
   if(!r.ok)throw Error('Billing portal unavailable');
   const data=await r.json();
   if(data.livemode!==false)throw Error('Unexpected billing mode');

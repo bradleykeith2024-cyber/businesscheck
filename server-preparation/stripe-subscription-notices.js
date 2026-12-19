@@ -8,7 +8,7 @@ const types=['invoice.payment_failed','customer.subscription.updated','customer.
 export async function readStripeNotice({event,secret,db,fetcher=fetch}){
  if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)||event?.livemode!==false||!types.includes(event.type)||!valid(event.id,'evt_')||!Number.isSafeInteger(event.created))return null;
  async function get(path){
-  const r=await fetcher('https://api.stripe.com/v1/'+path,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'error',signal:AbortSignal.timeout(10000)});
+  const r=await fetcher('https://api.stripe.com/v1/'+path,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'manual',signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error('Stripe notice requires reconciliation');
   return r.json();
  }

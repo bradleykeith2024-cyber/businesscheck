@@ -8,7 +8,7 @@ function portalFixture({billing={provider_customer_id:'cus_test'},config=baseCon
  const calls=[];
  const db={prepare(sql){assert.match(sql,/m.role='owner'/);assert.match(sql,/kind='permanent'/);return {bind(...args){assert.deepEqual(args,['w1','a',now]);return {first:async()=>billing};}};}};
  const fetcher=async(url,options)=>{
-  calls.push(url);assert.equal(options.headers.Authorization,'Bearer '+secret);assert.equal(options.redirect,'error');
+  calls.push(url);assert.equal(options.headers.Authorization,'Bearer '+secret);assert.equal(options.redirect,'manual');
   if(url.endsWith('/configurations/bpc_test'))return Response.json(config);
   assert.ok(url.endsWith('/billing_portal/sessions'));const p=new URLSearchParams(options.body);
   assert.equal(p.get('customer'),'cus_test');assert.equal(p.get('configuration'),'bpc_test');assert.equal(p.get('return_url'),returnUrl);

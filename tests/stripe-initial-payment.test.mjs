@@ -16,7 +16,7 @@ function fixture(){
  '/v1/charges/ch_1':{id:'ch_1',object:'charge',livemode:false,payment_intent:'pi_1',customer:'cus_1',currency:'usd',amount:1500,amount_captured:1500,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,payment_method_details:{type:'card'}}
  };
  const fetcher=async(url,options)=>{
-  const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(options.headers.Authorization,'Bearer '+secret);assert.equal(options.headers['Stripe-Version'],'2025-08-27.basil');assert.equal(options.redirect,'error');
+  const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(options.headers.Authorization,'Bearer '+secret);assert.equal(options.headers['Stripe-Version'],'2025-08-27.basil');assert.equal(options.redirect,'manual');
   if(u.pathname==='/v1/invoice_payments'){assert.equal(u.searchParams.get('invoice'),'in_1');assert.equal(u.searchParams.get('status'),'paid');}
   assert.ok(objects[u.pathname],u.pathname);
   return Response.json(objects[u.pathname]);

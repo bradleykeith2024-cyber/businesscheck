@@ -32,7 +32,7 @@ export async function readInitialStripePayment({event,secret,fetcher=fetch}){
  const sessionId=event.data?.object?.id;
  if(!valid(sessionId,'cs_test_'))return null;
  async function get(path){
-  const r=await fetcher('https://api.stripe.com/v1/'+path,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'error',signal:AbortSignal.timeout(10000)});
+  const r=await fetcher('https://api.stripe.com/v1/'+path,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'manual',signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error('Stripe read requires reconciliation');
   return r.json();
  }
