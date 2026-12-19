@@ -20,11 +20,15 @@ test('billing portal opens for verified owner and approved configuration',async(
  const {create,calls}=portalFixture();assert.deepEqual(await create(),{allowed:true,url:'https://billing.stripe.com/p/session/test'});assert.equal(calls.length,2);
  const denied=portalFixture({billing:null});assert.deepEqual(await denied.create(),{allowed:false});assert.equal(denied.calls.length,0);
 });
+test('billing portal accepts the observed query-token route without altering it',async()=>{
+ const url='https://billing.stripe.com/p/session?secret=test_opaque-token_123';
+ assert.deepEqual(await portalFixture({sessionPatch:{url}}).create(),{allowed:true,url});
+});
 test('billing portal rejects plan changes, immediate cancellation and unsafe destination',async()=>{
  for(const features of [{subscription_update:{enabled:true}},{subscription_cancel:{enabled:true,mode:'immediately',proration_behavior:'none'}},{subscription_cancel:{enabled:true,mode:'at_period_end',proration_behavior:'create_prorations'}}]){
   const f=portalFixture({config:{...baseConfig,features:{...baseConfig.features,...features}}});await assert.rejects(f.create,/Unsafe billing portal/);assert.equal(f.calls.length,1);
  }
- for(const sessionPatch of [{customer:'cus_other'},{return_url:'https://example.test'},{url:'https://billing.stripe.com.example.test/p/session/test'},{livemode:true}]){
+ for(const sessionPatch of [{customer:'cus_other'},{return_url:'https://example.test'},{url:'https://billing.stripe.com.example.test/p/session/test'},{url:'http://billing.stripe.com/p/session?secret=token'},{url:'https://user:pass@billing.stripe.com/p/session?secret=token'},{url:'https://billing.stripe.com/p/session'},{url:'https://billing.stripe.com/p/session?secret='},{url:'https://billing.stripe.com/p/session?secret=token&secret=other'},{url:'https://billing.stripe.com/p/session?secret=token&next=elsewhere'},{url:'https://billing.stripe.com/p/session?secret=token#extra'},{url:'https://billing.stripe.com/p/session?secret=%2Ftoken'},{url:'https://billing.stripe.com/p/session/test/extra'},{url:'https://billing.stripe.com/p/session/test?secret=other'},{livemode:true}]){
   await assert.rejects(portalFixture({sessionPatch}).create);
  }
 });
