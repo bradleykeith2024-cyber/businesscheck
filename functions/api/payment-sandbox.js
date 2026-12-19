@@ -44,7 +44,15 @@ export async function onRequestPost({request,env}){
    reservation=await reserveCheckout(cfg.db,{account,workspace,plan:body.plan,policy,now});
    if(!reservation.allowed)return reply({error:'Checkout unavailable or already pending.'},409);
    record=(state,sessionId=null)=>recordCheckoutCreation(cfg.db,{id:reservation.attemptId,state,sessionId,now:Math.floor(Date.now()/1000)});
-   create=()=>createStripeSandbox({secret:cfg.secret,origin:cfg.origin,enabled:true}).createSubscriptionCheckout({reservation,workspace});
+   try{
+    create=await createStripeSandbox({secret:cfg.secret,origin:cfg.origin,enabled:true}).prepareSubscriptionCheckout({reservation,workspace});
+   }catch{
+    // Preflight only performs reads. Release this newly reserved attempt
+    // only after durably recording the failure; this path never creates a
+    // Stripe Checkout session. Existing uncertain attempts remain blocked.
+    try{if(await record('failed'))return reply({error:'Test checkout configuration unavailable.'},503);}catch{}
+    return reply({error:'Checkout requires reconciliation.'},503);
+   }
   }else{
    reservation=await reserveTip(cfg.db,{account,workspace,amountMinor:body.amountMinor,consent:body.consent,enabled:env.PAYMENT_SANDBOX_TIPS==='true',now});
    if(!reservation.allowed)return reply({error:'Tip checkout unavailable or already pending.'},409);
