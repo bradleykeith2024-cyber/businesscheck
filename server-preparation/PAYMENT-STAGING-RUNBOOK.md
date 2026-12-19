@@ -87,3 +87,20 @@ Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequ
 - Keep the public membership dashboard read-only and checkout disabled until a documented release decision.
 
 No external account access, fees, credentials, deployment or live payment activation are authorized or implied by this runbook.
+
+
+## 6. Verified staging checkpoint — December 19, 2026
+
+- GitHub main revision `3d83093c18b3a137558a6c85707d9c6a80262f9c` contains the UUID-compatible workspace/checkout metadata fix for subscription renewal and notices. The push workflows for mobile smoke tests (50465672027), database regression (50465672036), and AI endpoint tests (50465672080) all succeeded.
+- Cloudflare's existing staging project showed a successful deployment of that exact revision, compiling Functions and publishing the approved 84 assets with `npm run build`.
+- Read-only D1 checks in the database named `businesscheck-staging` found two completed checkout attempts, two initial activations, two payment ledger entries, no open or uncertain checkout attempts, zero recorded renewals, and one staging environment marker. A `cancel_scheduled` notice was recorded. These are aggregate observations, not a complete audit of each payment.
+- Read-only Stripe sandbox subscription retrieval showed one active test subscription and one canceled test subscription. The staging billing table showed one active Professional record whose paid-through timestamp matched the active provider subscription and one free record without a linked subscription. The canceled subscription's paid-through date matched the recorded cancellation notice. The precise release mechanism was not independently established; the records do not prove an entire normal-cancellation sequence passed.
+- The existing sandbox price actually observed for both subscriptions was USD 1.00 monthly; it is a test fixture, not an approved customer price. No real payment, credential change, data modification, or new checkout was performed during this check.
+
+### Next unresolved payment test: real provider renewal
+
+The two existing test subscriptions do not have a test clock attached. Review [Stripe Billing simulation documentation](https://docs.stripe.com/billing/testing#simulate-subscriptions) before creating or advancing a simulation. Preserve existing staging payment evidence, and do not finish a simulation containing records that must be retained.
+
+**Important timing constraint:** `server-preparation/subscription-renewal.js` rejects `paidAt > now`, and migration 020 constrains `paid_at <= recorded_at`. A Stripe simulation advanced beyond the server's actual wall clock may therefore fail reconciliation even if Stripe correctly issues a paid invoice. The analogous notice guard also rejects future observations. Do not weaken these real-time protections, change the production clock, or write synthetic payment rows to force a passing result. Design an explicitly isolated simulation fixture with a provider-verified test clock and a separately scoped logical reconciliation time, if needed; preserve real-time signature validation and production isolation. Test clock behavior must be verified before relying on that approach.
+
+Verify a real signed `invoice.paid` for the correct BusinessCheck checkout/subscription mapping, one new renewal and one ledger entry, the consecutive verified paid period, and replay idempotency. Then verify failed renewal, cancellation/resubscription, refund and other pending cases from the matrix. A synthetic webhook or a provider-only simulation without matched application records is not end-to-end proof. Keep real payments disabled.
