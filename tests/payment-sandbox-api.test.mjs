@@ -175,6 +175,49 @@ test('unsupported signed events are ignored, unrecognized completed checkouts re
  assert.equal((await eventRequest({...event,type:'checkout.session.completed'})).status,503);
 });
 
+test('signed recurring invoice extends the matching UUID workspace once and rejects unsafe snapshots',async t=>{
+ const {sql,now,eventRequest}=await fixture(t);
+ const workspace='11111111-2222-4333-8444-555555555555',attempt='aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+ const start=now-30,end=start+2592000,initial=start-2592000;
+ sql.prepare("INSERT INTO workspaces(id,name) VALUES(?,?)").run(workspace,'Renewal fixture');
+ sql.prepare("INSERT INTO memberships VALUES(?,?,'owner')").run(workspace,'a');
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES(?,?,'a','professional','price_test',1500,'open','cs_test_renewal',?,?)").run(attempt,workspace,initial-60,initial-60);
+ sql.prepare("INSERT INTO initial_subscription_activations VALUES(?,'evt_initial','pi_initial','cus_renewal','sub_renewal',?,?,?)").run(attempt,initial,start,initial+10);
+ const list=x=>({has_more:false,data:[x]});
+ const sub={id:'sub_renewal',object:'subscription',livemode:false,status:'active',customer:'cus_renewal',latest_invoice:'in_renewal',metadata:{purpose:'subscription',checkout_id:attempt,workspace_id:workspace},items:list({id:'si_renewal',quantity:1,current_period_start:start,current_period_end:end,price:{id:'price_test',livemode:false,currency:'usd',unit_amount:1500,recurring:{interval:'month',interval_count:1,usage_type:'licensed'}}})};
+ const inv={id:'in_renewal',object:'invoice',livemode:false,customer:'cus_renewal',parent:{type:'subscription_details',subscription_details:{subscription:sub.id}},billing_reason:'subscription_cycle',status:'paid',currency:'usd',amount_paid:1500,total:1500,amount_remaining:0,post_payment_credit_notes_amount:0,lines:list({amount:1500,quantity:1,parent:{subscription_item_details:{subscription_item:'si_renewal',proration:false}},pricing:{price_details:{price:'price_test'}},period:{start,end}})};
+ const pay={object:'invoice_payment',livemode:false,invoice:inv.id,status:'paid',currency:'usd',amount_paid:1500,payment:{type:'payment_intent',payment_intent:'pi_renewal'},status_transitions:{paid_at:start}};
+ const pi={id:'pi_renewal',object:'payment_intent',livemode:false,status:'succeeded',customer:'cus_renewal',currency:'usd',amount_received:1500,latest_charge:'ch_renewal'};
+ const charge={id:'ch_renewal',object:'charge',livemode:false,payment_intent:pi.id,customer:'cus_renewal',currency:'usd',amount:1500,amount_captured:1500,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,payment_method_details:{type:'card'}};
+ const objects={'/v1/invoices/in_renewal':inv,'/v1/subscriptions/sub_renewal':sub,'/v1/invoice_payments':list(pay),'/v1/payment_intents/pi_renewal':pi,'/v1/charges/ch_renewal':charge};
+ let reads=0;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  reads++;const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');
+  assert.equal(options.method??'GET','GET');assert.equal(options.headers.Authorization,'Bearer '+secret);
+  assert.equal(options.headers['Stripe-Version'],'2025-08-27.basil');assert.equal(options.redirect,'manual');
+  if(u.pathname==='/v1/invoice_payments'){assert.equal(u.searchParams.get('invoice'),inv.id);assert.equal(u.searchParams.get('status'),'paid');}
+  assert.ok(objects[u.pathname],u.pathname);return Response.json(objects[u.pathname]);
+ });
+ const event={id:'evt_renewal',object:'event',created:now,livemode:false,type:'invoice.paid',data:{object:{id:inv.id}}};
+ const period=()=>sql.prepare('SELECT period_end FROM billing_accounts WHERE workspace_id=?').get(workspace).period_end;
+ const count=table=>sql.prepare('SELECT count(*) AS n FROM '+table).get().n;
+ const other=()=>sql.prepare('SELECT * FROM billing_accounts WHERE workspace_id<>? ORDER BY workspace_id').all(workspace);
+ const untouched=other(),ledgerBefore=count('payment_ledger'),eventsBefore=count('billing_events');
+ function unchanged(){assert.equal(period(),start);assert.equal(count('subscription_renewals'),0);assert.equal(count('payment_ledger'),ledgerBefore);assert.equal(count('billing_events'),eventsBefore);assert.deepEqual(other(),untouched);}
+ assert.equal((await eventRequest(event,'invalid')).status,400);assert.equal(reads,0);unchanged();
+ sub.metadata.workspace_id='w2';assert.equal((await eventRequest(event)).status,503);unchanged();sub.metadata.workspace_id=workspace;
+ pay.status_transitions.paid_at=now+86400;assert.equal((await eventRequest(event)).status,503);unchanged();pay.status_transitions.paid_at=start;
+ charge.refunded=true;assert.equal((await eventRequest(event)).status,503);unchanged();charge.refunded=false;
+ const before=reads;
+ const response=await eventRequest(event);assert.equal(response.status,200);assert.deepEqual(await response.json(),{received:true});assert.equal(reads,before+5);
+ assert.equal(period(),end);assert.equal(count('subscription_renewals'),1);assert.equal(count('payment_ledger'),ledgerBefore+1);assert.equal(count('billing_events'),eventsBefore+1);assert.deepEqual(other(),untouched);
+ const ledger=sql.prepare("SELECT workspace_id,gross_minor,status FROM payment_ledger WHERE provider_payment_id='pi_renewal'").get();
+ assert.equal(ledger.workspace_id,workspace);assert.equal(ledger.gross_minor,1500);assert.equal(ledger.status,'succeeded');
+ const replayReads=reads;const replay=await eventRequest(event);assert.equal(replay.status,200);assert.deepEqual(await replay.json(),{received:true,replayed:true});assert.equal(reads,replayReads);
+ const duplicate=await eventRequest({...event,id:'evt_renewal_duplicate'});assert.equal(duplicate.status,200);assert.equal(reads,replayReads+5);
+ assert.equal(period(),end);assert.equal(count('subscription_renewals'),1);assert.equal(count('payment_ledger'),ledgerBefore+1);assert.equal(count('billing_events'),eventsBefore+1);assert.deepEqual(other(),untouched);
+});
+
 test('fraud admin API rejects anonymous, customer, disabled and cross-origin access',async t=>{
  const {adminCall,sql}=await fixture(t);
  const body={action:'create',accountId:'a',evidenceRef:'case1',category:'account_abuse'};
