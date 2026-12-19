@@ -271,6 +271,78 @@ test('refund request and approval use verified purchaser, server timestamp and s
  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
  assert.equal((await adminCall({kind:'refund',body:approval})).status,409);
 });
+test('signed failed payment and cancellation notices preserve verified paid access',async t=>{
+ const {sql,now,eventRequest}=await fixture(t);purchase(sql,now);
+ const period=now-110+2592000;
+ const sub={id:'sub_purchase',object:'subscription',livemode:false,customer:'cus_purchase',status:'past_due',latest_invoice:'in_failed',metadata:{purpose:'subscription',workspace_id:'w1',checkout_id:'purchase1'}};
+ const invoice={id:'in_failed',object:'invoice',livemode:false,billing_reason:'subscription_cycle',status:'open',attempted:true,amount_remaining:1500,customer:sub.customer,parent:{type:'subscription_details',subscription_details:{subscription:sub.id}}};
+ let reads=0;t.mock.method(globalThis,'fetch',async(url,options)=>{
+  reads++;assert.equal(options.method??'GET','GET');assert.equal(options.headers.Authorization,'Bearer '+secret);
+  assert.equal(options.headers['Stripe-Version'],'2025-08-27.basil');
+  if(url.endsWith('/invoices/in_failed'))return Response.json(invoice);
+  assert.ok(url.endsWith('/subscriptions/sub_purchase'));return Response.json(sub);
+ });
+ const event={id:'evt_failed',object:'event',created:now,livemode:false,type:'invoice.payment_failed',data:{object:{id:invoice.id}}};
+ const count=table=>sql.prepare('SELECT count(*) AS n FROM '+table).get().n;
+ function retained(){const b=sql.prepare("SELECT plan_key,status,period_end FROM billing_accounts WHERE workspace_id='w1'").get();assert.equal(b.plan_key,'professional');assert.equal(b.status,'active');assert.equal(b.period_end,period);assert.equal(count('payment_ledger'),1);assert.equal(count('account_restrictions'),0);}
+ assert.equal((await eventRequest(event,'invalid')).status,400);assert.equal(reads,0);
+ for(const amount of [undefined,null,0,-1,'1500',1.5]){
+  invoice.amount_remaining=amount;assert.equal((await eventRequest(event)).status,503);assert.equal(count('subscription_notices'),0);retained();
+ }
+ invoice.amount_remaining=1500;sub.metadata.workspace_id='w2';
+ assert.equal((await eventRequest(event)).status,503);assert.equal(count('subscription_notices'),0);retained();
+ sub.metadata.workspace_id='w1';
+ assert.equal((await eventRequest(event)).status,200);assert.equal(count('subscription_notices'),1);retained();
+ const before=reads;assert.deepEqual(await (await eventRequest(event)).json(),{received:true,replayed:true});assert.equal(reads,before);
+ sub.status='active';sub.cancel_at_period_end=true;
+ const update={...event,id:'evt_schedule',type:'customer.subscription.updated',data:{object:{id:sub.id,cancel_at_period_end:true},previous_attributes:{cancel_at_period_end:false}}};
+ assert.equal((await eventRequest(update)).status,200);assert.equal(count('subscription_notices'),2);retained();
+ sub.cancel_at_period_end=false;
+ const reversed={...update,id:'evt_reverse',data:{object:{id:sub.id,cancel_at_period_end:false},previous_attributes:{cancel_at_period_end:true}}};
+ assert.equal((await eventRequest(reversed)).status,200);assert.equal(count('subscription_notices'),3);retained();
+ assert.deepEqual(sql.prepare('SELECT kind FROM subscription_notices ORDER BY rowid').all().map(r=>r.kind),['payment_failed','cancel_scheduled','cancel_reversed']);
+ sub.status='canceled';sub.ended_at=now;
+ const deletion={...event,id:'evt_early_delete',type:'customer.subscription.deleted',data:{object:{id:sub.id}}};
+ assert.equal((await eventRequest(deletion)).status,503);assert.equal(count('subscription_notices'),3);retained();
+});
+test('signed approved satisfaction refund reconciles exactly once without revoking the first customer session',async t=>{
+ const {sql,now,eventRequest,adminCall,call}=await fixture(t);purchase(sql,now);
+ const created=await adminCall({kind:'refund',account:'a',body:{action:'request',workspace:'w1',purchaseId:'purchase1',category:'satisfaction'}});
+ assert.equal(created.status,201);const {reviewId}=await created.json();
+ const approval=await adminCall({kind:'refund',body:{action:'approve',reviewId}});assert.equal(approval.status,200);
+ const approved=sql.prepare('SELECT approved_at FROM satisfaction_refund_approvals').get().approved_at;
+ const refund={id:'re_purchase',object:'refund',status:'succeeded',currency:'usd',payment_intent:'pi_purchase',charge:'ch_purchase',amount:1500,created:approved};
+ const pi={id:'pi_purchase',object:'payment_intent',livemode:false,status:'succeeded',customer:'cus_purchase',currency:'usd',amount_received:1500,latest_charge:'ch_purchase'};
+ const charge={id:'ch_purchase',object:'charge',livemode:false,customer:'cus_purchase',payment_intent:pi.id,currency:'usd',amount_captured:1500,refunded:true,amount_refunded:1500,disputed:false};
+ const sub={id:'sub_purchase',object:'subscription',livemode:false,status:'canceled',customer:'cus_purchase',metadata:{workspace_id:'w1',purpose:'subscription'}};
+ const objects={'/v1/refunds/re_purchase':refund,'/v1/payment_intents/pi_purchase':pi,'/v1/charges/ch_purchase':charge,'/v1/subscriptions/sub_purchase':sub};
+ let reads=0;t.mock.method(globalThis,'fetch',async(url,options)=>{
+  reads++;const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(options.method??'GET','GET');assert.equal(options.headers.Authorization,'Bearer '+secret);
+  assert.equal(options.headers['Stripe-Version'],'2025-08-27.basil');assert.ok(objects[u.pathname]);return Response.json(objects[u.pathname]);
+ });
+ const event={id:'evt_refund',object:'event',created:approved,livemode:false,type:'refund.updated',data:{object:{id:refund.id,status:'succeeded'}}};
+ const count=table=>sql.prepare('SELECT count(*) AS n FROM '+table).get().n;
+ const billing=()=>sql.prepare("SELECT plan_key,status FROM billing_accounts WHERE workspace_id='w1'").get();
+ const refunded=()=>sql.prepare("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_purchase'").get().refunded_minor;
+ const other=()=>sql.prepare("SELECT * FROM billing_accounts WHERE workspace_id='w2'").all(),untouched=other();
+ function unchanged(){assert.equal(billing().status,'active');assert.equal(refunded(),0);assert.equal(count('satisfaction_refund_completions'),0);assert.equal(count('account_restrictions'),0);assert.deepEqual(other(),untouched);}
+ assert.equal((await eventRequest(event,'invalid')).status,400);assert.equal(reads,0);unchanged();
+ const pending={...event,id:'evt_pending',data:{object:{id:refund.id,status:'pending'}}};
+ assert.deepEqual(await (await eventRequest(pending)).json(),{received:true,ignored:true});assert.equal(reads,0);unchanged();
+ refund.amount=1499;assert.equal((await eventRequest(event)).status,503);unchanged();refund.amount=1500;
+ sub.status='active';assert.equal((await eventRequest(event)).status,503);unchanged();sub.status='canceled';
+ sub.metadata.workspace_id='w2';assert.equal((await eventRequest(event)).status,503);unchanged();sub.metadata.workspace_id='w1';
+ assert.equal((await eventRequest(event)).status,200);
+ assert.equal(billing().plan_key,'free');assert.equal(billing().status,'free');assert.equal(refunded(),1500);
+ assert.equal(count('satisfaction_refund_completions'),1);assert.equal(count('account_restrictions'),1);
+ assert.equal(sql.prepare("SELECT kind FROM account_restrictions WHERE account_id='a'").get().kind,'paid_cooldown');
+ assert.equal(sql.prepare("SELECT status FROM refund_reviews WHERE id=?").get(reviewId).status,'completed');
+ assert.equal((await call({account:'a'})).status,200);assert.equal((await call({account:'b'})).status,200);
+ const replayReads=reads;assert.deepEqual(await (await eventRequest(event)).json(),{received:true,replayed:true});assert.equal(reads,replayReads);
+ assert.equal((await eventRequest({...event,id:'evt_refund_duplicate'})).status,200);
+ assert.equal(count('satisfaction_refund_completions'),1);assert.equal(count('account_restrictions'),1);assert.equal(refunded(),1500);assert.deepEqual(other(),untouched);
+});
+
 test('billing error requests remain individual review and cannot trigger satisfaction penalties',async t=>{
  const {adminCall,sql,now}=await fixture(t);purchase(sql,now);
  const r=await adminCall({kind:'refund',account:'a',body:{action:'request',workspace:'w1',purchaseId:'purchase1',category:'billing_error'}});
