@@ -1,3 +1,4 @@
+import {isSandboxOrigin} from '../../server-preparation/stripe-return-url.js';
 import {pilotEmailList} from '../../server-preparation/pilot-admission.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {createStripeSandbox,stripeSandboxPrices} from '../../server-preparation/stripe-sandbox.js';
@@ -38,7 +39,7 @@ export function stagingChecks(env,origin){
 // Must work even while the payment enable flag is false.
 export async function onRequestGet({request,env}){
  const origin=new URL(request.url).origin;
- if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||origin==='https://businesscheck.pages.dev'||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin))return reply({error:'Diagnostics unavailable.'},503);
+ if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||!isSandboxOrigin(origin))return reply({error:'Diagnostics unavailable.'},503);
  try{
   const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();
   if(marker?.origin!==origin)return reply({error:'Diagnostics unavailable.'},503);
