@@ -1,9 +1,8 @@
-import {checkoutPrice,checkoutPlans} from '../../server-preparation/checkout-gate.js';
 import {restrictionStatus} from '../../server-preparation/restrictions.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {reserveCheckout,recordCheckoutCreation} from '../../server-preparation/checkout-attempts.js';
 import {reserveTip,recordTipCreation} from '../../server-preparation/voluntary-tips.js';
-import {createStripeSandbox} from '../../server-preparation/stripe-sandbox.js';
+import {createStripeSandbox,stripeSandboxPrices} from '../../server-preparation/stripe-sandbox.js';
 import {createStripeTipCheckout} from '../../server-preparation/stripe-tips.js';
 import {createStripeBillingPortal} from '../../server-preparation/stripe-billing-portal.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
@@ -41,6 +40,7 @@ export async function onRequestPost({request,env}){
   let reservation,record,create;
   if(body.action==='subscription'){
    let policy;try{policy=JSON.parse(env.PAYMENT_SANDBOX_POLICY||'null');}catch{return reply({error:'Checkout unavailable.'},503);}
+   if(!stripeSandboxPrices(policy))return reply({error:'Checkout unavailable.'},503);
    reservation=await reserveCheckout(cfg.db,{account,workspace,plan:body.plan,policy,now});
    if(!reservation.allowed)return reply({error:'Checkout unavailable or already pending.'},409);
    record=(state,sessionId=null)=>recordCheckoutCreation(cfg.db,{id:reservation.attemptId,state,sessionId,now:Math.floor(Date.now()/1000)});
@@ -86,7 +86,7 @@ export async function onRequestGet({request,env}){
   const restriction=restrictionStatus(restrictions.results,now);
   if(restriction.blocked)return reply({error:'Unauthorized.'},401);
   let policy=null;try{policy=JSON.parse(env.PAYMENT_SANDBOX_POLICY||'null');}catch{}
-  const plans=checkoutPlans.map(p=>checkoutPrice(policy,p)).filter(Boolean).map(({plan,amountMinor})=>({plan,amountMinor}));
+  const plans=(stripeSandboxPrices(policy)??[]).map(({plan,amountMinor})=>({plan,amountMinor}));
   return reply({testMode:true,plans,workspaces:workspaces.results.map(w=>({id:w.id,name:w.name,plan:w.plan_key??'free',checkoutAvailable:!restriction.paidBlocked&&w.provider_subscription_id==null&&(w.status==null||w.status==='free')&&(w.plan_key==null||w.plan_key==='free')&&plans.length>0,portalAvailable:typeof w.provider_customer_id==='string'&&w.provider_customer_id.startsWith('cus_')&&typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string',tipsAvailable:env.PAYMENT_SANDBOX_TIPS==='true'}))});
  }catch{return reply({error:'Sandbox billing unavailable.'},503);}
 }

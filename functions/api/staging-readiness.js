@@ -1,7 +1,6 @@
 import {pilotEmailList} from '../../server-preparation/pilot-admission.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
-import {checkoutPlans,checkoutPrice} from '../../server-preparation/checkout-gate.js';
-import {createStripeSandbox} from '../../server-preparation/stripe-sandbox.js';
+import {createStripeSandbox,stripeSandboxPrices} from '../../server-preparation/stripe-sandbox.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const present=v=>typeof v==='string'&&v.trim().length>0;
 const https=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}};
@@ -17,8 +16,7 @@ export function stagingChecks(env,origin){
   optionalServiceFlags:{customerAI:env.CUSTOMER_AI_ENABLED==='true',websiteLeads:env.WEBSITE_LEADS_ENABLED==='true',websiteBooking:env.WEBSITE_BOOKING_ENABLED==='true',bookingEmail:env.BOOKING_EMAIL_ENABLED==='true',leadEmail:env.LEAD_EMAIL_ENABLED==='true',paymentSandbox:env.PAYMENT_SANDBOX_ENABLED==='true',recovery:env.PAYMENT_SANDBOX_RECOVERY_ENABLED==='true'}
  };
  const policy=parse(env.PAYMENT_SANDBOX_POLICY);
- const prices=checkoutPlans.map(plan=>checkoutPrice(policy,plan));
- const configuredPrices=prices.filter(p=>p&&/^price_[A-Za-z0-9_]+$/.test(p.providerPriceId)&&!p.providerPriceId.includes('REPLACE'));
+ const configuredPrices=stripeSandboxPrices(policy)??[];
  const checks={
   customerAuthentication:env.CUSTOMER_AUTH_ENABLED==='true',
   identityLogin:env.OIDC_LOGIN_ENABLED==='true',
@@ -29,7 +27,7 @@ export function stagingChecks(env,origin){
   paymentSandboxEnabled:env.PAYMENT_SANDBOX_ENABLED==='true',
   stripeTestKey:typeof env.STRIPE_TEST_SECRET==='string'&&/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET),
   stripeWebhookSecret:typeof env.STRIPE_TEST_WEBHOOK_SECRET==='string'&&/^whsec_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_WEBHOOK_SECRET),
-  stripeTestPrices:configuredPrices.length>0&&new Set(configuredPrices.map(p=>p.providerPriceId)).size===configuredPrices.length,
+  stripeTestPrices:configuredPrices.length>0,
   stripePortal:typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string'&&/^bpc_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_PORTAL_CONFIGURATION),
  };
  return {checks,pilot,configuredTestPlanCount:configuredPrices.length,optional:{tipTestsEnabled:env.PAYMENT_SANDBOX_TIPS==='true',adminTestsEnabled:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true'}};
@@ -55,7 +53,7 @@ export async function onRequestGet({request,env}){
    if(!local.checks.stripeTestKey||!local.checks.stripeTestPrices)return reply({...result,stripePriceReadVerified:false,stripePriceInspection:'invalid_configuration',stripePriceChecks:[]});
    const adapter=createStripeSandbox({secret:env.STRIPE_TEST_SECRET,origin,enabled:true});
    const policy=parse(env.PAYMENT_SANDBOX_POLICY);
-   const prices=checkoutPlans.map(plan=>checkoutPrice(policy,plan)).filter(Boolean);
+   const prices=stripeSandboxPrices(policy);
    const stripePriceChecks=await Promise.all(prices.map(async p=>({plan:p.plan,status:await adapter.inspectSubscriptionPrice(p)})));
    return reply({...result,scope:'local_configuration_and_test_price_read',stripePriceInspection:'complete',stripePriceChecks,stripePriceReadVerified:stripePriceChecks.length>0&&stripePriceChecks.every(p=>p.status==='verified')});
   }

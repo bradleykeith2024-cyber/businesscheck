@@ -429,6 +429,33 @@ test('configuration checks reject placeholder prices and duplicate price IDs',()
  assert.equal(stagingChecks({PAYMENT_SANDBOX_POLICY:JSON.stringify(policy)},origin).checks.stripeTestPrices,false);
 });
 
+test('invalid or ambiguous Stripe price policy is unavailable before any checkout reservation or provider call',async t=>{
+ const {call,readiness,sql}=await fixture(t);
+ let reads=0;t.mock.method(globalThis,'fetch',async()=>{reads++;assert.fail('Invalid policy must never call Stripe');});
+ const base={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'price_test'}}};
+ const cases=[
+  {...base,prices:{...base.prices,business:{amountMinor:1500,providerPriceId:'price_test'}}},
+  {...base,prices:{...base.prices,business:{amountMinor:3900,providerPriceId:'price_REPLACE_TEST'}}},
+  {...base,prices:{...base.prices,business:{amountMinor:0,providerPriceId:'price_other'}}},
+  {...base,prices:{...base.prices,unknown:{amountMinor:1500,providerPriceId:'price_other'}}},
+  {...base,prices:{professional:{amountMinor:1500,providerPriceId:'not_stripe'}}},
+  {...base,prices:[]},{...base,prices:{}},{...base,enabled:false}
+ ];
+ for(const policy of cases){
+  const override={PAYMENT_SANDBOX_POLICY:JSON.stringify(policy)};
+  const view=await call({override});assert.equal(view.status,200);
+  const data=await view.json();assert.deepEqual(data.plans,[]);assert.equal(data.workspaces[0].checkoutAvailable,false);
+  assert.equal((await call({override,body:{workspace:'w1',action:'subscription',plan:'professional'}})).status,503);
+  const diag=await readiness({query:'?stripePrices=1',override:{...override,PAYMENT_SANDBOX_INSPECTION_ENABLED:'true'}});
+  assert.equal(diag.status,200);const result=await diag.json();assert.equal(result.checks.stripeTestPrices,false);assert.equal(result.stripePriceReadVerified,false);assert.equal(result.stripePriceInspection,'invalid_configuration');
+ }
+ assert.equal(reads,0);assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_attempts').get().n,0);
+ const valid={...base,prices:{...base.prices,business:{amountMinor:3900,providerPriceId:'price_distinct'}}};
+ const d=await (await call({override:{PAYMENT_SANDBOX_POLICY:JSON.stringify(valid)}})).json();
+ assert.deepEqual(d.plans,[{plan:'professional',amountMinor:1500},{plan:'business',amountMinor:3900}]);assert.equal(d.workspaces[0].checkoutAvailable,true);
+ assert.equal(stagingChecks({PAYMENT_SANDBOX_POLICY:JSON.stringify(valid)},origin).checks.stripeTestPrices,true);
+});
+
 test('reconciliation queue is administrator-only and requires isolated staging marker',async t=>{
  const {reconciliation,sql}=await fixture(t);
  assert.equal((await reconciliation({account:'a'})).status,403);
