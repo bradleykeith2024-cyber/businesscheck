@@ -1,9 +1,20 @@
+import {checkoutPlans,checkoutPrice} from './checkout-gate.js';
 import {sandboxReturnUrl,verifiedHostedCheckoutUrl} from './stripe-return-url.js';
 // Sandbox-only Stripe Checkout adapter. No live keys or browser credentials.
 // API reference: https://docs.stripe.com/api/checkout/sessions/create?api-version=2025-08-27.basil
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 const root='https://api.stripe.com/v1/';
-const validPrice=p=>p&&['professional','business','business_plus'].includes(p.plan)&&validId(p.providerPriceId)&&p.providerPriceId.startsWith('price_')&&!p.providerPriceId.includes('REPLACE')&&Number.isSafeInteger(p.amountMinor)&&p.amountMinor>0&&p.currency==='USD'&&p.interval==='month';
+const validPrice=p=>p&&['professional','business','business_plus'].includes(p.plan)&&typeof p.providerPriceId==='string'&&/^price_[A-Za-z0-9_]{1,122}$/.test(p.providerPriceId)&&!p.providerPriceId.includes('REPLACE')&&Number.isSafeInteger(p.amountMinor)&&p.amountMinor>0&&p.currency==='USD'&&p.interval==='month';
+// Validate the whole declared price map, not just the selected plan. A single
+// sandbox plan is valid; ambiguous, unknown or malformed entries fail closed.
+export function stripeSandboxPrices(policy){
+ if(!policy?.prices||typeof policy.prices!=='object'||Array.isArray(policy.prices))return null;
+ const keys=Object.keys(policy.prices);
+ if(!keys.length||keys.some(key=>!checkoutPlans.includes(key)))return null;
+ const prices=checkoutPlans.filter(key=>Object.hasOwn(policy.prices,key)).map(key=>checkoutPrice(policy,key));
+ if(!prices.every(validPrice)||new Set(prices.map(p=>p.providerPriceId)).size!==prices.length)return null;
+ return prices;
+}
 class StripeRequestError extends Error{
  constructor(status){super('Stripe sandbox request failed');this.status=status;}
 }
