@@ -18,7 +18,7 @@ export async function readStripeNotice({event,secret,db,fetcher=fetch}){
  if(event.type==='invoice.payment_failed'){
   if(!valid(subId,'in_'))return null;
   invoice=await get('invoices/'+subId);
-  if(invoice?.id!==subId||invoice.object!=='invoice'||invoice.livemode!==false||invoice.billing_reason!=='subscription_cycle'||invoice.status!=='open'||invoice.attempted!==true||invoice.amount_remaining<=0||invoice.parent?.type!=='subscription_details')return null;
+  if(invoice?.id!==subId||invoice.object!=='invoice'||invoice.livemode!==false||invoice.billing_reason!=='subscription_cycle'||invoice.status!=='open'||invoice.attempted!==true||!Number.isSafeInteger(invoice.amount_remaining)||invoice.amount_remaining<=0||invoice.parent?.type!=='subscription_details')return null;
   subId=invoice.parent.subscription_details?.subscription;
  }
  if(!valid(subId,'sub_'))return null;
