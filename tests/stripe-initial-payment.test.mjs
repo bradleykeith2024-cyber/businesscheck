@@ -47,8 +47,9 @@ test('invalid webhook signature and disabled sandbox never query provider or dat
 test('recurring invoice reconstructs a verified renewal, not an initial purchase',async()=>{
  const {objects,fetcher}=fixture();
  objects['/v1/invoices/in_1'].billing_reason='subscription_cycle';
+ objects['/v1/subscriptions/sub_1'].metadata={...meta,workspace_id:'11111111-2222-4333-8444-555555555555',checkout_id:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'};
  const s=await readStripeRenewal({event:{...event,type:'invoice.paid',data:{object:{id:'in_1'}}},secret,fetcher});
- assert.equal(s.initialPayment,false);assert.equal(s.paymentId,'pi_1');assert.equal(s.periodStart,now);assert.equal(s.periodEnd,now+2592000);
+ assert.equal(s.workspaceId,'11111111-2222-4333-8444-555555555555');assert.equal(s.initialPayment,false);assert.equal(s.paymentId,'pi_1');assert.equal(s.periodStart,now);assert.equal(s.periodEnd,now+2592000);
 });
 test('initial invoices are ignored and mismatched or refunded renewals require reconciliation',async()=>{
  const e={...event,type:'invoice.paid',data:{object:{id:'in_1'}}};
@@ -56,5 +57,12 @@ test('initial invoices are ignored and mismatched or refunded renewals require r
  for(const [path,change] of [['/v1/charges/ch_1',{refunded:true}],['/v1/subscriptions/sub_1',{latest_invoice:'in_other'}],['/v1/invoices/in_1',{status:'open'}]]){
   const b=fixture();b.objects['/v1/invoices/in_1'].billing_reason='subscription_cycle';Object.assign(b.objects[path],change);
   assert.equal(await readStripeRenewal({event:e,secret,fetcher:b.fetcher}),null);
+ }
+});
+
+test('renewals reject malformed local identifiers while admitting UUIDs',async()=>{
+ for(const patch of [{workspace_id:'bad/path'},{checkout_id:'bad space'},{checkout_id:''},{checkout_id:'x'.repeat(129)}]){
+  const f=fixture();f.objects['/v1/invoices/in_1'].billing_reason='subscription_cycle';f.objects['/v1/subscriptions/sub_1'].metadata={...meta,...patch};
+  assert.equal(await readStripeRenewal({event:{...event,type:'invoice.paid',data:{object:{id:'in_1'}}},secret,fetcher:f.fetcher}),null);
  }
 });
