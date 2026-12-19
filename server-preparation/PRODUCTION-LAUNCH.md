@@ -18,6 +18,16 @@ For the current Pages hostname, the exact callback is https://businesscheck.page
 
 For the invitation-only pilot, set CUSTOMER_PILOT_ENABLED=true and CUSTOMER_PILOT_EMAILS to a private JSON array of explicitly invited verified email addresses (maximum 100). Default admission is denied, including repeat login. Configure these only in the intended environment; do not commit real addresses. The callback checks the verified identity before provisioning. Removal from the list prevents new login but does not invalidate existing sessions; revoke existing sessions separately when withdrawing access. Public registration remains closed.
 
+### Withdraw pilot access (owner-approved operation)
+
+1. Confirm the participant's verified identity and the exact server-side account ID privately; the stored signup email is not necessarily the provider's current email. Do not identify a target from a browser-supplied account ID or guess from a display name.
+2. Remove the participant's verified email from the intended environment's pilot allowlist. Confirm the updated deployment is active and fresh login is denied before relying on the change. If urgent access containment is needed, keep the customer service closed until both admission and session withdrawal are verified.
+3. On the independently verified database for that environment, inspect the count of the confirmed account's unrevoked, unexpired sessions only. With separate owner authorization, execute the scoped parameterized statement `UPDATE account_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL AND expires_at>?`, binding the current Unix time in seconds, the verified account ID, and the same time. Check the number of affected rows and recheck that none remain. Do not expose session tokens, revoke other accounts, delete customer data, or apply a fraud restriction merely for withdrawal.
+4. In a controlled staging rehearsal, verify a previously issued cookie can no longer access the session, workspaces or documents APIs, while another invited account still works. A new invitation must require a new verified login; revoked cookies must remain invalid. Document only non-sensitive results. Account data remains retained under the separate privacy process.
+
+The allowlist and revocation are separate operations, not an atomic access switch; requests already in flight are not recalled. This is a manual procedure, not a new administrative API. Rehearse with fictional records before real pilot withdrawal.
+
+
 Keep WORKSPACE_PRIVACY_ENABLED off until migration 032, the owner-only export, and manual deletion-request review are verified; see WORKSPACE-PRIVACY.md. Do not treat pending requests as completed deletion.
 
 Test registration, verified email, repeat login, account recovery through the identity provider, logout, expired sessions, workspace isolation, role restrictions, data export and deletion. Do not automatically import prototype browser records.

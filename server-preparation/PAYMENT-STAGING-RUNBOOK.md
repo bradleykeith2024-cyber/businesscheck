@@ -5,10 +5,10 @@ Status: repository implementation only. No external services have been configure
 ## 1. Provision an isolated test project
 
 - Create a separate Cloudflare Pages staging project connected to this repository. Do not turn payment flags on at businesscheck.pages.dev.
-- Choose a staging *.pages.dev hostname (the examples below use businesscheck-staging.pages.dev; availability is unverified).
+- Use the reviewed exact staging origin https://businesscheck-staging.pages.dev. The payment sandbox deliberately rejects every other hostname, including preview deployment aliases, even if its environment and database marker are configured. A hostname change requires a reviewed code change and regression tests, not an environment-only override.
 - Create a dedicated staging D1 database. Apply every numbered migration in database/ in ascending order, recording versions. Never copy production customer records.
 - Bind only the dedicated staging database as DB, for both login and payments. Do not configure PAYMENT_SANDBOX_DB.
-- Verify the database ID in the Cloudflare console before provisioning the marker. Only in the isolated staging database, execute: INSERT INTO payment_sandbox_environment (id,origin,purpose) VALUES (1,'https://businesscheck-staging.pages.dev','isolated_test_only'); Replace the example origin with the exact staging origin. The migration leaves this table empty by default. Never insert the marker in production. The marker and origin are defense in depth, not proof of physical isolation.
+- Verify the database ID in the Cloudflare console before provisioning the marker. Only in the isolated staging database, execute: INSERT INTO payment_sandbox_environment (id,origin,purpose) VALUES (1,'https://businesscheck-staging.pages.dev','isolated_test_only'); Use this exact reviewed staging origin; do not substitute a hostname. The migration leaves this table empty by default. Never insert the marker in production. The marker and origin are defense in depth, not proof of physical isolation.
 - Confirm staging login creates sessions in this same database. Never reuse production sessions or customer data.
 
 ## 2. Identity and environment
@@ -23,8 +23,8 @@ Configure a separate OIDC test client and register the exact staging callback. S
 | OIDC_AUTHORIZATION_ENDPOINT | verified authorization endpoint |
 | OIDC_CLIENT_ID | staging client ID |
 | OIDC_CLIENT_SECRET | secret |
-| OIDC_REDIRECT_URI | https://businesscheck-staging.pages.dev/api/auth-callback (replace hostname) |
-| PAYMENT_SANDBOX_ORIGIN | https://businesscheck-staging.pages.dev (replace hostname) |
+| OIDC_REDIRECT_URI | https://businesscheck-staging.pages.dev/api/auth-callback |
+| PAYMENT_SANDBOX_ORIGIN | https://businesscheck-staging.pages.dev |
 | PAYMENT_SANDBOX_ENABLED | false until all prerequisites are verified |
 | STRIPE_TEST_SECRET | secret, sk_test_ prefix |
 | STRIPE_TEST_WEBHOOK_SECRET | secret, whsec_ prefix, from the staging webhook endpoint |
@@ -59,7 +59,7 @@ Create sandbox products and monthly recurring USD prices; quantity 1, licensed, 
 
 Configure a sandbox customer portal with invoice history and payment method updates enabled, plan changes disabled, cancellation at period end and no proration. Verify provider response fields against the pinned 2025-08-27.basil API version.
 
-Register a sandbox webhook at https://businesscheck-staging.pages.dev/api/stripe-webhook-sandbox (replace hostname) for checkout.session.completed, checkout.session.expired, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted, refund.created, refund.updated, charge.dispute.created, charge.dispute.updated, charge.dispute.closed, charge.dispute.funds_withdrawn and charge.dispute.funds_reinstated. Use the endpoint's own signing secret. Verify test-mode delivery and retry behavior. Do not subscribe the live Stripe account.
+Register a sandbox webhook at https://businesscheck-staging.pages.dev/api/stripe-webhook-sandbox for checkout.session.completed, checkout.session.expired, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted, refund.created, refund.updated, charge.dispute.created, charge.dispute.updated, charge.dispute.closed, charge.dispute.funds_withdrawn and charge.dispute.funds_reinstated. Use the endpoint's own signing secret. Verify test-mode delivery and retry behavior. Do not subscribe the live Stripe account.
 
 ## 4. Execute the test matrix
 
