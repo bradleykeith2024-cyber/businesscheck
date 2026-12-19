@@ -43,6 +43,10 @@ After staging login is working, an allowlisted administrator can visit /api/stag
 
 ## 3. Stripe sandbox
 
+Before enabling checkout, an allowlisted staging administrator can opt in to read-only Stripe price diagnostics. Keep `PAYMENT_SANDBOX_ENABLED=false`, temporarily set both `PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED=true` and `PAYMENT_SANDBOX_INSPECTION_ENABLED=true` in the isolated project, sign in as the verified administrator, and open `/api/staging-readiness?stripePrices=1`. The response lists a fixed status for each configured test plan: `verified`, `invalid_policy`, `credentials_rejected`, `price_not_found`, `provider_rate_limited`, `provider_read_failed`, or `price_mismatch`. Invalid local configuration produces no provider calls. The inspection performs only test-price GET requests and never discloses credentials, provider IDs or raw provider errors; it creates no checkout, entitlement, or ledger record. `stripePriceReadVerified` checks only the configured prices, not checkout creation, webhook delivery or production readiness. Turn off both temporary inspection flags immediately after the diagnostic.
+
+A new checkout reservation whose read-only price preflight fails can be recorded as `failed` (only if the outcome write succeeds). Any ambiguous result after checkout creation is requested remains `uncertain`, regardless of whether a session identifier was returned. This change never clears previously uncertain reservations. If a previous attempt has no verified provider session ID, reconcile Stripe's test request/session records before authorizing another attempt; do not manually delete or reclassify it based on the local price check alone.
+
 Create sandbox products and monthly recurring USD prices; quantity 1, licensed, per-unit, no trial, no discounts, no automatic tax for this restricted test configuration. Prices below are provisional test values, not approved customer pricing.
 
 ```json

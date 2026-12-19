@@ -36,8 +36,8 @@ async function fixture(t){
   const post=body!==undefined,handler=kind==='refund'?(post?refundPost:refundGet):(post?fraudPost:fraudGet);
   return handler({request:new Request(origin+'/api/'+kind+'-sandbox'+query,{method:post?'POST':'GET',headers:{Origin:requestOrigin,'Content-Type':'application/json',...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{})},...(post?{body:JSON.stringify(body)}:{})}),env:{...env,PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
  }
- function readiness({account='b',override={},host=origin}={}){
-  return readinessGet({request:new Request(host+'/api/staging-readiness',{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
+ function readiness({account='b',override={},host=origin,query=''}={}){
+  return readinessGet({request:new Request(host+'/api/staging-readiness'+query,{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
  }
  function reconciliation({account='b',query='',override={},body,requestOrigin=origin}={}){
   const post=body!==undefined;
@@ -84,6 +84,49 @@ test('authenticated checkout reserves once, uses approved price and returns to s
  const r=await call({body});assert.equal(r.status,200);assert.equal((await r.json()).testMode,true);
  assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'open');
  assert.equal((await call({body})).status,409);assert.equal(calls,2);
+});
+const approvedStripePrice={id:'price_test',object:'price',livemode:false,active:true,type:'recurring',currency:'usd',unit_amount:1500,recurring:{interval:'month',interval_count:1,usage_type:'licensed'},billing_scheme:'per_unit'};
+test('read-only price failure records a failed attempt without calling checkout POST, and permits a new preflight',async t=>{
+ const {call,sql}=await fixture(t);let reject=true,gets=0,posts=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{
+  if(options.method==='GET'){gets++;assert.ok(url.endsWith('/prices/price_test'));return reject?new Response('provider detail must not be returned',{status:404}):Response.json(approvedStripePrice);}
+  posts++;const id=new URLSearchParams(options.body).get('client_reference_id');
+  return Response.json({id:'cs_test_retry',object:'checkout.session',livemode:false,status:'open',mode:'subscription',client_reference_id:id,metadata:{workspace_id:'w1'},amount_total:1500,currency:'usd',url:'https://checkout.stripe.com/c/pay/cs_test_retry'});
+ });
+ const body={workspace:'w1',action:'subscription',plan:'professional'};
+ const failure=await call({body});assert.equal(failure.status,503);assert.deepEqual(await failure.json(),{error:'Test checkout configuration unavailable.'});
+ assert.deepEqual(sql.prepare('SELECT state,provider_session_id FROM checkout_attempts').all().map(r=>({...r})),[{state:'failed',provider_session_id:null}]);assert.equal(posts,0);assert.equal(gets,1);
+ reject=false;assert.equal((await call({body})).status,200);assert.equal(posts,1);assert.equal(gets,2);
+ assert.deepEqual(sql.prepare('SELECT state FROM checkout_attempts ORDER BY state').all().map(r=>r.state),['failed','open']);assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+});
+test('a mismatched read-only test price is failed safely before Stripe session creation',async t=>{
+ const {call,sql}=await fixture(t);let calls=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{calls++;assert.equal(options.method,'GET');return Response.json({...approvedStripePrice,unit_amount:1});});
+ assert.equal((await call({body:{workspace:'w1',action:'subscription',plan:'professional'}})).status,503);
+ assert.equal(calls,1);assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'failed');
+});
+test('a failed database write during price preflight keeps the reservation blocked',async t=>{
+ const {call,sql,DB}=await fixture(t);let calls=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{calls++;assert.equal(options.method,'GET');return new Response('bad price',{status:404});});
+ const brokenDB={prepare(query){if(query.startsWith('UPDATE checkout_attempts SET state='))return {bind(){return {run:async()=>({success:false})};}};return DB.prepare(query);}};
+ const body={workspace:'w1',action:'subscription',plan:'professional'};
+ const r=await call({body,override:{DB:brokenDB}});assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'Checkout requires reconciliation.'});
+ assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'creating');assert.equal((await call({body})).status,409);assert.equal(calls,1);
+});
+test('ambiguous session creation after successful price preflight remains blocked for reconciliation',async t=>{
+ const {call,sql}=await fixture(t);let gets=0,posts=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{if(options.method==='GET'){gets++;return Response.json(approvedStripePrice);}posts++;throw Error('simulated transport interruption');});
+ const body={workspace:'w1',action:'subscription',plan:'professional'};
+ const failure=await call({body});assert.equal(failure.status,503);assert.deepEqual(await failure.json(),{error:'Checkout requires reconciliation.'});
+ assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');assert.equal((await call({body})).status,409);assert.equal(gets,1);assert.equal(posts,1);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+});
+test('a pre-existing uncertain reservation is never released by the new read-only preflight',async t=>{
+ const {call,sql,now}=await fixture(t);let calls=0;
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,created_at,updated_at) VALUES('old_attempt','w1','a','professional','price_test',1500,'uncertain',?,?)").run(now-60,now-60);
+ t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('unexpected');});
+ assert.equal((await call({body:{workspace:'w1',action:'subscription',plan:'professional'}})).status,409);
+ assert.equal(calls,0);assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
 });
 test('signed webhook replay is acknowledged; invalid or live event is rejected',async t=>{
  const {sql,now,eventRequest}=await fixture(t);
@@ -211,6 +254,25 @@ test('readiness reports missing settings while billing is disabled, never exposi
  assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
  const d=await r.json();assert.equal(d.scope,'local_configuration_only');assert.equal(d.checks.paymentSandboxEnabled,false);assert.equal(d.checks.stripeTestKey,true);assert.equal(d.configurationComplete,false);assert.equal(d.providerConnectivityVerified,false);assert.equal(d.productionReady,false);
  for(const secretValue of ['sk_test_example','whsec_example','private_identity_example','price_test'])assert.ok(!JSON.stringify(d).includes(secretValue));
+});
+test('Stripe price diagnostics require explicit inspection flag and staging administrator, and are read-only while payment is disabled',async t=>{
+ const {readiness,sql}=await fixture(t);let calls=0;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{calls++;assert.equal(options.method,'GET');assert.equal(url,'https://api.stripe.com/v1/prices/price_test');return Response.json(approvedStripePrice);});
+ const query='?stripePrices=1',override={PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true'};
+ assert.equal((await readiness({account:null,query,override})).status,401);
+ assert.equal((await readiness({account:'a',query,override})).status,403);
+ assert.equal((await readiness({query})).status,503);
+ assert.equal((await readiness({query,override:{...override,STRIPE_TEST_SECRET:'sk_live_example'}})).status,200);
+ assert.equal((await readiness({query,override,host:'https://businesscheck.pages.dev'})).status,503);
+ assert.equal((await readiness({override})).status,200);assert.equal(calls,0);
+ const result=await readiness({query,override}),d=await result.json();assert.equal(result.status,200);assert.equal(calls,1);assert.equal(d.scope,'local_configuration_and_test_price_read');assert.equal(d.stripePriceReadVerified,true);assert.deepEqual(d.stripePriceChecks,[{plan:'professional',status:'verified'}]);assert.equal(d.productionReady,false);assert.equal(d.providerConnectivityVerified,false);assert.equal(d.checks.paymentSandboxEnabled,false);
+ assert.ok(!JSON.stringify(d).includes('price_test'));assert.ok(!JSON.stringify(d).includes('sk_test_example'));assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_attempts').get().n,0);
+});
+test('price diagnostics use only fixed outcomes for rejected credentials, absent prices, rate limits, malformed or mismatched test prices',async t=>{
+ const {readiness}=await fixture(t);let respond;
+ t.mock.method(globalThis,'fetch',async (url,options)=>{assert.equal(options.method,'GET');return respond();});
+ const cases=[[()=>new Response('private provider details',{status:401}),'credentials_rejected'],[()=>new Response('private provider details',{status:404}),'price_not_found'],[()=>new Response('private provider details',{status:429}),'provider_rate_limited'],[()=>{throw Error('private network info');},'provider_read_failed'],[()=>Response.json({...approvedStripePrice,livemode:true}),'provider_read_failed'],[()=>Response.json({...approvedStripePrice,unit_amount:999}),'price_mismatch']];
+ for(const [fn,status] of cases){respond=fn;const r=await readiness({query:'?stripePrices=1',override:{PAYMENT_SANDBOX_INSPECTION_ENABLED:'true'}});assert.equal(r.status,200);const d=await r.json();assert.deepEqual(d.stripePriceChecks,[{plan:'professional',status}]);assert.equal(d.stripePriceReadVerified,false);assert.ok(!JSON.stringify(d).includes('private'));assert.ok(!JSON.stringify(d).includes('price_test'));}
 });
 test('configuration checks reject placeholder prices and duplicate price IDs',()=>{
  const policy={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'price_REPLACE_TEST'}}};

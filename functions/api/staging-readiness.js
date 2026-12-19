@@ -1,6 +1,7 @@
 import {pilotEmailList} from '../../server-preparation/pilot-admission.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {checkoutPlans,checkoutPrice} from '../../server-preparation/checkout-gate.js';
+import {createStripeSandbox} from '../../server-preparation/stripe-sandbox.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const present=v=>typeof v==='string'&&v.trim().length>0;
 const https=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}};
@@ -33,7 +34,9 @@ export function stagingChecks(env,origin){
  };
  return {checks,pilot,configuredTestPlanCount:configuredPrices.length,optional:{tipTestsEnabled:env.PAYMENT_SANDBOX_TIPS==='true',adminTestsEnabled:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true'}};
 }
-// Read-only local diagnostics; does not call providers or activate any feature.
+// Read-only diagnostics. The default never calls providers. The explicitly
+// opted-in price inspection can perform only Stripe test-price GETs, subject
+// to the same staging administrator restriction and the inspection flag.
 // Must work even while the payment enable flag is false.
 export async function onRequestGet({request,env}){
  const origin=new URL(request.url).origin;
@@ -46,6 +49,16 @@ export async function onRequestGet({request,env}){
   const admins=parse(env.PAYMENT_SANDBOX_ADMIN_ACCOUNTS);
   if(!Array.isArray(admins)||!admins.every(a=>typeof a==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(a))||!admins.includes(account))return reply({error:'Forbidden.'},403);
   const local=stagingChecks(env,origin);
-  return reply({testMode:true,scope:'local_configuration_only',...local,stagingMarkerVerified:true,configurationComplete:Object.values(local.checks).every(Boolean),providerConnectivityVerified:false,productionReady:false});
+  const result={testMode:true,scope:'local_configuration_only',...local,stagingMarkerVerified:true,configurationComplete:Object.values(local.checks).every(Boolean),providerConnectivityVerified:false,productionReady:false};
+  if(new URL(request.url).searchParams.get('stripePrices')==='1'){
+   if(env.PAYMENT_SANDBOX_INSPECTION_ENABLED!=='true')return reply({error:'Provider inspection unavailable.'},503);
+   if(!local.checks.stripeTestKey||!local.checks.stripeTestPrices)return reply({...result,stripePriceReadVerified:false,stripePriceInspection:'invalid_configuration',stripePriceChecks:[]});
+   const adapter=createStripeSandbox({secret:env.STRIPE_TEST_SECRET,origin,enabled:true});
+   const policy=parse(env.PAYMENT_SANDBOX_POLICY);
+   const prices=checkoutPlans.map(plan=>checkoutPrice(policy,plan)).filter(Boolean);
+   const stripePriceChecks=await Promise.all(prices.map(async p=>({plan:p.plan,status:await adapter.inspectSubscriptionPrice(p)})));
+   return reply({...result,scope:'local_configuration_and_test_price_read',stripePriceInspection:'complete',stripePriceChecks,stripePriceReadVerified:stripePriceChecks.length>0&&stripePriceChecks.every(p=>p.status==='verified')});
+  }
+  return reply(result);
  }catch{return reply({error:'Diagnostics unavailable.'},503);}
 }
