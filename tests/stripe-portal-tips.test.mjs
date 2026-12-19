@@ -42,8 +42,13 @@ test('tip checkout is one-time, exact amount, and returns only to staging',async
  for(const patch of [{enabled:false},{secret:'sk_live_example'},{reservation:{...reservation,amountMinor:0}},{origin:'https://businesscheck.pages.dev'}])await assert.rejects(()=>createStripeTipCheckout({...args,...patch}));
  assert.equal(calls,1);
 });
+test('tip checkout accepts Stripe modern hosted route and preserves its fragment',async()=>{
+ const url='https://checkout.stripe.com/g/pay/cs_test_tip#test_fragment';
+ const r=await createStripeTipCheckout({reservation,workspace:'w1',secret,enabled:true,origin,fetcher:async()=>Response.json({...tipSession,url})});
+ assert.equal(r.url,url);assert.equal(r.sessionId,tipSession.id);
+});
 test('tip checkout rejects wrong amount, subscription mode or untrusted redirect',async()=>{
- for(const patch of [{amount_total:501},{mode:'subscription'},{url:'https://example.test'},{metadata:{...meta,workspace_id:'w2'}},{livemode:true}]){
+ for(const patch of [{amount_total:501},{mode:'subscription'},{url:'https://example.test'},{url:'https://checkout.stripe.com/g/pay/cs_test_other'},{url:'https://checkout.stripe.com/c/pay/cs_test_tip_suffix'},{metadata:{...meta,workspace_id:'w2'}},{livemode:true}]){
   await assert.rejects(()=>createStripeTipCheckout({reservation,workspace:'w1',secret,enabled:true,origin,fetcher:async()=>Response.json({...tipSession,...patch})}));
  }
 });

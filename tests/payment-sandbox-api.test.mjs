@@ -5,7 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {createHmac} from 'node:crypto';
 import {sessionHash} from '../server-preparation/sessions.js';
-import {sandboxReturnUrl} from '../server-preparation/stripe-return-url.js';
+import {sandboxReturnUrl,verifiedHostedCheckoutUrl} from '../server-preparation/stripe-return-url.js';
 import {onRequestGet,onRequestPost} from '../functions/api/payment-sandbox.js';
 import {onRequestPost as webhook} from '../functions/api/stripe-webhook-sandbox.js';
 import {onRequestGet as refundGet,onRequestPost as refundPost} from '../functions/api/refund-sandbox.js';
@@ -52,6 +52,17 @@ test('sandbox refuses production, live keys, missing configuration and unmarked 
  assert.throws(()=>sandboxReturnUrl('https://businesscheck.pages.dev'));assert.throws(()=>sandboxReturnUrl(origin+'/redirect'));
  assert.equal(sandboxReturnUrl(origin),origin+'/payment-sandbox.html');
 });
+test('Stripe-hosted checkout accepts both observed routes only with the exact test session',()=>{
+ const id='cs_test_expected';
+ for(const path of ['/c/pay/','/g/pay/']){
+  const u='https://checkout.stripe.com'+path+id+'#test_fragment';
+  assert.equal(verifiedHostedCheckoutUrl(u,id),u);
+ }
+ for(const u of ['https://checkout.stripe.com/g/pay/cs_test_other','https://checkout.stripe.com/c/pay/'+id+'suffix','https://checkout.stripe.com/g/pay/'+id+'/extra','https://checkout.stripe.com.example.test/g/pay/'+id,'https://user:pass@checkout.stripe.com/g/pay/'+id,'http://checkout.stripe.com/g/pay/'+id,'https://checkout.stripe.com/other/'+id]){
+  assert.throws(()=>verifiedHostedCheckoutUrl(u,id));
+ }
+ assert.throws(()=>verifiedHostedCheckoutUrl('https://checkout.stripe.com/g/pay/cs_live_x','cs_live_x'));
+});
 test('only owners see their own checkout options, with no provider identifiers',async t=>{
  const {call}=await fixture(t);
  const r=await call();assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
@@ -78,10 +89,10 @@ test('authenticated checkout reserves once, uses approved price and returns to s
   assert.ok(url.endsWith('/checkout/sessions'));const p=new URLSearchParams(options.body);
   assert.equal(p.get('line_items[0][price]'),'price_test');assert.equal(p.get('success_url'),origin+'/payment-sandbox.html');assert.equal(p.get('cancel_url'),origin+'/payment-sandbox.html');
   const id=p.get('client_reference_id');assert.equal(options.headers['Idempotency-Key'],'businesscheck/checkout/'+id);
-  return Response.json({id:'cs_test_mock',object:'checkout.session',livemode:false,status:'open',mode:'subscription',client_reference_id:id,metadata:{workspace_id:'w1'},amount_total:1500,currency:'usd',url:'https://checkout.stripe.com/c/pay/cs_test_mock'});
+  return Response.json({id:'cs_test_mock',object:'checkout.session',livemode:false,status:'open',mode:'subscription',client_reference_id:id,metadata:{workspace_id:'w1'},amount_total:1500,currency:'usd',url:'https://checkout.stripe.com/g/pay/cs_test_mock#test_fragment'});
  });
  const body={workspace:'w1',action:'subscription',plan:'professional',amountMinor:1};
- const r=await call({body});assert.equal(r.status,200);assert.equal((await r.json()).testMode,true);
+ const r=await call({body});assert.equal(r.status,200);const result=await r.json();assert.equal(result.testMode,true);assert.equal(result.url,'https://checkout.stripe.com/g/pay/cs_test_mock#test_fragment');
  assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'open');
  assert.equal((await call({body})).status,409);assert.equal(calls,2);
 });

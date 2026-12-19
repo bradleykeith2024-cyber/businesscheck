@@ -1,4 +1,4 @@
-import {sandboxReturnUrl} from './stripe-return-url.js';
+import {sandboxReturnUrl,verifiedHostedCheckoutUrl} from './stripe-return-url.js';
 // Sandbox-only Stripe Checkout adapter. No live keys or browser credentials.
 // API reference: https://docs.stripe.com/api/checkout/sessions/create?api-version=2025-08-27.basil
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
@@ -51,9 +51,7 @@ export function createStripeSandbox({secret,enabled,origin,fetcher=fetch}){
   return async()=>{
    const session=await request('checkout/sessions',body,reservation.idempotencyKey);
    if(session.object!=='checkout.session'||session.status!=='open'||session.mode!=='subscription'||session.client_reference_id!==attempt||session.metadata?.workspace_id!==workspace||session.amount_total!==p.amountMinor||session.currency!=='usd'||typeof session.id!=='string'||!/^cs_test_[A-Za-z0-9_]{1,192}$/.test(session.id)||typeof session.url!=='string')throw Error('Unexpected checkout session; reconcile before retry');
-   const url=new URL(session.url);
-   if(url.origin!=='https://checkout.stripe.com'||url.username||url.password||!url.pathname.startsWith('/c/pay/'+session.id))throw Error('Unexpected checkout URL');
-   return {sessionId:session.id,url:session.url};
+   return {sessionId:session.id,url:verifiedHostedCheckoutUrl(session.url,session.id)};
   };
  }
  async function createSubscriptionCheckout(args){return (await prepareSubscriptionCheckout(args))();}

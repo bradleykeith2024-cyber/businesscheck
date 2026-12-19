@@ -1,4 +1,4 @@
-import {sandboxReturnUrl} from './stripe-return-url.js';
+import {sandboxReturnUrl,verifiedHostedCheckoutUrl} from './stripe-return-url.js';
 import {validTipAmount,completeTip} from './voluntary-tips.js';
 import {verifyStripeSandboxEvent} from './stripe-webhook-signature.js';
 const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_-]{1,200}$/.test(v);
@@ -19,9 +19,7 @@ export async function createStripeTipCheckout({reservation,workspace,secret,enab
  const body=new URLSearchParams({mode:'payment',success_url:returnUrl,cancel_url:returnUrl,'payment_method_types[0]':'card','line_items[0][quantity]':'1','line_items[0][price_data][currency]':'usd','line_items[0][price_data][unit_amount]':String(amount),'line_items[0][price_data][product_data][name]':'Optional one-time BusinessCheck tip','adaptive_pricing[enabled]':'false','automatic_tax[enabled]':'false',allow_promotion_codes:'false',client_reference_id:attempt,'metadata[tip_id]':attempt,'metadata[workspace_id]':workspace,'metadata[purpose]':'tip','payment_intent_data[metadata][tip_id]':attempt,'payment_intent_data[metadata][workspace_id]':workspace,'payment_intent_data[metadata][purpose]':'tip'});
  const s=await request(secret,fetcher,'checkout/sessions',body,reservation.idempotencyKey);
  if(s.object!=='checkout.session'||s.status!=='open'||s.mode!=='payment'||s.client_reference_id!==attempt||s.metadata?.tip_id!==attempt||s.metadata?.workspace_id!==workspace||s.metadata?.purpose!=='tip'||s.currency!=='usd'||s.amount_total!==amount||!valid(s.id,'cs_test_')||typeof s.url!=='string')throw Error('Unexpected tip checkout');
- const url=new URL(s.url);
- if(url.origin!=='https://checkout.stripe.com'||url.username||url.password||url.pathname!=='/c/pay/'+s.id)throw Error('Unexpected checkout URL');
- return {sessionId:s.id,url:s.url};
+ return {sessionId:s.id,url:verifiedHostedCheckoutUrl(s.url,s.id)};
 }
 export async function readStripeTipPayment({event,secret,fetcher=fetch}){
  if(!configOk(secret)||event?.livemode!==false||event.type!=='checkout.session.completed'||!valid(event.id,'evt_')||!Number.isSafeInteger(event.created))return null;
