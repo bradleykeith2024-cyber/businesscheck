@@ -2,6 +2,8 @@ import {verifyStripeSandboxEvent} from './stripe-webhook-signature.js';
 import {verifyStripeInvoicePayment} from './stripe-initial-payment.js';
 import {applyRenewal} from './subscription-renewal.js';
 const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_]{1,200}$/.test(v);
+// Local workspace and checkout IDs use the application's UUID-compatible identifier format.
+const validLocalId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 
 // Accept only a recurring, single-price card invoice for the currently active
 // sandbox subscription. Never initiate a charge or infer payment from an event.
@@ -21,7 +23,7 @@ export async function readStripeRenewal({event,secret,fetcher=fetch}){
  const subscriptionId=inv.parent?.subscription_details?.subscription,customerId=inv.customer;
  if(inv.billing_reason!=='subscription_cycle'||inv.status!=='paid'||inv.parent?.type!=='subscription_details'||!valid(subscriptionId,'sub_')||!valid(customerId,'cus_'))return null;
  const sub=await get('subscriptions/'+subscriptionId);
- if(sub?.id!==subscriptionId||sub.object!=='subscription'||sub.livemode!==false||sub.metadata?.purpose!=='subscription'||!valid(sub.metadata.workspace_id,'')||!valid(sub.metadata.checkout_id,''))return null;
+ if(sub?.id!==subscriptionId||sub.object!=='subscription'||sub.livemode!==false||sub.metadata?.purpose!=='subscription'||!validLocalId(sub.metadata.workspace_id)||!validLocalId(sub.metadata.checkout_id))return null;
  const verified=await verifyStripeInvoicePayment({get,sub,inv,invoiceId,customerId,billingReason:'subscription_cycle'});
  if(!verified)return null;
  return {eventId:event.id,workspaceId:sub.metadata.workspace_id,customerId,subscriptionId,mode:'subscription',status:'active',paymentStatus:'paid',initialPayment:false,quantity:1,currency:'USD',interval:'month',...verified};
