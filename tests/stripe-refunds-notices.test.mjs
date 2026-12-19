@@ -27,9 +27,9 @@ test('refund verification rejects unapproved, partial, disputed and mismatched p
  for(const patch of [{status:'pending'},{reason_category:'billing_error'}]){const f=refundFixture();Object.assign(f.record,patch);assert.equal(await f.read(),null);}
 });
 function noticeFixture(){
- const billing={workspace_id:'w1',provider_customer_id:'cus_1',provider_subscription_id:'sub_1',period_end:now+100};
+ const billing={workspace_id:'11111111-2222-4333-8444-555555555555',provider_customer_id:'cus_1',provider_subscription_id:'sub_1',period_end:now+100};
  const objects={
- '/v1/subscriptions/sub_1':{id:'sub_1',object:'subscription',livemode:false,status:'active',customer:'cus_1',latest_invoice:'in_1',cancel_at_period_end:true,metadata:{workspace_id:'w1',checkout_id:'attempt1',purpose:'subscription'}},
+ '/v1/subscriptions/sub_1':{id:'sub_1',object:'subscription',livemode:false,status:'active',customer:'cus_1',latest_invoice:'in_1',cancel_at_period_end:true,metadata:{workspace_id:'11111111-2222-4333-8444-555555555555',checkout_id:'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',purpose:'subscription'}},
  '/v1/invoices/in_1':{id:'in_1',object:'invoice',livemode:false,customer:'cus_1',billing_reason:'subscription_cycle',status:'open',attempted:true,amount_remaining:1500,parent:{type:'subscription_details',subscription_details:{subscription:'sub_1'}}}
  };
  const event={id:'evt_notice',livemode:false,type:'customer.subscription.updated',created:now,data:{object:{id:'sub_1',cancel_at_period_end:true},previous_attributes:{cancel_at_period_end:false}}};
@@ -52,4 +52,11 @@ test('failed renewal records a notice without reducing paid access',async()=>{
  const f=noticeFixture();f.event.type='invoice.payment_failed';f.event.data.object.id='in_1';f.objects['/v1/subscriptions/sub_1'].status='past_due';
  const s=await f.read();assert.equal(s.kind,'payment_failed');assert.equal(s.paidPeriodEnd,now+100);assert.equal(s.paymentStatus,'failed');
  f.objects['/v1/invoices/in_1'].status='paid';assert.equal(await f.read(),null);
+});
+
+test('subscription notices reject malformed local IDs without loosening Stripe IDs',async()=>{
+ for(const metadata of [{workspace_id:'w/other'},{checkout_id:'bad space'},{checkout_id:''},{checkout_id:'x'.repeat(129)}]){
+  const f=noticeFixture();Object.assign(f.objects['/v1/subscriptions/sub_1'].metadata,metadata);assert.equal(await f.read(),null);
+ }
+ const f=noticeFixture();f.event.data.object.id='sub_bad-id';assert.equal(await f.read(),null);
 });
