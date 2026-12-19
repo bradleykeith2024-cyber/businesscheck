@@ -238,6 +238,35 @@ try{
  await DB.prepare('UPDATE account_sessions SET created_at=?,expires_at=? WHERE token_hash=?').bind(now()-60,now()-1,repeatHash).run();
  await expectStatus(session(context('/api/session',{cookie:cookiePair(repeat.cookie)})),401);
  const accountA=(await DB.prepare('SELECT id FROM accounts WHERE email=?').bind(alice.email).first()).id;
+ // Pilot withdrawal: two independent active sessions must be revoked without
+ // deleting the account, workspace, or another participant's sessions.
+ const withdrawalCookies=[cookiePair((await finish(await begin(),alice)).cookie),cookiePair((await finish(await begin(),alice)).cookie)];
+ for(const cookie of withdrawalCookies)await expectStatus(session(context('/api/session',{cookie})),200);
+ env.CUSTOMER_PILOT_EMAILS=JSON.stringify([bob.email]);
+ await assert.rejects(finish(await begin(),alice),/Pilot admission denied/);
+ // Changing admission alone is not session revocation.
+ for(const cookie of withdrawalCookies)await expectStatus(session(context('/api/session',{cookie})),200);
+ const withdrawalTime=now();
+ const withdrawal=await DB.prepare('UPDATE account_sessions SET revoked_at=? WHERE account_id=? AND revoked_at IS NULL AND expires_at>?').bind(withdrawalTime,accountA,withdrawalTime).run();
+ assert.equal(withdrawal.success,true);assert.equal(withdrawal.meta.changes,2);
+ for(const cookie of withdrawalCookies){
+  await expectStatus(session(context('/api/session',{cookie})),401);
+  await expectStatus(workspaces(context('/api/workspaces',{cookie})),401);
+  await expectStatus(doc(documentGet,cookie,wa.id),401);
+ }
+ await expectStatus(session(context('/api/session',{cookie:cookieB})),200);
+ assert.equal(await count('accounts'),2);assert.equal(await count('workspaces'),2);
+ assert.deepEqual((await(await doc(documentGet,cookieB,wb.id)).json()).payload,pb);
+ // Readmission is independent of the revoked cookies; the next restriction test
+ // requires a fresh eligible login. Revoked cookies must stay invalid.
+ env.CUSTOMER_PILOT_EMAILS=JSON.stringify([alice.email,bob.email]);
+ for(const cookie of withdrawalCookies)await expectStatus(session(context('/api/session',{cookie})),401);
+ const readmitted=await finish(await begin(),alice);
+ assert.ok(readmitted.allowed&&!readmitted.created);
+ await expectStatus(session(context('/api/session',{cookie:cookiePair(readmitted.cookie)})),200);
+ assert.deepEqual((await(await doc(documentGet,cookiePair(readmitted.cookie),wa.id)).json()).payload,pa);
+ console.log('PASS: pilot withdrawal blocks fresh sign-in and revokes all selected active sessions without removing workspace data or affecting the other test account.');
+
  await DB.prepare("INSERT INTO account_restrictions(id,account_id,kind,reason,approved_by,starts_at) VALUES(?,?,'permanent','confirmed_fraud','fictional-reviewer',?)").bind('fictional-restriction',accountA,now()-1).run();
  assert.equal((await finish(await begin(),alice)).allowed,false);
  await expectStatus(session(context('/api/session',{cookie:cookieB})),200);
