@@ -1,6 +1,8 @@
 import {verifyStripeSandboxEvent} from './stripe-webhook-signature.js';
 import {applySubscriptionNotice} from './subscription-notices.js';
 const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_]{1,200}$/.test(v);
+// Local workspace and checkout IDs use the application's UUID-compatible identifier format.
+const validLocalId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const types=['invoice.payment_failed','customer.subscription.updated','customer.subscription.deleted'];
 
 // Read current Stripe state before recording a notice. Use the locally
@@ -21,7 +23,7 @@ export async function readStripeNotice({event,secret,db,fetcher=fetch}){
  }
  if(!valid(subId,'sub_'))return null;
  const sub=await get('subscriptions/'+subId);
- if(sub?.id!==subId||sub.object!=='subscription'||sub.livemode!==false||!valid(sub.customer,'cus_')||sub.metadata?.purpose!=='subscription'||!valid(sub.metadata.workspace_id,'')||!valid(sub.metadata.checkout_id,''))return null;
+ if(sub?.id!==subId||sub.object!=='subscription'||sub.livemode!==false||!valid(sub.customer,'cus_')||sub.metadata?.purpose!=='subscription'||!validLocalId(sub.metadata.workspace_id)||!validLocalId(sub.metadata.checkout_id))return null;
  const billing=await db.prepare("SELECT workspace_id,provider_customer_id,provider_subscription_id,period_end FROM billing_accounts WHERE provider_subscription_id=?").bind(subId).first();
  if(!billing||billing.workspace_id!==sub.metadata.workspace_id||billing.provider_customer_id!==sub.customer||!Number.isSafeInteger(billing.period_end))return null;
  const base={eventId:event.id,workspaceId:billing.workspace_id,customerId:sub.customer,subscriptionId:subId,observedAt:event.created,paidPeriodEnd:billing.period_end};
