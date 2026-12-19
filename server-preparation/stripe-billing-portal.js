@@ -22,6 +22,9 @@ export async function createStripeBillingPortal({db,account,workspace,now,secret
  const session=await request('billing_portal/sessions',new URLSearchParams({customer:billing.provider_customer_id,configuration:configurationId,return_url:returnUrl}));
  if(session.object!=='billing_portal.session'||session.customer!==billing.provider_customer_id||session.configuration!==configurationId||!valid(session.id,'bps_')||typeof session.url!=='string'||session.return_url!==returnUrl)throw Error('Unexpected billing portal session');
  const url=new URL(session.url);
- if(url.origin!=='https://billing.stripe.com'||url.username||url.password||!url.pathname.startsWith('/p/session/'))throw Error('Unexpected billing portal URL');
+ // Stripe may return the legacy path token or the newer query token. Never log either token.
+ const legacy=/^\/p\/session\/[A-Za-z0-9_-]{1,512}$/.test(url.pathname)&&!url.search;
+ const current=url.pathname==='/p/session'&&/^\?secret=[A-Za-z0-9_-]{1,512}$/.test(url.search);
+ if(url.origin!=='https://billing.stripe.com'||url.username||url.password||url.hash||!(legacy||current))throw Error('Unexpected billing portal URL');
  return {allowed:true,url:session.url};
 }
