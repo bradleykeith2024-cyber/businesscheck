@@ -1,3 +1,4 @@
+import {isSandboxOrigin} from '../../server-preparation/stripe-return-url.js';
 import {recoverExpiredCheckout} from '../../server-preparation/checkout-expiry-recovery.js';
 import {inspectCheckout} from '../../server-preparation/stripe-checkout-inspection.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
@@ -7,7 +8,7 @@ const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 // checkout creation is disabled. No provider requests or billing mutations.
 export async function onRequestGet({request,env}){
  const origin=new URL(request.url).origin;
- if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||origin==='https://businesscheck.pages.dev'||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin))return reply({error:'Reconciliation unavailable.'},503);
+ if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||!isSandboxOrigin(origin))return reply({error:'Reconciliation unavailable.'},503);
  try{
   const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();
   if(marker?.origin!==origin)return reply({error:'Reconciliation unavailable.'},503);
@@ -45,7 +46,7 @@ export async function onRequestGet({request,env}){
 
 export async function onRequestPost({request,env}){
  const origin=new URL(request.url).origin;
- if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||env.PAYMENT_SANDBOX_INSPECTION_ENABLED!=='true'||env.PAYMENT_SANDBOX_RECOVERY_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||origin==='https://businesscheck.pages.dev'||!/^https:\/\/[a-z0-9-]+\.pages\.dev$/.test(origin)||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return reply({error:'Recovery unavailable.'},503);
+ if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||env.PAYMENT_SANDBOX_INSPECTION_ENABLED!=='true'||env.PAYMENT_SANDBOX_RECOVERY_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||!isSandboxOrigin(origin)||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return reply({error:'Recovery unavailable.'},503);
  if(request.headers.get('Origin')!==origin)return reply({error:'Origin denied.'},403);
  try{
   const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();

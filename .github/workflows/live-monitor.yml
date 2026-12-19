@@ -36,7 +36,14 @@ jobs:
               {origin,path:'/welcome',status:200,title:'BusinessCheck AI | Your small business command center'},
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
               {origin,path:'/api/session',status:live?503:401,json:live?{authenticated:false,error:disabled}:{authenticated:false}},
-              {origin,path:'/api/workspaces',status:live?503:401,json:{error:live?disabled:'Unauthorized.'}}
+              {origin,path:'/api/workspaces',status:live?503:401,json:{error:live?disabled:'Unauthorized.'}},
+              ...(live?[
+                {origin,path:'/api/payment-sandbox',status:503,json:{error:'Sandbox billing unavailable.'}},
+                {origin,path:'/api/refund-sandbox',status:503,json:{error:'Sandbox refunds unavailable.'}},
+                {origin,path:'/api/fraud-sandbox',status:503,json:{error:'Sandbox administration unavailable.'}},
+                {origin,path:'/api/reconciliation-sandbox',status:503,json:{error:'Reconciliation unavailable.'}},
+                {origin,path:'/api/staging-readiness',status:503,json:{error:'Diagnostics unavailable.'}}
+              ]:[])
             ];
           });
           function requireCondition(ok,message){if(!ok)throw new Error(message);}
@@ -85,6 +92,9 @@ jobs:
           assert.deepEqual(hops,[www+wwwSample.path,custom+wwwSample.path]);
           await assert.rejects(inspect(wwwSample,async()=>redirect('http://businesscheckai.com'+wwwSample.path)),/unexpected canonical redirect/);
           await assert.rejects(inspect(wwwSample,async()=>redirect(custom+'/welcome')),/unexpected canonical redirect/);
+          const paymentSample=checks.find(c=>c.origin===production&&c.path==='/api/payment-sandbox');
+          await inspect(paymentSample,fake(JSON.stringify(paymentSample.json),503));
+          await assert.rejects(inspect(paymentSample,fake('{"testMode":true}',200)),/unexpected HTTP status/);
           console.log('PASS monitor failure-detection self-tests');
           if(process.env.BC_MONITOR_SELF_TEST_ONLY==='1')process.exit(0);
           const outcomes=await Promise.all(checks.map(async check=>{
