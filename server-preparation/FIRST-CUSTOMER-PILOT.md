@@ -143,3 +143,25 @@ Fail the mobile gate for blocked navigation, off-screen essential actions, unsav
 - Commit `722bd34738b8a4bd1c3bc3e3a3051490005ac73c` expands `tests/mobile-smoke.mjs` with a simulated signed-in owner and strictly local in-memory API fixtures. Unrecognized writes fail rather than contacting any external service; profile, customer, quote and job writes are isolated to the fixture per viewport.
 - [Mobile workflow run 50408916905](https://github.com/bradleykeith2024-cyber/businesscheck/actions/runs/50408916905) succeeded. Its logs explicitly record successful public/gated and fictional authenticated owner checks at 360×800, 390×844 and 844×390. The owner tests save the profile, customer, $90 quote draft and unassigned calendar job, verify page width, filter the calendar, reload and verify the fictional records persist. The AI endpoint workflow at the same commit succeeded; database regression was still running at the mobile check.
 - The local executor lacked a functioning Chromium binary; the browser execution evidence is from GitHub Actions, not a local browser run. This extends responsive simulated workflow coverage, not a live authenticated staging mobile or physical handset acceptance test. Keyboard, zoom, assistive-technology and physical-device checks remain pending. Do not enable public registration, payments, paid AI or automated outreach on this evidence alone.
+
+## Pilot release evidence — December 20, 2026
+
+The following evidence does **not** authorize external invitations or paid launch. All live verification used the existing controlled test accounts, anonymous probes or isolated Stripe test mode.
+
+| Gate | Current evidence / remaining action |
+| --- | --- |
+| Deployment and anonymous access | Main commit `f969ec986f976f655d4133021640febe36fa09dc` passed application, mobile and database workflows. [Live monitor run 50646806149](https://github.com/bradleykeith2024-cyber/businesscheck/actions/runs/50646806149): 35/35 probes, including exact anonymous authentication denial and disabled production sandbox endpoints, passed. This is not authenticated production workflow evidence. |
+| Existing internal workflows | Earlier controlled staging account isolation and fictional profile/customer/quote/job checks are recorded above. Recheck a complete owner workflow on the current deployed revision and approved pilot environment. |
+| Mobile and accessibility | Automated responsive, keyboard and reflow checks have passed; physical handset and live authenticated mobile acceptance remain separate gates. |
+| Withdrawal | `tests/pilot-withdrawal.test.mjs` exercises the documented two-step allowlist removal and scoped session revocation with synthetic identities and migrated local SQLite. It uses a fictional verified identity exchange, not an actual Google callback. This does not establish live withdrawal readiness; rehearse with controlled test accounts before enabling an external participant. |
+| Privacy and recovery | Review the latest migration, export, deletion-request review and remote full-schema restoration evidence. Confirm production-specific backup scope, incident response and session invalidation. Do not treat a cancellation or pending deletion request as deletion fulfillment. |
+| Pilot feedback | Voluntary private feedback and administrator-aggregate access have local tests. Verify the actual invited-account authorization and administrator separation in the intended environment before enabling feedback. |
+| Payments | In staging, a delayed deletion for a previously fully refunded test subscription and an unpaid expired checkout were safely acknowledged after read-only local record verification. Stripe returned HTTP 200 on both retries, and the expired checkout remained expired with no activation. Historic attempts can remain red despite recovery. No real charge, new refund or entitlement was issued. Live checkout, approved pricing and commercial terms remain separate gates. |
+
+### Before the first external invitation
+
+1. Choose one consenting owner-operated service business and agree on fictional data only. Do not share an invitation or add an email before owner approval.
+2. Review the unresolved gates above and the production launch runbook. Verify the exact intended deployment, allowlist, database and optional-service safety controls. Keep public registration, real payments, paid AI, automated sending and unreviewed integrations off.
+3. Confirm access with the participant's verified email through the authorized private configuration; do not request a password or verification code. Record only non-sensitive acceptance evidence.
+4. Ask the participant to save a fictional profile, customer, quote and job, sign out, sign back in and verify persistence. Ask for voluntary private feedback. Keep the participant count to one initially.
+5. Stop invitations if isolation, privacy, persistence, authentication or recovery fails. Withdraw access by the reviewed two-step procedure in PRODUCTION-LAUNCH.md and preserve data for the separate privacy process. A successful pilot does not authorize live billing or public registration.
