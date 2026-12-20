@@ -29,7 +29,7 @@ jobs:
           // Production schema initialization has completed and owner-approved monitoring
           // now requires anonymous access to fail with 401 on every reviewed host.
           // Sandbox billing and diagnostics must remain unavailable on production.
-          // Empty JSON POST intentionally omits both password and message; no provider call is possible in the reviewed implementation.
+          // Valid synthetic AI probe omits all credentials; no provider call is possible in the reviewed implementation.
           const checks=[production,custom,www,staging].flatMap(origin=>{
             const live=origin!==staging;
             return [
@@ -38,7 +38,7 @@ jobs:
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
               {origin,path:'/api/session',status:401,json:{authenticated:false}},
               {origin,path:'/api/workspaces',status:401,json:{error:'Unauthorized.'}},
-              {origin,path:'/api/chat',method:'POST',status:503,json:{error:'AI service is not enabled.'}},
+              {origin,path:'/api/chat',method:'POST',status:live?401:503,json:{error:live?'Customer AI request denied.':'AI service is not enabled.'}},
               ...(live?[
                 {origin,path:'/api/payment-sandbox',status:503,json:{error:'Sandbox billing unavailable.'}},
                 {origin,path:'/api/refund-sandbox',status:503,json:{error:'Sandbox refunds unavailable.'}},
@@ -50,14 +50,14 @@ jobs:
           });
           function requireCondition(ok,message){if(!ok)throw new Error(message);}
           async function inspect(check,fetcher=fetch){
-            const request=()=>({method:check.method||'GET',redirect:'manual',cache:'no-store',
-              credentials:'omit',signal:AbortSignal.timeout(12000),...(check.method==='POST'?{headers:{'Content-Type':'application/json'},body:'{}'}:{})});
-            let r=await fetcher(check.origin+check.path,request());
+            const request=(origin)=>({method:check.method||'GET',redirect:'manual',cache:'no-store',
+              credentials:'omit',signal:AbortSignal.timeout(12000),...(check.method==='POST'?{headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({message:'Anonymous monitor probe',workspace:'monitor-no-workspace',webSearch:false})}:{})});
+            let r=await fetcher(check.origin+check.path,request(check.origin));
             // WWW may serve the site directly or redirect to the identical HTTPS apex path.
             // Never follow arbitrary redirects, downgrade HTTPS, or accept another destination.
             if(check.origin===www&&[301,302,307,308].includes(r.status)){
               requireCondition(r.headers.get('location')===custom+check.path,'unexpected canonical redirect');
-              r=await fetcher(custom+check.path,request());
+              r=await fetcher(custom+check.path,request(custom));
             }
             requireCondition(r.status===check.status,'unexpected HTTP status '+r.status+' (expected '+check.status+')');
             const type=r.headers.get('content-type')||'';
@@ -106,13 +106,16 @@ jobs:
           const postHops=[];
           await inspect(aiPost,async(url,options)=>{
             postHops.push(url);
-            assert.equal(options.method,'POST');assert.equal(options.credentials,'omit');assert.equal(options.body,'{}');
-            assert.deepEqual(options.headers,{'Content-Type':'application/json'});
-            return url.startsWith(www)?redirect(custom+aiPost.path):new Response(JSON.stringify(aiPost.json),{status:503,headers:{'content-type':'application/json','cache-control':'no-store'}});
+            assert.equal(options.method,'POST');assert.equal(options.credentials,'omit');assert.deepEqual(JSON.parse(options.body),{message:'Anonymous monitor probe',workspace:'monitor-no-workspace',webSearch:false});
+            assert.deepEqual(options.headers,{'Content-Type':'application/json',Origin:new URL(url).origin});
+            return url.startsWith(www)?redirect(custom+aiPost.path):new Response(JSON.stringify(aiPost.json),{status:401,headers:{'content-type':'application/json','cache-control':'no-store'}});
           });
           assert.deepEqual(postHops,[www+aiPost.path,custom+aiPost.path]);
-          await assert.rejects(inspect(aiPost,fake('{"error":"Unauthorized access."}',401)),/unexpected HTTP status/);
+          await assert.rejects(inspect(aiPost,fake('{"error":"Unauthorized access."}',401)),/unexpected anonymous/);
           await assert.rejects(inspect(aiPost,fake('{"response":"unexpected"}',200)),/unexpected HTTP status/);
+          await assert.rejects(inspect(aiPost,fake('{"error":"AI service is not enabled."}',503)),/unexpected HTTP status/);
+          const stagingAI=checks.find(c=>c.origin===staging&&c.path==='/api/chat');
+          await inspect(stagingAI,fake(JSON.stringify(stagingAI.json),503));
           const paymentSample=checks.find(c=>c.origin===production&&c.path==='/api/payment-sandbox');
           await inspect(paymentSample,fake(JSON.stringify(paymentSample.json),503));
           await assert.rejects(inspect(paymentSample,fake('{"testMode":true}',200)),/unexpected HTTP status/);

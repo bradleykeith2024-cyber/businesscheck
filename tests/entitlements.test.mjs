@@ -34,7 +34,13 @@ test('actual SQLite trigger exhaustion rolls back counters and returns false',as
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
  for(const name of ['001_workspace','002_commercial','006_usage_guard','007_atomic_guard'])sql.exec(await readFile(new URL('../database/'+name+'.sql',import.meta.url),'utf8'));
  sql.exec("INSERT INTO workspaces(id,name) VALUES ('w','Test A'),('other','Test B')");
- const db={prepare(query){return {bind(...values){return {run:async()=>({meta:sql.prepare(query).run(...values)})};}};}};
+ const db={prepare(query){return {bind(...values){return {run:async()=>{
+   const before=sql.prepare('SELECT total_changes() AS n').get().n;
+   const results=sql.prepare(query).all(...values);
+   const changes=sql.prepare('SELECT total_changes() AS n').get().n-before;
+   assert.equal(changes,3,'D1 includes both trigger writes in a successful reservation');
+   return {success:true,results,meta:{changes}};
+  }};}};}};
  const first={...args,limits:{ai:1,search:0,costMicros:100},platformCeiling:10};
  assert.equal(await reserveGuarded(db,first),true);
  assert.equal(await reserveGuarded(db,{...first,requestId:'request_1234567891'}),false);
@@ -42,4 +48,21 @@ test('actual SQLite trigger exhaustion rolls back counters and returns false',as
  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM guarded_requests').get().n,1);
  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM usage_periods').get().n,1);
  assert.equal(sql.prepare('SELECT reserved_cost_micros AS n FROM platform_usage').get().n,10);
+});
+
+test('D1 reservation accepts exact returned row even when trigger writes increase changes',async()=>{
+ const db={prepare(query){assert.match(query,/RETURNING request_id$/);return {bind(...values){return {run:async()=>({success:true,results:[{request_id:values[1]}],meta:{changes:3}})};}};}};
+ assert.equal(await reserveGuarded(db,args),true);
+});
+test('missing, wrong or ambiguous returned rows and failed D1 results fail closed',async()=>{
+ for(const result of [
+  {success:true,results:[],meta:{changes:1}},
+  {success:true,results:[{request_id:'another_request_id'}],meta:{changes:3}},
+  {success:true,results:[{request_id:args.requestId},{request_id:args.requestId}]},
+  {success:false,results:[{request_id:args.requestId}]},
+  {meta:{changes:1}}
+ ]){
+  const db={prepare:()=>({bind:()=>({run:async()=>result})})};
+  assert.equal(await reserveGuarded(db,args),false);
+ }
 });
