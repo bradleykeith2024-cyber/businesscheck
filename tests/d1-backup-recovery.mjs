@@ -6,6 +6,7 @@ import {copyFileSync,existsSync,mkdirSync,mkdtempSync,readdirSync,rmSync,writeFi
 import {tmpdir} from 'node:os';
 import {join,isAbsolute} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {checkFixtureSessions} from '../scripts/recovery-remote-drill-core.mjs';
 import {fictionalSeedSql} from '../scripts/recovery-remote-fixture.mjs';
 import {onRequestGet as session} from '../functions/api/session.js';
 import {onRequestGet as documents} from '../functions/api/documents.js';
@@ -71,6 +72,9 @@ try{
  assert.equal((await session(request(DB,'/api/session',blockedToken))).status,401);
  assert.equal((await session(request(DB,'/api/session',token2))).status,200);
  const expected=await snapshot(DB);
+ // Exercise the remote drill guard against the actual migrated fixture before export.
+ checkFixtureSessions(await rows(DB,'SELECT account_id,revoked_at FROM account_sessions'),
+  await rows(DB,'SELECT 1 AS present FROM oidc_login_state'));
  assert.equal(expected.data.d1_migrations.length,files.length);
  await close();
  // Export full schema and data to a disposable file; the source uses the default local persistence directory.
