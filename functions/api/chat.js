@@ -47,11 +47,19 @@ const safeHistory = Array.isArray(history)
     }))
   : [];
 
-    if (env.CUSTOMER_AI_ENABLED !== "true" && (!env.TEST_PASSWORD || password !== env.TEST_PASSWORD)) {
-      return Response.json(
-        { error: "Unauthorized access." },
-        { status: 401 }
-      );
+    // The retired shared-password path is only available in an explicitly enabled,
+    // isolated prototype. Never fall back to it in customer or pilot mode, even
+    // if the old password remains configured or customer AI has been switched off.
+    if (env.CUSTOMER_AI_ENABLED !== "true") {
+      if (env.PROTOTYPE_AI_ENABLED !== "true" ||
+          env.CUSTOMER_AUTH_ENABLED === "true" ||
+          env.CUSTOMER_PILOT_ENABLED === "true" ||
+          env.OIDC_LOGIN_ENABLED === "true") {
+        return Response.json({error:"AI service is not enabled."},{status:503});
+      }
+      if (!env.TEST_PASSWORD || password !== env.TEST_PASSWORD) {
+        return Response.json({error:"Unauthorized access."},{status:401});
+      }
     }
 
     if (
