@@ -26,17 +26,17 @@ jobs:
           const staging='https://businesscheck-staging.pages.dev';
           const custom='https://businesscheckai.com';
           const www='https://www.businesscheckai.com';
-          // Production account access is deliberately disabled pending release.
-          // Update its expected responses only after explicit release approval.
+          // Production schema initialization has completed and owner-approved monitoring
+          // now requires anonymous access to fail with 401 on every reviewed host.
+          // Sandbox billing and diagnostics must remain unavailable on production.
           const checks=[production,custom,www,staging].flatMap(origin=>{
             const live=origin!==staging;
-            const disabled='Customer authentication is not enabled.';
             return [
               {origin,path:'/',status:200,title:'BusinessCheck AI'},
               {origin,path:'/welcome',status:200,title:'BusinessCheck AI | Your small business command center'},
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
-              {origin,path:'/api/session',status:live?503:401,json:live?{authenticated:false,error:disabled}:{authenticated:false}},
-              {origin,path:'/api/workspaces',status:live?503:401,json:{error:live?disabled:'Unauthorized.'}},
+              {origin,path:'/api/session',status:401,json:{authenticated:false}},
+              {origin,path:'/api/workspaces',status:401,json:{error:'Unauthorized.'}},
               ...(live?[
                 {origin,path:'/api/payment-sandbox',status:503,json:{error:'Sandbox billing unavailable.'}},
                 {origin,path:'/api/refund-sandbox',status:503,json:{error:'Sandbox refunds unavailable.'}},
@@ -84,11 +84,19 @@ jobs:
           await assert.rejects(inspect(sample,fake('{"authenticated":false}',401,{'content-type':'application/json'})),/missing API no-store/);
           await assert.rejects(inspect(sample,fake('not json')),/invalid API JSON/);
           await assert.rejects(inspect(sample,async()=>{throw new Error('simulated network outage');}));
+          for(const origin of [production,custom,www,staging]){
+            const sessionCheck=checks.find(c=>c.origin===origin&&c.path==='/api/session');
+            const workspaceCheck=checks.find(c=>c.origin===origin&&c.path==='/api/workspaces');
+            await inspect(sessionCheck,fake('{"authenticated":false}'));
+            await inspect(workspaceCheck,fake('{"error":"Unauthorized."}'));
+            await assert.rejects(inspect(sessionCheck,fake('{"authenticated":false}',503)),/unexpected HTTP status/);
+            await assert.rejects(inspect(workspaceCheck,fake('{"error":"Unauthorized.","records":[]}')),/unexpected anonymous/);
+          }
           const wwwSample=checks.find(c=>c.origin===www&&c.path==='/api/session');
           const wwwBody=JSON.stringify(wwwSample.json);
           const redirect=(location)=>new Response(null,{status:301,headers:{location}});
           let hops=[];
-          await inspect(wwwSample,async url=>{hops.push(url);return url.startsWith(www)?redirect(custom+wwwSample.path):new Response(wwwBody,{status:503,headers:{'content-type':'application/json','cache-control':'no-store'}});});
+          await inspect(wwwSample,async url=>{hops.push(url);return url.startsWith(www)?redirect(custom+wwwSample.path):new Response(wwwBody,{status:401,headers:{'content-type':'application/json','cache-control':'no-store'}});});
           assert.deepEqual(hops,[www+wwwSample.path,custom+wwwSample.path]);
           await assert.rejects(inspect(wwwSample,async()=>redirect('http://businesscheckai.com'+wwwSample.path)),/unexpected canonical redirect/);
           await assert.rejects(inspect(wwwSample,async()=>redirect(custom+'/welcome')),/unexpected canonical redirect/);
