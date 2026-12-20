@@ -1,4 +1,4 @@
-import {isSandboxOrigin} from '../../server-preparation/stripe-return-url.js';
+import {sandboxRequestOrigin,sandboxMarkerVerified,sandboxAdminAllowed} from '../../server-preparation/sandbox-access.js';
 import {pilotEmailList} from '../../server-preparation/pilot-admission.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {createStripeSandbox,stripeSandboxPrices} from '../../server-preparation/stripe-sandbox.js';
@@ -38,15 +38,13 @@ export function stagingChecks(env,origin){
 // to the same staging administrator restriction and the inspection flag.
 // Must work even while the payment enable flag is false.
 export async function onRequestGet({request,env}){
- const origin=new URL(request.url).origin;
- if(!env.DB||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true'||origin!==env.PAYMENT_SANDBOX_ORIGIN||!isSandboxOrigin(origin))return reply({error:'Diagnostics unavailable.'},503);
+ const origin=sandboxRequestOrigin(request,env);
+ if(!origin||env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true')return reply({error:'Diagnostics unavailable.'},503);
  try{
-  const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();
-  if(marker?.origin!==origin)return reply({error:'Diagnostics unavailable.'},503);
+  if(!await sandboxMarkerVerified(env.DB,origin))return reply({error:'Diagnostics unavailable.'},503);
   const account=await authenticatedAccount(env.DB,request,Math.floor(Date.now()/1000));
   if(!account)return reply({error:'Unauthorized.'},401);
-  const admins=parse(env.PAYMENT_SANDBOX_ADMIN_ACCOUNTS);
-  if(!Array.isArray(admins)||!admins.every(a=>typeof a==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(a))||!admins.includes(account))return reply({error:'Forbidden.'},403);
+  if(!sandboxAdminAllowed(env,account))return reply({error:'Forbidden.'},403);
   const local=stagingChecks(env,origin);
   const result={testMode:true,scope:'local_configuration_only',...local,stagingMarkerVerified:true,configurationComplete:Object.values(local.checks).every(Boolean),providerConnectivityVerified:false,productionReady:false};
   if(new URL(request.url).searchParams.get('stripePrices')==='1'){

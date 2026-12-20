@@ -1,4 +1,4 @@
-import {isSandboxOrigin} from '../../server-preparation/stripe-return-url.js';
+import {sandboxRequestOrigin,sandboxMarkerVerified} from '../../server-preparation/sandbox-access.js';
 import {restrictionStatus} from '../../server-preparation/restrictions.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {reserveCheckout,recordCheckoutCreation} from '../../server-preparation/checkout-attempts.js';
@@ -9,15 +9,12 @@ import {createStripeBillingPortal} from '../../server-preparation/stripe-billing
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 export async function sandboxConfig(request,env){
- const origin=new URL(request.url).origin;
+ const origin=sandboxRequestOrigin(request,env);
  // Production origin is intentionally excluded. Use an isolated staging host
  // with independently provisioned test accounts and an explicit database marker.
- if(env.PAYMENT_SANDBOX_ENABLED!=='true'||env.CUSTOMER_AUTH_ENABLED!=='true'||!env.DB||origin!==env.PAYMENT_SANDBOX_ORIGIN||!isSandboxOrigin(origin)||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return null;
- try{
-  const marker=await env.DB.prepare("SELECT origin FROM payment_sandbox_environment WHERE id=1 AND purpose='isolated_test_only'").bind().first();
-  if(marker?.origin!==origin)return null;
-  return {db:env.DB,secret:env.STRIPE_TEST_SECRET,origin};
- }catch{return null;}
+ if(!origin||env.PAYMENT_SANDBOX_ENABLED!=='true'||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return null;
+ if(!await sandboxMarkerVerified(env.DB,origin))return null;
+ return {db:env.DB,secret:env.STRIPE_TEST_SECRET,origin};
 }
 async function smallJson(request){
  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type')||'')||!request.body)throw Error('Invalid body');
