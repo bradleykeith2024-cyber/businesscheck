@@ -66,7 +66,7 @@ export async function onRequestPost({request,env}){
    default:return reply({received:true,ignored:true});
   }
   if(result.applied||result.reason==='already_applied')return reply({received:true});
-  if(['initial_invoice_ignored','unrelated_update','refund_not_completed'].includes(result.reason))return reply({received:true,ignored:true});
+  if(['initial_invoice_ignored','unrelated_update','refund_not_completed','refund_cancellation_already_recorded'].includes(result.reason))return reply({received:true,ignored:true});
   // Keep retryable failures visible; never acknowledge unrecorded payments
   // as processed. Manual reconciliation is still necessary for stale events.
   return reply({error:'Reconciliation required.'},503);
