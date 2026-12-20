@@ -56,3 +56,30 @@ test('disabled AI cannot fall back to prototype when customer mode is on',async(
  assert.equal(r.status,503);
  assert.equal(s.calls(),0);
 });
+
+
+// Malformed configuration must be distinguishable from exhausted allowance, must
+// not leak the policy, and must not consume a slot or reach either provider.
+test('customer AI refuses invalid policy before any entitlement or reservation query',async t=>{
+ let searches=0;
+ t.mock.method(globalThis,'fetch',async()=>{searches++;throw Error('unexpected provider call');});
+ const good={aiCostMicros:10,searchCostMicros:20,platformCeiling:100,requestsPerMinute:10,plans:{free:{ai:1,search:0,costMicros:10}}};
+ const bad=[undefined,'','{broken secret marker','null','[]',JSON.stringify({...good,plans:[]}),JSON.stringify({...good,plans:{}}),JSON.stringify({...good,requestsPerMinute:0}),JSON.stringify({...good,aiCostMicros:Number.MAX_SAFE_INTEGER}),JSON.stringify({...good,plans:{free:{ai:1,search:0}}}),JSON.stringify({...good,plans:{...good.plans,business:{ai:1,search:-1,costMicros:20}}})];
+ for(const CUSTOMER_AI_POLICY of bad){
+  let reads=0;
+  const DB={prepare(query){
+   reads++;assert.match(query,/FROM account_sessions/);
+   return {bind:()=>({first:async()=>({account_id:'fictional-account'})})};
+  }};
+  const s=setup({DB,CUSTOMER_AI_POLICY,TAVILY_API_KEY:'synthetic-only'});
+  for(const webSearch of [false,true]){
+   const req=request({webSearch});
+   req.headers.set('Cookie','__Host-bc_session='+'a'.repeat(64));
+   const r=await onRequestPost({request:req,env:s.env});
+   assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'Customer AI unavailable.'});
+   assert.equal(r.headers.get('Cache-Control'),'no-store');
+  }
+  assert.equal(reads,2);assert.equal(s.calls(),0);
+ }
+ assert.equal(searches,0);
+});
