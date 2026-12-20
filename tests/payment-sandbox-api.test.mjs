@@ -20,7 +20,14 @@ async function fixture(t){
  const now=Math.floor(Date.now()/1000),tokens={a:'a'.repeat(64),b:'b'.repeat(64)};
  sql.exec("INSERT INTO accounts(id,email) VALUES('a','a@example.test'),('b','b@example.test'); INSERT INTO workspaces(id,name) VALUES('w1','Test A'),('w2','Test B'); INSERT INTO memberships VALUES('w1','a','owner'),('w1','b','member'),('w2','b','owner');");
  for(const [id,token] of Object.entries(tokens))sql.prepare('INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,?,?,?)').run(await sessionHash(token),id,now-60,now+3600);
- const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({success:true,results:sql.prepare(query).all(...args)}),run:async()=>({success:true,meta:{changes:Number(sql.prepare(query).run(...args).changes)}})};}};}};
+ const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({success:true,results:sql.prepare(query).all(...args)}),run:async()=>{
+   // Model D1's trigger-inclusive change count and returned rows using real
+   // SQLite migrations, not a mock change count of one for every insert.
+   const before=sql.prepare('SELECT total_changes() AS n').get().n;
+   const statement=sql.prepare(query);
+   const results=/\bRETURNING\b/i.test(query)?statement.all(...args):(statement.run(...args),[]);
+   return {success:true,results,meta:{changes:sql.prepare('SELECT total_changes() AS n').get().n-before}};
+  }};}};}};
  sql.prepare("INSERT INTO payment_sandbox_environment VALUES(1,?,'isolated_test_only')").run(origin);
  const env={PAYMENT_SANDBOX_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',DB,PAYMENT_SANDBOX_ORIGIN:origin,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing,PAYMENT_SANDBOX_TIPS:'true',PAYMENT_SANDBOX_POLICY:JSON.stringify({enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'price_test'}}})};
  function call({account='a',body,host=origin,requestOrigin=origin,override={},raw}={}){
@@ -660,4 +667,16 @@ test('pilot feedback is voluntary, owner-scoped, replaceable and removable; summ
  assert.equal(data.summary.responses,1);assert.equal(data.summary.quotes,1);assert.equal(data.summary.average_ease,5);assert.equal(data.selfReported,true);
  assert.equal((await request({body:{action:'clear'}})).status,200);
  assert.equal((await (await request()).json()).feedback,null);
+});
+
+test('refund request distinguishes confirmed missing purchase from an unconfirmed storage response',async t=>{
+ const {adminCall,sql,now,DB}=await fixture(t);purchase(sql,now);
+ const body={action:'request',workspace:'w1',purchaseId:'purchase1',category:'satisfaction'};
+ for(const [result,status] of [[{success:true,results:[]},404],[{success:false,results:[]},503],[{meta:{changes:1}},503],[{success:true,results:[{review_id:'wrong',workspace_id:'w1',account_id:'a'}]},503]]){
+  const db={prepare(query){if(query.startsWith('INSERT INTO customer_refund_requests'))return {bind:()=>({run:async()=>result})};return DB.prepare(query);}};
+  const r=await adminCall({kind:'refund',account:'a',body,override:{DB:db}});
+  assert.equal(r.status,status);assert.equal(r.headers.get('Cache-Control'),'no-store');
+  assert.equal(sql.prepare('SELECT count(*) AS n FROM customer_refund_requests').get().n,0);
+ }
+ assert.equal((await adminCall({kind:'refund',account:'a',body})).status,201);
 });

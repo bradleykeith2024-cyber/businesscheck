@@ -1,11 +1,12 @@
+import {confirmedBillingWrite} from './billing-write-confirmation.js';
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
 
 // Internal platform-admin workflow only. Actor and request time must come
 // from an authenticated administrator and a recorded customer request.
 export async function approveSatisfactionRefund(db,{reviewId,actor,requestedAt,now}){
  if(!db||!validId(reviewId)||!validId(actor)||!Number.isSafeInteger(requestedAt)||requestedAt<0||!Number.isSafeInteger(now)||now<requestedAt)throw Error('Invalid refund approval');
- const result=await db.prepare("INSERT INTO satisfaction_refund_approvals(review_id,approved_by,requested_at,approved_at) VALUES(?,?,?,?)").bind(reviewId,actor,requestedAt,now).run();
- if(!result.success||result.meta?.changes!==1)throw Error('Refund approval requires review');
+ const result=await db.prepare("INSERT INTO satisfaction_refund_approvals(review_id,approved_by,requested_at,approved_at) VALUES(?,?,?,?) RETURNING review_id,approved_by").bind(reviewId,actor,requestedAt,now).run();
+ if(!confirmedBillingWrite(result,{review_id:reviewId,approved_by:actor}))throw Error('Refund approval requires review');
  return {approved:true};
 }
 
@@ -30,7 +31,7 @@ export async function completeSatisfactionRefund(db,{snapshot,now}){
  const record=await db.prepare("SELECT r.id,r.status,r.reason_category,r.provider_payment_id,r.workspace_id,ap.approved_at,i.customer_id,i.subscription_id,a.account_id,p.gross_minor,p.refunded_minor FROM refund_reviews r JOIN satisfaction_refund_approvals ap ON ap.review_id=r.id JOIN initial_subscription_activations i ON i.payment_id=r.provider_payment_id JOIN checkout_attempts a ON a.id=i.attempt_id AND a.workspace_id=r.workspace_id JOIN payment_ledger p ON p.provider_payment_id=i.payment_id AND p.workspace_id=r.workspace_id WHERE r.provider_payment_id=?").bind(snapshot.paymentId).first();
  const result=validateSatisfactionCompletion({record,snapshot,now});
  if(!result)return {applied:false,reason:'reconciliation_required'};
- const write=await db.prepare("INSERT INTO satisfaction_refund_completions(review_id,event_id,provider_refund_id,payment_id,account_id,amount_minor,completed_at,recorded_at) VALUES(?,?,?,?,?,?,?,?)").bind(result.reviewId,result.eventId,result.refundId,result.paymentId,result.accountId,result.amountMinor,result.completedAt,now).run();
- if(!write.success||write.meta?.changes!==1)throw Error('Refund completion requires reconciliation');
+ const write=await db.prepare("INSERT INTO satisfaction_refund_completions(review_id,event_id,provider_refund_id,payment_id,account_id,amount_minor,completed_at,recorded_at) VALUES(?,?,?,?,?,?,?,?) RETURNING review_id,event_id,provider_refund_id,payment_id").bind(result.reviewId,result.eventId,result.refundId,result.paymentId,result.accountId,result.amountMinor,result.completedAt,now).run();
+ if(!confirmedBillingWrite(write,{review_id:result.reviewId,event_id:result.eventId,provider_refund_id:result.refundId,payment_id:result.paymentId}))throw Error('Refund completion requires reconciliation');
  return {applied:true};
 }

@@ -1,3 +1,4 @@
+import {confirmedBillingWrite} from './billing-write-confirmation.js';
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
 
 // Accept a current provider snapshot only after signature verification and
@@ -25,7 +26,7 @@ export async function applyRenewal(db,{snapshot,now}){
  const billing=await db.prepare("SELECT b.*,a.provider_price_id,a.amount_minor FROM billing_accounts b JOIN initial_subscription_activations i ON i.subscription_id=b.provider_subscription_id JOIN checkout_attempts a ON a.id=i.attempt_id AND a.workspace_id=b.workspace_id WHERE b.provider_subscription_id=?").bind(snapshot.subscriptionId).first();
  const r=validateRenewal({billing,snapshot,now});
  if(!r)return {applied:false,reason:'reconciliation_required'};
- const result=await db.prepare("INSERT INTO subscription_renewals(event_id,payment_id,workspace_id,customer_id,subscription_id,plan_key,price_id,amount_minor,previous_end,period_end,paid_at,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)").bind(r.eventId,r.paymentId,r.workspaceId,r.customerId,r.subscriptionId,r.plan,r.priceId,r.amountMinor,r.previousEnd,r.periodEnd,r.paidAt,now).run();
- if(!result.success||result.meta?.changes!==1)throw Error('Renewal requires reconciliation');
+ const result=await db.prepare("INSERT INTO subscription_renewals(event_id,payment_id,workspace_id,customer_id,subscription_id,plan_key,price_id,amount_minor,previous_end,period_end,paid_at,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) RETURNING event_id,payment_id").bind(r.eventId,r.paymentId,r.workspaceId,r.customerId,r.subscriptionId,r.plan,r.priceId,r.amountMinor,r.previousEnd,r.periodEnd,r.paidAt,now).run();
+ if(!confirmedBillingWrite(result,{event_id:r.eventId,payment_id:r.paymentId}))throw Error('Renewal requires reconciliation');
  return {applied:true};
 }

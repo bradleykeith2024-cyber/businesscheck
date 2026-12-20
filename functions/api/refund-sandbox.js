@@ -1,3 +1,4 @@
+import {confirmedBillingWrite} from '../../server-preparation/billing-write-confirmation.js';
 import {sandboxConfig} from './payment-sandbox.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {approveSatisfactionRefund} from '../../server-preparation/satisfaction-refunds.js';
@@ -54,10 +55,12 @@ export async function onRequestPost({request,env}){
   }
   if(b.action!=='request'||!valid(b.workspace)||!valid(b.purchaseId)||!['satisfaction','billing_error','legal','other'].includes(b.category))return reply({error:'Invalid request.'},400);
   const reviewId=crypto.randomUUID();
+  let r;
   try{
-   const r=await c.db.prepare("INSERT INTO customer_refund_requests(review_id,workspace_id,account_id,payment_id,category,requested_at) SELECT ?,a.workspace_id,a.account_id,i.payment_id,?,? FROM checkout_attempts a JOIN initial_subscription_activations i ON i.attempt_id=a.id WHERE a.id=? AND a.workspace_id=? AND a.account_id=?").bind(reviewId,b.category,c.now,b.purchaseId,b.workspace,c.account).run();
-   if(!r.success||r.meta?.changes!==1)return reply({error:'Purchase unavailable.'},404);
+   r=await c.db.prepare("INSERT INTO customer_refund_requests(review_id,workspace_id,account_id,payment_id,category,requested_at) SELECT ?,a.workspace_id,a.account_id,i.payment_id,?,? FROM checkout_attempts a JOIN initial_subscription_activations i ON i.attempt_id=a.id WHERE a.id=? AND a.workspace_id=? AND a.account_id=? RETURNING review_id,workspace_id,account_id").bind(reviewId,b.category,c.now,b.purchaseId,b.workspace,c.account).run();
   }catch{return reply({error:'Request requires individual review or already exists.'},409);}
+  if(r?.success===true&&Array.isArray(r.results)&&r.results.length===0)return reply({error:'Purchase unavailable.'},404);
+  if(!confirmedBillingWrite(r,{review_id:reviewId,workspace_id:b.workspace,account_id:c.account}))return reply({error:'Refund request could not be confirmed. Refresh and review.'},503);
   return reply({testMode:true,reviewId,status:'pending',refundSent:false},201);
  }catch{return reply({error:'Sandbox refunds unavailable.'},503);}
 }

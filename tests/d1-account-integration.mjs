@@ -18,6 +18,7 @@ import {onRequestGet as teamGet,onRequestPatch as teamPatch,onRequestDelete as t
 import {onRequestGet as privacyGet,onRequestPost as privacyPost} from '../functions/api/workspace-privacy.js';
 import {onRequestPost as chat} from '../functions/api/chat.js';
 import {takeRateSlot} from '../server-preparation/rate-limit.js';
+import {exerciseBillingConfirmation} from './d1-billing-confirmation.mjs';
 import {onRequestPost as logout} from '../functions/api/logout.js';
 
 const origin='https://fictional-businesscheck.example.test';
@@ -313,6 +314,7 @@ try{
  await expectStatus(session(context('/api/session',{cookie:cookieB})),200);
  assert.deepEqual((await DB.prepare('PRAGMA foreign_key_check').all()).results,[]);
  console.log('PASS: real local D1 identity state, invitation admission, account provisioning, repeat login, email collision, sessions, tenant isolation, role changes, revision conflicts, CSRF, logout, expiry, restrictions and foreign keys.');
+ await exerciseBillingConfirmation(DB);
 }finally{
  if(platform)await platform.dispose();
  rmSync(dir,{recursive:true,force:true});

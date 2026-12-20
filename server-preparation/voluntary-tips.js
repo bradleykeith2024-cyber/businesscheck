@@ -1,3 +1,4 @@
+import {confirmedBillingWrite} from './billing-write-confirmation.js';
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(value);
 // Tip amount is explicitly chosen by the customer, never added to a subscription.
 export function validTipAmount(amountMinor){return Number.isSafeInteger(amountMinor)&&amountMinor>=100&&amountMinor<=10000;}
@@ -30,7 +31,7 @@ export async function completeTip(db,{snapshot,now}){
  const attempt=await db.prepare("SELECT * FROM tip_attempts WHERE id=?").bind(snapshot.attemptId).first();
  const tip=validateTipCompletion({attempt,snapshot,now});
  if(!tip)return {applied:false,reason:'reconciliation_required'};
- const r=await db.prepare("INSERT INTO tip_completions(attempt_id,event_id,payment_id,amount_minor,paid_at,recorded_at) VALUES(?,?,?,?,?,?)").bind(tip.attemptId,tip.eventId,tip.paymentId,tip.amountMinor,tip.paidAt,now).run();
- if(!r.success||r.meta?.changes!==1)throw Error('Tip requires reconciliation');
+ const r=await db.prepare("INSERT INTO tip_completions(attempt_id,event_id,payment_id,amount_minor,paid_at,recorded_at) VALUES(?,?,?,?,?,?) RETURNING attempt_id,event_id,payment_id").bind(tip.attemptId,tip.eventId,tip.paymentId,tip.amountMinor,tip.paidAt,now).run();
+ if(!confirmedBillingWrite(r,{attempt_id:tip.attemptId,event_id:tip.eventId,payment_id:tip.paymentId}))throw Error('Tip requires reconciliation');
  return {applied:true};
 }
