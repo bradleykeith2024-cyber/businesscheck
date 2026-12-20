@@ -7,7 +7,7 @@ const types=['invoice.payment_failed','customer.subscription.updated','customer.
 
 // Read current Stripe state before recording a notice. Use the locally
 // verified paid-through date rather than an unpaid provider billing period.
-export async function readStripeNotice({event,secret,db,fetcher=fetch}){
+export async function readStripeNotice({event,secret,db,now,fetcher=fetch}){
  if(typeof secret!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(secret)||event?.livemode!==false||!types.includes(event.type)||!valid(event.id,'evt_')||!Number.isSafeInteger(event.created))return null;
  async function get(path){
   const r=await fetcher('https://api.stripe.com/v1/'+path,{headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2025-08-27.basil'},redirect:'manual',signal:AbortSignal.timeout(10000)});
@@ -25,6 +25,28 @@ export async function readStripeNotice({event,secret,db,fetcher=fetch}){
  const sub=await get('subscriptions/'+subId);
  if(sub?.id!==subId||sub.object!=='subscription'||sub.livemode!==false||!valid(sub.customer,'cus_')||sub.metadata?.purpose!=='subscription'||!validLocalId(sub.metadata.workspace_id)||!validLocalId(sub.metadata.checkout_id))return null;
  const billing=await db.prepare("SELECT workspace_id,provider_customer_id,provider_subscription_id,period_end FROM billing_accounts WHERE provider_subscription_id=?").bind(subId).first();
+ // A qualified full refund atomically clears the old subscription linkage.
+ // A delayed deletion of that exact subscription needs no entitlement change.
+ // Never acknowledge an unresolved cancellation, including an early deletion
+ // of a subscription still linked to a billing account.
+ if(!billing&&event.type==='customer.subscription.deleted'){
+  if(!Number.isSafeInteger(now)||event.created>now||sub.status!=='canceled'||!Number.isSafeInteger(sub.ended_at)||sub.ended_at<=0||sub.ended_at>event.created)return null;
+  const completed=await db.prepare(`SELECT c.event_id
+   FROM satisfaction_refund_completions c
+   JOIN refund_reviews r ON r.id=c.review_id AND r.provider_payment_id=c.payment_id
+   JOIN satisfaction_refund_approvals ap ON ap.review_id=c.review_id
+   JOIN initial_subscription_activations i ON i.payment_id=c.payment_id
+   JOIN checkout_attempts a ON a.id=i.attempt_id AND a.workspace_id=r.workspace_id AND a.account_id=c.account_id
+   JOIN payment_ledger p ON p.provider_payment_id=c.payment_id AND p.workspace_id=a.workspace_id
+   JOIN billing_events e ON e.provider_event_id=c.event_id AND e.event_type='satisfaction_refund_completed'
+   WHERE i.subscription_id=? AND i.customer_id=? AND a.workspace_id=? AND a.id=?
+    AND r.reason_category='satisfaction' AND r.status='completed' AND a.state='completed'
+    AND p.purpose='subscription' AND p.currency='USD' AND p.status='succeeded'
+    AND p.gross_minor=c.amount_minor AND p.refunded_minor=c.amount_minor
+    AND c.amount_minor>0 AND ap.approved_at<=c.completed_at AND c.recorded_at<=?`)
+   .bind(subId,sub.customer,sub.metadata.workspace_id,sub.metadata.checkout_id,now).first();
+  return completed?{ignored:true,reason:'refund_cancellation_already_recorded'}:null;
+ }
  if(!billing||billing.workspace_id!==sub.metadata.workspace_id||billing.provider_customer_id!==sub.customer||!Number.isSafeInteger(billing.period_end))return null;
  const base={eventId:event.id,workspaceId:billing.workspace_id,customerId:sub.customer,subscriptionId:subId,observedAt:event.created,paidPeriodEnd:billing.period_end};
  if(invoice){
@@ -47,8 +69,8 @@ export async function reconcileStripeNotice({db,rawBody,signature,webhookSecret,
  const event=await verifyStripeSandboxEvent({rawBody,signature,secret:webhookSecret,now});
  if(!event)return {applied:false,reason:'invalid_signature'};
  if(!types.includes(event.type))return {applied:false,reason:'unsupported_event'};
- const snapshot=await readStripeNotice({event,secret,db,fetcher});
- if(snapshot?.ignored)return {applied:false,reason:'unrelated_update'};
+ const snapshot=await readStripeNotice({event,secret,db,now,fetcher});
+ if(snapshot?.ignored)return {applied:false,reason:snapshot.reason==='refund_cancellation_already_recorded'?'refund_cancellation_already_recorded':'unrelated_update'};
  if(!snapshot)return {applied:false,reason:'reconciliation_required'};
  return applySubscriptionNotice(db,{snapshot,now});
 }

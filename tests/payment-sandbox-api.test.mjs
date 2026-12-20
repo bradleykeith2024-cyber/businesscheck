@@ -315,7 +315,7 @@ test('signed approved satisfaction refund reconciles exactly once without revoki
  const refund={id:'re_purchase',object:'refund',status:'succeeded',currency:'usd',payment_intent:'pi_purchase',charge:'ch_purchase',amount:1500,created:approved};
  const pi={id:'pi_purchase',object:'payment_intent',livemode:false,status:'succeeded',customer:'cus_purchase',currency:'usd',amount_received:1500,latest_charge:'ch_purchase'};
  const charge={id:'ch_purchase',object:'charge',livemode:false,customer:'cus_purchase',payment_intent:pi.id,currency:'usd',amount_captured:1500,refunded:true,amount_refunded:1500,disputed:false};
- const sub={id:'sub_purchase',object:'subscription',livemode:false,status:'canceled',customer:'cus_purchase',metadata:{workspace_id:'w1',purpose:'subscription'}};
+ const sub={id:'sub_purchase',object:'subscription',livemode:false,status:'canceled',customer:'cus_purchase',ended_at:approved,metadata:{workspace_id:'w1',checkout_id:'purchase1',purpose:'subscription'}};
  const objects={'/v1/refunds/re_purchase':refund,'/v1/payment_intents/pi_purchase':pi,'/v1/charges/ch_purchase':charge,'/v1/subscriptions/sub_purchase':sub};
  let reads=0;t.mock.method(globalThis,'fetch',async(url,options)=>{
   reads++;const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(options.method??'GET','GET');assert.equal(options.headers.Authorization,'Bearer '+secret);
@@ -330,6 +330,17 @@ test('signed approved satisfaction refund reconciles exactly once without revoki
  assert.equal((await eventRequest(event,'invalid')).status,400);assert.equal(reads,0);unchanged();
  const pending={...event,id:'evt_pending',data:{object:{id:refund.id,status:'pending'}}};
  assert.deepEqual(await (await eventRequest(pending)).json(),{received:true,ignored:true});assert.equal(reads,0);unchanged();
+ const deletion={...event,id:'evt_refunded_subscription_deleted',type:'customer.subscription.deleted',data:{object:{id:sub.id}}};
+ // The deletion arrives before the full refund has been reconciled.
+ assert.equal((await eventRequest(deletion)).status,503);unchanged();
+ assert.equal(count('subscription_notices'),0);
+ // An absent billing link alone must not count as completed-refund proof.
+ sql.exec('SAVEPOINT missing_link');
+ try{
+  sql.exec("UPDATE billing_accounts SET plan_key='free',status='free',provider_subscription_id=NULL,period_end=NULL WHERE workspace_id='w1'");
+  assert.equal((await eventRequest(deletion)).status,503);
+ }finally{sql.exec('ROLLBACK TO missing_link; RELEASE missing_link');}
+ unchanged();
  refund.amount=1499;assert.equal((await eventRequest(event)).status,503);unchanged();refund.amount=1500;
  sub.status='active';assert.equal((await eventRequest(event)).status,503);unchanged();sub.status='canceled';
  sub.metadata.workspace_id='w2';assert.equal((await eventRequest(event)).status,503);unchanged();sub.metadata.workspace_id='w1';
@@ -342,6 +353,27 @@ test('signed approved satisfaction refund reconciles exactly once without revoki
  const replayReads=reads;assert.deepEqual(await (await eventRequest(event)).json(),{received:true,replayed:true});assert.equal(reads,replayReads);
  assert.equal((await eventRequest({...event,id:'evt_refund_duplicate'})).status,200);
  assert.equal(count('satisfaction_refund_completions'),1);assert.equal(count('account_restrictions'),1);assert.equal(refunded(),1500);assert.deepEqual(other(),untouched);
+ // Once the full refund is recorded, a delayed deletion is safely ignored.
+ const tables=['billing_accounts','billing_events','payment_ledger','refund_reviews','satisfaction_refund_completions','account_restrictions','subscription_notices','admin_audit'];
+ const state=()=>tables.map(table=>sql.prepare('SELECT * FROM '+table+' ORDER BY rowid').all());
+ const completedState=state();
+ for(const [obj,key,bad] of [[sub,'customer','cus_other'],[sub.metadata,'workspace_id','w2'],[sub.metadata,'checkout_id','other_checkout'],[sub,'status','active'],[sub,'ended_at',approved+1],[sub,'livemode',true]]){
+  const original=obj[key];obj[key]=bad;
+  assert.equal((await eventRequest(deletion)).status,503);assert.deepEqual(state(),completedState);
+  obj[key]=original;
+ }
+ // A locally inconsistent refund ledger may not be silently acknowledged.
+ sql.exec('SAVEPOINT incomplete_refund');
+ try{
+  sql.exec("UPDATE payment_ledger SET refunded_minor=1499 WHERE provider_payment_id='pi_purchase'");
+  assert.equal((await eventRequest(deletion)).status,503);
+ }finally{sql.exec('ROLLBACK TO incomplete_refund; RELEASE incomplete_refund');}
+ assert.equal((await eventRequest(deletion,'invalid')).status,400);
+ for(const id of [deletion.id,deletion.id,'evt_refunded_subscription_deleted_duplicate']){
+  const r=await eventRequest({...deletion,id});
+  assert.equal(r.status,200);assert.deepEqual(await r.json(),{received:true,ignored:true});
+  assert.deepEqual(state(),completedState);
+ }
 });
 
 test('billing error requests remain individual review and cannot trigger satisfaction penalties',async t=>{
