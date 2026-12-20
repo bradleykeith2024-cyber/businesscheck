@@ -38,6 +38,15 @@ async function snapshot(client,name,id){
  verify((await read(client,name,id,foreignSql)).length===0,'Foreign-key check failed; stop.');
  return {objects,data};
 }
+// Migration 023 revokes the blocked account when the fixture confirms fraud.
+export function checkFixtureSessions(sessions,loginStates){
+ verify(Array.isArray(sessions)&&sessions.length===3,'Expected three fictional sessions.');
+ const byAccount=new Map(sessions.map(row=>[row.account_id,row.revoked_at]));
+ verify(byAccount.get('a')===null&&byAccount.get('b')===null,'Expected both unrestricted fictional sessions.');
+ const revoked=byAccount.get('blocked');
+ verify(Number.isSafeInteger(revoked)&&revoked>0,'Expected the blocked fictional session to be revoked.');
+ verify(Array.isArray(loginStates)&&loginStates.length===1,'Expected one fictional login state.');
+}
 function checkFixture(snap,migrations){
  const d=snap.data;
  verify(same((d.d1_migrations||[]).slice().sort((a,b)=>a.id-b.id).map(r=>r.name),migrations),'Full migration history mismatch; stop.');
@@ -45,7 +54,7 @@ function checkFixture(snap,migrations){
  verify(d.workspaces?.length===2&&d.workspace_documents?.length===2&&d.pilot_feedback?.length===2&&d.workspace_deletion_requests?.length===2&&d.payment_ledger?.length===1,'Missing expected fictional application records.');
  verify(same((d.account_restrictions||[]).map(r=>[r.account_id,r.kind,r.reason,r.revoked_at]),[['blocked','permanent','confirmed_fraud',null]]),'Confirmed restriction did not survive or a dismissed allegation restricted an account.');
  verify(same((d.admin_audit||[]).map(r=>[r.target_id,r.reason_code]).sort(),[['fictional-confirmed','confirmed'],['fictional-dismissed','dismissed']]),'Fictional review audit mismatch.');
- verify(d.account_sessions?.length===3&&d.account_sessions.every(r=>r.revoked_at===null)&&d.oidc_login_state?.length===1,'Expected fictional active sessions and login state.');
+ checkFixtureSessions(d.account_sessions,d.oidc_login_state);
 }
 function checkSanitized(before,after){
  verify(same(before.objects,after.objects),'Unexpected schema change during session invalidation.');
@@ -54,8 +63,10 @@ function checkSanitized(before,after){
  for(const key of keys){
   if(key==='oidc_login_state')verify(after.data[key].length===0,'Login state not cleared.');
   else if(key==='account_sessions'){
+   const blockedRevocation=rows=>rows.find(r=>r.account_id==='blocked')?.revoked_at;
+   verify(blockedRevocation(before.data[key])===blockedRevocation(after.data[key]),'Existing session revocation changed.');
    const withoutRevoked=rows=>sortRows(rows.map(({revoked_at,...r})=>r));
-   verify(after.data[key].every(r=>r.revoked_at!==null&&r.revoked_at!==undefined)&&same(withoutRevoked(before.data[key]),withoutRevoked(after.data[key])),'Session invalidation incomplete or changed unrelated fields.');
+   verify(after.data[key].every(r=>Number.isSafeInteger(r.revoked_at)&&r.revoked_at>0)&&same(withoutRevoked(before.data[key]),withoutRevoked(after.data[key])),'Session invalidation incomplete or changed unrelated fields.');
   }else verify(same(before.data[key],after.data[key]),'Unexpected restored data change during session invalidation.');
  }
 }

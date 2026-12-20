@@ -19,7 +19,7 @@ const fixture={
  workspace_deletion_requests:[{id:'a'},{id:'b'}],payment_ledger:[{id:'a'}],
  account_restrictions:[{account_id:'blocked',kind:'permanent',reason:'confirmed_fraud',revoked_at:null}],
  admin_audit:[{target_id:'fictional-confirmed',reason_code:'confirmed'},{target_id:'fictional-dismissed',reason_code:'dismissed'}],
- account_sessions:[{id:'a',revoked_at:null},{id:'b',revoked_at:null},{id:'blocked',revoked_at:null}],oidc_login_state:[{id:'test'}]
+ account_sessions:[{account_id:'a',revoked_at:null},{account_id:'b',revoked_at:null},{account_id:'blocked',revoked_at:100}],oidc_login_state:[{id:'test'}]
 };
 const clone=structuredClone;
 const json=results=>JSON.stringify([{success:true,results}]);
@@ -61,7 +61,7 @@ function setup(t,mode='normal',overrides={}){
    assert.equal(binding,'RECOVERY_SOURCE');assert.match(sql,/alice@example\.test/);assert.match(sql,/fictional-confirmed/);assert.equal(sql.split('\n').length,25);assert.ok(!sql.includes('DELETE FROM'));
    writes.push('seed');state[binding]=clone(fixture);return json([]);
   }
-  assert.match(sql,/^UPDATE account_sessions SET revoked_at=\d+ WHERE revoked_at IS NULL;\nDELETE FROM oidc_login_state;$/);assert.equal(binding,'RECOVERY_TARGET');writes.push('sanitize');state[binding].account_sessions.forEach(r=>r.revoked_at=1);state[binding].oidc_login_state=[];return json([]);
+  assert.match(sql,/^UPDATE account_sessions SET revoked_at=\d+ WHERE revoked_at IS NULL;\nDELETE FROM oidc_login_state;$/);assert.equal(binding,'RECOVERY_TARGET');writes.push('sanitize');state[binding].account_sessions.forEach(r=>{if(r.revoked_at===null)r.revoked_at=200;});state[binding].oidc_login_state=[];return json([]);
  }
  const adapter=createRecoveryAdapter({sourceId,targetId,accountId,writeToken,wrangler:'/fictional/pinned/wrangler',migrationDir,confirmedIsolatedWrite:true,exec,...overrides});
  t.after(()=>adapter.close());
