@@ -680,3 +680,77 @@ test('refund request distinguishes confirmed missing purchase from an unconfirme
  }
  assert.equal((await adminCall({kind:'refund',account:'a',body})).status,201);
 });
+
+test('authentication kill switch denies every sandbox entry point even with an existing valid session and enabled flags',async t=>{
+ const {sql,DB}=await fixture(t);
+ assert.equal(sql.prepare("SELECT count(*) AS n FROM account_sessions WHERE account_id='b' AND revoked_at IS NULL").get().n,1);
+ let reads=0,providerCalls=0;
+ const trackingDB={prepare(query){reads++;return DB.prepare(query);}};
+ t.mock.method(globalThis,'fetch',async()=>{providerCalls++;throw Error('Unexpected provider call');});
+ const flags={DB:trackingDB,PAYMENT_SANDBOX_ENABLED:'true',PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',PAYMENT_SANDBOX_ORIGIN:origin,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing};
+ const endpoints=[
+  ['payment-sandbox',onRequestGet,'GET'],['payment-sandbox',onRequestPost,'POST'],
+  ['refund-sandbox?admin=true',refundGet,'GET'],['refund-sandbox',refundPost,'POST'],
+  ['fraud-sandbox',fraudGet,'GET'],['fraud-sandbox',fraudPost,'POST'],
+  ['reconciliation-sandbox',reconciliationGet,'GET'],['reconciliation-sandbox?kind=subscription&attempt=known',reconciliationGet,'GET'],
+  ['reconciliation-sandbox',reconciliationPost,'POST'],
+  ['staging-readiness',readinessGet,'GET'],['staging-readiness?stripePrices=1',readinessGet,'GET'],
+  ['stripe-webhook-sandbox',webhook,'POST']
+ ];
+ for(const CUSTOMER_AUTH_ENABLED of [undefined,'false','TRUE',true]){
+  for(const [route,handler,method] of endpoints){
+   const request=new Request(origin+'/api/'+route,{method,headers:{Origin:origin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+'b'.repeat(64)},...(method==='POST'?{body:'{}'}:{})});
+   const r=await handler({request,env:{...flags,CUSTOMER_AUTH_ENABLED}});
+   assert.equal(r.status,503,route+' '+method);
+   assert.equal(r.headers.get('Cache-Control'),'no-store');
+  }
+ }
+ assert.equal(reads,0);assert.equal(providerCalls,0);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_expiry_recoveries').get().n,0);
+});
+
+test('every administrative sandbox path rejects malformed allowlists and removed administrators consistently',async t=>{
+ const {sql,now,readiness,reconciliation,adminCall,call}=await fixture(t);
+ purchase(sql,now);
+ const {body:recovery}=recoverFixture(sql,now,'tip');
+ const pending=await (await adminCall({kind:'refund',account:'a',body:{action:'request',workspace:'w1',purchaseId:'purchase1',category:'satisfaction'}})).json();
+ const created=await (await adminCall({body:{action:'create',accountId:'a',evidenceRef:'fixture1',category:'account_abuse'}})).json();
+ assert.ok(pending.reviewId&&created.reviewId);
+ let providerCalls=0;t.mock.method(globalThis,'fetch',async()=>{providerCalls++;throw Error('Unexpected provider call');});
+ const adminPaths=override=>[
+  ()=>readiness({query:'?stripePrices=1',override}),
+  ()=>reconciliation({override}),
+  ()=>reconciliation({query:'?kind=tip&attempt=recover1',override}),
+  ()=>reconciliation({body:recovery,override}),
+  ()=>adminCall({kind:'refund',query:'?admin=true',override}),
+  ()=>adminCall({kind:'refund',body:{action:'approve',reviewId:pending.reviewId},override}),
+  ()=>adminCall({override}),
+  ()=>adminCall({body:{action:'decide',reviewId:created.reviewId,outcome:'confirmed',reviewedEvidence:true},override})
+ ];
+ for(const PAYMENT_SANDBOX_ADMIN_ACCOUNTS of [undefined,'not json','null','"b"','[]','["a"]','["b",42]','["b","bad id"]',JSON.stringify(['b','x'.repeat(129)])]){
+  const override={...recoveryFlags,PAYMENT_SANDBOX_ADMIN_ACCOUNTS};
+  for(const doRequest of adminPaths(override)){
+   const r=await doRequest();assert.equal(r.status,403);assert.equal(r.headers.get('Cache-Control'),'no-store');
+  }
+ }
+ // Removing administrator access does not invalidate ordinary customer access.
+ assert.equal((await call({account:'b'})).status,200);
+ // Disabling admin mutations leaves authorized read-only diagnostics available.
+ const readOnly={...recoveryFlags,PAYMENT_SANDBOX_ADMIN_ENABLED:'false'};
+ assert.equal((await readiness({override:readOnly})).status,200);
+ assert.equal((await reconciliation({override:readOnly})).status,200);
+ assert.equal((await reconciliation({body:recovery,override:readOnly})).status,403);
+ assert.equal((await adminCall({kind:'refund',query:'?admin=true',override:readOnly})).status,403);
+ assert.equal((await adminCall({override:readOnly})).status,403);
+ // A revoked session must not pass even a valid administrator allowlist.
+ sql.prepare('UPDATE account_sessions SET revoked_at=? WHERE token_hash=?').run(now,await sessionHash('b'.repeat(64)));
+ for(const doRequest of adminPaths(recoveryFlags))assert.equal((await doRequest()).status,401);
+ assert.equal((await call({account:'a'})).status,200);
+ assert.equal(providerCalls,0);
+ assert.equal(sql.prepare("SELECT state FROM tip_attempts WHERE id='recover1'").get().state,'open');
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_expiry_recoveries').get().n,0);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM satisfaction_refund_approvals').get().n,0);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
+ assert.equal(sql.prepare('SELECT count(*) AS n FROM fraud_review_decisions').get().n,0);
+});

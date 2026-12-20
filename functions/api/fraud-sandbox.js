@@ -1,12 +1,10 @@
+import {sandboxAdminAllowed} from '../../server-preparation/sandbox-access.js';
 import {sandboxConfig} from './payment-sandbox.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {createFraudReview,decideFraudReview} from '../../server-preparation/fraud-review.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
-function isAdmin(env,account){
- if(env.PAYMENT_SANDBOX_ADMIN_ENABLED!=='true')return false;
- try{const ids=JSON.parse(env.PAYMENT_SANDBOX_ADMIN_ACCOUNTS||'[]');return Array.isArray(ids)&&ids.every(valid)&&ids.includes(account);}catch{return false;}
-}
+const isAdmin=(env,account)=>sandboxAdminAllowed(env,account,{requireAdminEnabled:true});
 async function context(request,env){
  const cfg=await sandboxConfig(request,env);
  if(!cfg)return {error:reply({error:'Sandbox administration unavailable.'},503)};
