@@ -17,6 +17,7 @@ import {onRequestGet as documentGet,onRequestPost as documentPost,onRequestPut a
 import {onRequestGet as teamGet,onRequestPatch as teamPatch,onRequestDelete as teamDelete} from '../functions/api/team.js';
 import {onRequestGet as privacyGet,onRequestPost as privacyPost} from '../functions/api/workspace-privacy.js';
 import {onRequestPost as chat} from '../functions/api/chat.js';
+import {takeRateSlot} from '../server-preparation/rate-limit.js';
 import {onRequestPost as logout} from '../functions/api/logout.js';
 
 const origin='https://fictional-businesscheck.example.test';
@@ -70,6 +71,20 @@ try{
  assert.equal(await count('accounts'),0);
  assert.equal(await count('workspaces'),0);
  assert.equal(await count('d1_migrations'),files.length);
+
+ // Real local D1, fixed fictional time: concurrent reservations must share
+ // one cap. Separate accounts, purposes and windows must not consume it.
+ const scope='ai:fictional-rate-fixture',fixed=120;
+ const slots=await Promise.all(Array.from({length:12},()=>takeRateSlot(DB,scope,fixed,60,3)));
+ assert.equal(slots.filter(slot=>slot.allowed).length,3);
+ assert.ok(slots.every(slot=>slot.retryAfter===60));
+ assert.equal((await DB.prepare('SELECT requests FROM request_windows WHERE scope=? AND window_start=?').bind(scope,fixed).first()).requests,3);
+ assert.deepEqual(await takeRateSlot(DB,scope,179,60,3),{allowed:false,retryAfter:1});
+ assert.deepEqual(await takeRateSlot(DB,'workspace-export:fictional-rate-fixture',179,60,3),{allowed:true,retryAfter:1});
+ assert.deepEqual(await takeRateSlot(DB,'ai:fictional-other-fixture',179,60,3),{allowed:true,retryAfter:1});
+ assert.deepEqual(await takeRateSlot(DB,scope,180,60,3),{allowed:true,retryAfter:60});
+ console.log('PASS: real D1 rate limit caps concurrent reservations and isolates scopes and windows');
+
 
  // Disabled or forged sessions cannot enter a customer workspace.
  await expectStatus(login({request:req('/api/login'),env:{DB}}),503);
