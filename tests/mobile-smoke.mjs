@@ -69,6 +69,26 @@ try{
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
    const page=await context.newPage();
    const label=viewport.width+'x'+viewport.height;
+   // Prototype availability is a read-only fixture. A disabled preview must never prompt for a password or send a chat request.
+   let capabilityReads=0,chatPosts=0;
+   await page.route('**/api/chat',async route=>{
+    if(route.request().method()==='GET'){capabilityReads++;await route.fulfill({status:200,contentType:'application/json',body:'{"prototypeAvailable":false}'});}
+    else{chatPosts++;await route.fulfill({status:503,contentType:'application/json',body:'{"error":"Unexpected chat request"}'});}
+   });
+   await page.goto(origin+'/index.html');
+   await page.getByText('AI generation is currently unavailable in this preview. Manual business tools still work.',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'Ask AI Assistant',exact:true}).click();
+   await page.getByText('AI generation unavailable',{exact:true}).waitFor();
+   await page.locator('#question').fill('Fictional draft');
+   const denied=page.waitForEvent('dialog').then(async dialog=>{const detail=[dialog.type(),dialog.message()];await dialog.dismiss();return detail;});
+   await page.locator('#bcSendChat').click();
+   assert.deepEqual(await denied,['alert','AI generation is currently unavailable in this preview. Manual business tools still work.']);
+   assert.equal(await page.locator('#question').inputValue(),'Fictional draft');
+   assert.ok(capabilityReads>=2);
+   assert.equal(chatPosts,0);
+   await fit(page,'Disabled preview assistant '+label);
+   await page.unroute('**/api/chat');
+   console.log('PASS: disabled preview AI '+label+' — honest availability, no password prompt, no chat request, draft preserved.');
    await page.goto(origin+'/welcome.html');
    await page.getByRole('heading',{name:'Run your business with more clarity and less busywork.'}).waitFor();
    assert.ok(await page.getByText(/Early development preview/).isVisible());
