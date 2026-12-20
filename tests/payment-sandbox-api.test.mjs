@@ -35,9 +35,9 @@ async function fixture(t){
   const post=body!==undefined||raw!==undefined;
   return (post?onRequestPost:onRequestGet)({request:new Request(host+'/api/payment-sandbox',{method:post?'POST':'GET',headers,...(post?{body:raw??JSON.stringify(body)}:{})}),env:{...env,...override}});
  }
- function eventRequest(event,signatureOverride){
+ function eventRequest(event,signatureOverride,override={},host=origin){
   const body=JSON.stringify(event),signature=signatureOverride??'t='+now+',v1='+createHmac('sha256',signing).update(now+'.'+body).digest('hex');
-  return webhook({request:new Request(origin+'/api/stripe-webhook-sandbox',{method:'POST',headers:{'Stripe-Signature':signature},body}),env});
+  return webhook({request:new Request(host+'/api/stripe-webhook-sandbox',{method:'POST',headers:{'Stripe-Signature':signature},body}),env:{...env,...override}});
  }
  function adminCall({kind='fraud',account='b',body,query='',override={},requestOrigin=origin}={}){
   const post=body!==undefined,handler=kind==='refund'?(post?refundPost:refundGet):(post?fraudPost:fraudGet);
@@ -216,12 +216,14 @@ test('signed recurring invoice extends the matching UUID workspace once and reje
  pay.status_transitions.paid_at=now+86400;assert.equal((await eventRequest(event)).status,503);unchanged();pay.status_transitions.paid_at=start;
  charge.refunded=true;assert.equal((await eventRequest(event)).status,503);unchanged();charge.refunded=false;
  const before=reads;
- const response=await eventRequest(event);assert.equal(response.status,200);assert.deepEqual(await response.json(),{received:true});assert.equal(reads,before+5);
+ const paused={PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED:'true'};
+ assert.equal((await eventRequest(event,undefined,{PAYMENT_SANDBOX_ENABLED:'false'})).status,503);assert.equal(reads,before);unchanged();
+ const response=await eventRequest(event,undefined,paused);assert.equal(response.status,200);assert.deepEqual(await response.json(),{received:true});assert.equal(reads,before+5);
  assert.equal(period(),end);assert.equal(count('subscription_renewals'),1);assert.equal(count('payment_ledger'),ledgerBefore+1);assert.equal(count('billing_events'),eventsBefore+1);assert.deepEqual(other(),untouched);
  const ledger=sql.prepare("SELECT workspace_id,gross_minor,status FROM payment_ledger WHERE provider_payment_id='pi_renewal'").get();
  assert.equal(ledger.workspace_id,workspace);assert.equal(ledger.gross_minor,1500);assert.equal(ledger.status,'succeeded');
- const replayReads=reads;const replay=await eventRequest(event);assert.equal(replay.status,200);assert.deepEqual(await replay.json(),{received:true,replayed:true});assert.equal(reads,replayReads);
- const duplicate=await eventRequest({...event,id:'evt_renewal_duplicate'});assert.equal(duplicate.status,200);assert.equal(reads,replayReads+5);
+ const replayReads=reads;const replay=await eventRequest(event,undefined,paused);assert.equal(replay.status,200);assert.deepEqual(await replay.json(),{received:true,replayed:true});assert.equal(reads,replayReads);
+ const duplicate=await eventRequest({...event,id:'evt_renewal_duplicate'},undefined,paused);assert.equal(duplicate.status,200);assert.equal(reads,replayReads+5);
  assert.equal(period(),end);assert.equal(count('subscription_renewals'),1);assert.equal(count('payment_ledger'),ledgerBefore+1);assert.equal(count('billing_events'),eventsBefore+1);assert.deepEqual(other(),untouched);
 });
 
@@ -627,7 +629,7 @@ test('all sandbox administration and payment entry points reject every noncanoni
  for(const production of ['https://businesscheck.pages.dev','https://businesscheckai.com','https://www.businesscheckai.com','https://unreviewed-test.pages.dev','https://preview.businesscheck-staging.pages.dev']){
  assert.throws(()=>sandboxReturnUrl(production));
  sql.prepare("UPDATE payment_sandbox_environment SET origin=? WHERE id=1").run(production);
- const env={DB,CUSTOMER_AUTH_ENABLED:'true',PAYMENT_SANDBOX_ENABLED:'true',PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',PAYMENT_SANDBOX_ORIGIN:production,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing};
+ const env={DB,CUSTOMER_AUTH_ENABLED:'true',PAYMENT_SANDBOX_ENABLED:'true',PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED:'true',PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',PAYMENT_SANDBOX_ORIGIN:production,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing};
  for(const [route,handler,method] of [
   ['payment-sandbox',onRequestGet,'GET'],['payment-sandbox',onRequestPost,'POST'],
   ['refund-sandbox',refundGet,'GET'],['refund-sandbox',refundPost,'POST'],
@@ -687,7 +689,7 @@ test('authentication kill switch denies every sandbox entry point even with an e
  let reads=0,providerCalls=0;
  const trackingDB={prepare(query){reads++;return DB.prepare(query);}};
  t.mock.method(globalThis,'fetch',async()=>{providerCalls++;throw Error('Unexpected provider call');});
- const flags={DB:trackingDB,PAYMENT_SANDBOX_ENABLED:'true',PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',PAYMENT_SANDBOX_ORIGIN:origin,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing};
+ const flags={DB:trackingDB,PAYMENT_SANDBOX_ENABLED:'true',PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED:'true',PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',PAYMENT_SANDBOX_ORIGIN:origin,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing};
  const endpoints=[
   ['payment-sandbox',onRequestGet,'GET'],['payment-sandbox',onRequestPost,'POST'],
   ['refund-sandbox?admin=true',refundGet,'GET'],['refund-sandbox',refundPost,'POST'],
@@ -753,4 +755,60 @@ test('every administrative sandbox path rejects malformed allowlists and removed
  assert.equal(sql.prepare('SELECT count(*) AS n FROM satisfaction_refund_approvals').get().n,0);
  assert.equal(sql.prepare('SELECT count(*) AS n FROM account_restrictions').get().n,0);
  assert.equal(sql.prepare('SELECT count(*) AS n FROM fraud_review_decisions').get().n,0);
+});
+
+test('reconciliation-only mode records a previously paid test checkout while preventing every customer billing action',async t=>{
+ const {sql,now,eventRequest,call,adminCall,readiness}=await fixture(t);
+ const paused={PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED:'true'};
+ const attempt='paused1',paidAt=now-10,end=paidAt+2592000,sessionId='cs_test_paused',customer='cus_paused',sub='sub_paused',invoice='in_paused',payment='pi_paused',charge='ch_paused',item='si_paused';
+ const meta={checkout_id:attempt,workspace_id:'w1',purpose:'subscription'},list=x=>({has_more:false,data:[x]});
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES(?,'w1','a','professional','price_test',1500,'open',?,?,?)").run(attempt,sessionId,now-120,now-120);
+ const objects={
+  ['/v1/checkout/sessions/'+sessionId]:{id:sessionId,object:'checkout.session',livemode:false,mode:'subscription',status:'complete',payment_status:'paid',currency:'usd',customer,subscription:sub,invoice,client_reference_id:attempt,metadata:meta,amount_total:1500,amount_subtotal:1500},
+  ['/v1/subscriptions/'+sub]:{id:sub,object:'subscription',livemode:false,status:'active',customer,latest_invoice:invoice,metadata:meta,items:list({id:item,quantity:1,current_period_start:paidAt,current_period_end:end,price:{id:'price_test',livemode:false,currency:'usd',unit_amount:1500,recurring:{interval:'month',interval_count:1,usage_type:'licensed'}}})},
+  ['/v1/invoices/'+invoice]:{id:invoice,object:'invoice',livemode:false,customer,parent:{type:'subscription_details',subscription_details:{subscription:sub}},billing_reason:'subscription_create',status:'paid',currency:'usd',amount_paid:1500,total:1500,amount_remaining:0,post_payment_credit_notes_amount:0,lines:list({amount:1500,quantity:1,parent:{subscription_item_details:{subscription_item:item,proration:false}},pricing:{price_details:{price:'price_test'}},period:{start:paidAt,end}})},
+  '/v1/invoice_payments':list({object:'invoice_payment',livemode:false,invoice,status:'paid',currency:'usd',amount_paid:1500,payment:{type:'payment_intent',payment_intent:payment},status_transitions:{paid_at:paidAt}}),
+  ['/v1/payment_intents/'+payment]:{id:payment,object:'payment_intent',livemode:false,status:'succeeded',customer,currency:'usd',amount_received:1500,latest_charge:charge},
+  ['/v1/charges/'+charge]:{id:charge,object:'charge',livemode:false,payment_intent:payment,customer,currency:'usd',amount:1500,amount_captured:1500,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,payment_method_details:{type:'card'}}
+ };
+ let reads=0;t.mock.method(globalThis,'fetch',async(url,options)=>{
+  reads++;const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(options.method??'GET','GET');assert.equal(options.redirect,'manual');assert.equal(options.headers.Authorization,'Bearer '+secret);assert.ok(objects[u.pathname],u.pathname);return Response.json(objects[u.pathname]);
+ });
+ const event={id:'evt_paused',object:'event',created:now,livemode:false,type:'checkout.session.completed',data:{object:{id:sessionId,mode:'subscription',metadata:meta}}};
+ function count(table){return sql.prepare('SELECT count(*) AS n FROM '+table).get().n;}
+ const unchanged=()=>{assert.equal(count('payment_ledger'),0);assert.equal(count('initial_subscription_activations'),0);assert.equal(count('checkout_attempts'),1);assert.equal(count('tip_attempts'),0);assert.equal(sql.prepare("SELECT state FROM checkout_attempts WHERE id=?").get(attempt).state,'open');};
+ assert.equal((await call({override:paused})).status,503);
+ for(const body of [{workspace:'w1',action:'subscription',plan:'professional'},{workspace:'w1',action:'tip',amountMinor:500,consent:true},{workspace:'w1',action:'portal'}]){
+  assert.equal((await call({body,override:paused})).status,503);
+ }
+ assert.equal((await adminCall({kind:'refund',query:'?admin=true',override:paused})).status,503);
+ assert.equal((await adminCall({override:paused})).status,503);
+ for(const flag of [undefined,'false','TRUE',true]){
+  assert.equal((await eventRequest(event,undefined,{...paused,PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED:flag})).status,503);
+ }
+ for(const override of [{CUSTOMER_AUTH_ENABLED:'false'},{STRIPE_TEST_SECRET:'sk_live_fixture'},{STRIPE_TEST_WEBHOOK_SECRET:undefined},{PAYMENT_SANDBOX_ORIGIN:'https://businesscheck.pages.dev'}]){
+  assert.equal((await eventRequest(event,undefined,{...paused,...override})).status,503);
+ }
+ const production='https://businesscheck.pages.dev';
+ sql.prepare('UPDATE payment_sandbox_environment SET origin=? WHERE id=1').run(production);
+ assert.equal((await eventRequest(event,undefined,{...paused,PAYMENT_SANDBOX_ORIGIN:production},production)).status,503);
+ assert.equal((await eventRequest(event,undefined,paused)).status,503);
+ sql.prepare('UPDATE payment_sandbox_environment SET origin=? WHERE id=1').run(origin);
+ assert.equal((await eventRequest(event,'invalid',paused)).status,400);
+ assert.equal((await eventRequest({...event,livemode:true},undefined,paused)).status,400);
+ assert.equal(reads,0);unchanged();
+ const diag=await (await readiness({override:paused})).json();
+ assert.equal(diag.checks.paymentSandboxEnabled,false);assert.equal(diag.pilot.optionalServiceFlags.paymentWebhookReconciliation,true);assert.equal(diag.pilot.optionalServiceFlags.paymentWebhookReceipt,true);assert.equal(diag.productionReady,false);assert.equal(diag.providerConnectivityVerified,false);
+ const off=await (await readiness({override:{...paused,PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED:'false'}})).json();
+ assert.equal(off.pilot.optionalServiceFlags.paymentWebhookReceipt,false);
+ assert.equal(reads,0);
+ objects['/v1/checkout/sessions/'+sessionId].metadata={...meta,workspace_id:'w2'};
+ assert.equal((await eventRequest(event,undefined,paused)).status,503);unchanged();
+ objects['/v1/checkout/sessions/'+sessionId].metadata=meta;
+ const before=reads;const r=await eventRequest(event,undefined,paused);assert.equal(r.status,200);assert.deepEqual(await r.json(),{received:true});assert.equal(reads,before+6);
+ assert.equal(count('payment_ledger'),1);assert.equal(count('initial_subscription_activations'),1);
+ assert.deepEqual({...sql.prepare("SELECT plan_key,status,period_end FROM billing_accounts WHERE workspace_id='w1'").get()},{plan_key:'professional',status:'active',period_end:end});
+ const after=reads;assert.deepEqual(await (await eventRequest(event,undefined,paused)).json(),{received:true,replayed:true});assert.equal(reads,after);
+ assert.equal((await eventRequest({...event,id:'evt_paused_duplicate'},undefined,paused)).status,200);assert.equal(count('payment_ledger'),1);
+ assert.equal((await call({override:paused})).status,503);
 });

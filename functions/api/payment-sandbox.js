@@ -1,4 +1,4 @@
-import {sandboxRequestOrigin,sandboxMarkerVerified} from '../../server-preparation/sandbox-access.js';
+import {sandboxPaymentConfig} from '../../server-preparation/sandbox-access.js';
 import {restrictionStatus} from '../../server-preparation/restrictions.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {reserveCheckout,recordCheckoutCreation} from '../../server-preparation/checkout-attempts.js';
@@ -8,14 +8,8 @@ import {createStripeTipCheckout} from '../../server-preparation/stripe-tips.js';
 import {createStripeBillingPortal} from '../../server-preparation/stripe-billing-portal.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
-export async function sandboxConfig(request,env){
- const origin=sandboxRequestOrigin(request,env);
- // Production origin is intentionally excluded. Use an isolated staging host
- // with independently provisioned test accounts and an explicit database marker.
- if(!origin||env.PAYMENT_SANDBOX_ENABLED!=='true'||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return null;
- if(!await sandboxMarkerVerified(env.DB,origin))return null;
- return {db:env.DB,secret:env.STRIPE_TEST_SECRET,origin};
-}
+// Customer-facing payment, refund and fraud paths retain the strict payment flag.
+export const sandboxConfig=sandboxPaymentConfig;
 async function smallJson(request){
  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type')||'')||!request.body)throw Error('Invalid body');
  const reader=request.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});let size=0,body='';
