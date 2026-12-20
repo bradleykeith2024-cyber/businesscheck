@@ -20,7 +20,39 @@ for(const [name,extra,body,origin,status] of [
 ]){
  test(name,async()=>{const s=setup(extra);const r=await onRequestPost({request:request(body,origin),env:s.env});assert.equal(r.status,status);assert.equal(s.calls(),0);});
 }
-test('existing test mode remains available',async()=>{const s=setup({CUSTOMER_AI_ENABLED:'false'});const r=await onRequestPost({request:request(),env:s.env});assert.equal(r.status,200);assert.equal(s.calls(),1);});
+test('explicit isolated prototype remains available',async()=>{const s=setup({CUSTOMER_AI_ENABLED:'false',CUSTOMER_AUTH_ENABLED:'false',PROTOTYPE_AI_ENABLED:'true'});const r=await onRequestPost({request:request(),env:s.env});assert.equal(r.status,200);assert.equal(s.calls(),1);});
 
 test('personalization cannot bypass authentication',async()=>{const s=setup();const r=await onRequestPost({request:request({useBusinessProfile:true}),env:s.env});assert.equal(r.status,401);assert.equal(s.calls(),0);});
-test('legacy preview ignores supplied personalization fields',async()=>{let messages;const s=setup({CUSTOMER_AI_ENABLED:'false',AI:{run:async(_,args)=>{messages=args.messages;return {response:'ok'};}}});const r=await onRequestPost({request:request({useBusinessProfile:true,profile:{name:'PRIVATE_TEST_MARKER',aiPersonalization:true}}),env:s.env});assert.equal(r.status,200);assert.ok(!JSON.stringify(messages).includes('PRIVATE_TEST_MARKER'));});
+test('legacy preview ignores supplied personalization fields',async()=>{let messages;const s=setup({CUSTOMER_AI_ENABLED:'false',CUSTOMER_AUTH_ENABLED:'false',PROTOTYPE_AI_ENABLED:'true',AI:{run:async(_,args)=>{messages=args.messages;return {response:'ok'};}}});const r=await onRequestPost({request:request({useBusinessProfile:true,profile:{name:'PRIVATE_TEST_MARKER',aiPersonalization:true}}),env:s.env});assert.equal(r.status,200);assert.ok(!JSON.stringify(messages).includes('PRIVATE_TEST_MARKER'));});
+
+// Regression: even a correct synthetic legacy password and configured search key
+// cannot reach either upstream provider while customer AI is disabled.
+for(const [name,extra] of [
+ ['no explicit prototype opt-in',{CUSTOMER_AUTH_ENABLED:'false',PROTOTYPE_AI_ENABLED:undefined}],
+ ['prototype explicitly disabled',{CUSTOMER_AUTH_ENABLED:'false',PROTOTYPE_AI_ENABLED:'false'}],
+ ['customer authentication on',{CUSTOMER_AUTH_ENABLED:'true',PROTOTYPE_AI_ENABLED:'true'}],
+ ['pilot admission on',{CUSTOMER_AUTH_ENABLED:'false',CUSTOMER_PILOT_ENABLED:'true',PROTOTYPE_AI_ENABLED:'true'}],
+ ['OIDC login on',{CUSTOMER_AUTH_ENABLED:'false',OIDC_LOGIN_ENABLED:'true',PROTOTYPE_AI_ENABLED:'true'}],
+ ['production pilot flags with stale password',{CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',OIDC_LOGIN_ENABLED:'true'}],
+ ['production pilot flags with accidental prototype opt-in',{CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',PROTOTYPE_AI_ENABLED:'true'}]
+]){
+ test('disabled customer AI denies legacy provider access: '+name,async(t)=>{
+  let searches=0;
+  t.mock.method(globalThis,'fetch',async()=>{searches++;throw Error('unexpected search provider call');});
+  const s=setup({CUSTOMER_AI_ENABLED:undefined,TAVILY_API_KEY:'synthetic-only',...extra});
+  for(const webSearch of [false,true]){
+   const r=await onRequestPost({request:request({webSearch}),env:s.env});
+   assert.equal(r.status,503);
+   assert.deepEqual(await r.json(),{error:'AI service is not enabled.'});
+   assert.equal(r.headers.get('Cache-Control'),'no-store');
+  }
+  assert.equal(s.calls(),0);
+  assert.equal(searches,0);
+ });
+}
+test('disabled AI cannot fall back to prototype when customer mode is on',async()=>{
+ const s=setup({CUSTOMER_AI_ENABLED:'false',PROTOTYPE_AI_ENABLED:'true'});
+ const r=await onRequestPost({request:request(),env:s.env});
+ assert.equal(r.status,503);
+ assert.equal(s.calls(),0);
+});
