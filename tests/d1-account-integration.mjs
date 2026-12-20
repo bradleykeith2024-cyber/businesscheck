@@ -16,6 +16,7 @@ import {onRequestGet as workspaces} from '../functions/api/workspaces.js';
 import {onRequestGet as documentGet,onRequestPost as documentPost,onRequestPut as documentPut} from '../functions/api/documents.js';
 import {onRequestGet as teamGet,onRequestPatch as teamPatch,onRequestDelete as teamDelete} from '../functions/api/team.js';
 import {onRequestGet as privacyGet,onRequestPost as privacyPost} from '../functions/api/workspace-privacy.js';
+import {onRequestPost as chat} from '../functions/api/chat.js';
 import {onRequestPost as logout} from '../functions/api/logout.js';
 
 const origin='https://fictional-businesscheck.example.test';
@@ -140,6 +141,31 @@ try{
  const [wa]=await list(cookieA),[wb]=await list(cookieB);
  assert.equal(wa.role,'owner');assert.equal(wb.role,'owner');assert.notEqual(wa.id,wb.id);
  assert.equal((await list(cookieA)).length,1);assert.equal((await list(cookieB)).length,1);
+ // Customer AI must reserve exactly once before calling the model, including
+ // D1's trigger-inclusive change count. No real provider or customer data.
+ let aiCalls=0;
+ const aiEnv={...env,CUSTOMER_AI_ENABLED:'true',CUSTOMER_AI_POLICY:JSON.stringify({
+  aiCostMicros:10,searchCostMicros:20,platformCeiling:10,requestsPerMinute:10,
+  plans:{free:{ai:1,search:0,costMicros:10}}
+ }),AI:{run:async()=>{aiCalls++;return {response:'Synthetic response'};}}};
+ const ask=(cookie,workspace,from=origin)=>chat({env:aiEnv,request:req('/api/chat',{
+  cookie,method:'POST',from,body:{message:'Synthetic question',workspace,webSearch:false}
+ })});
+ await expectStatus(ask(undefined,wa.id),401);
+ await expectStatus(ask(cookieA,wb.id),403);
+ await expectStatus(ask(cookieA,wa.id,'https://wrong.example.test'),403);
+ assert.equal(aiCalls,0);
+ assert.equal(await count('guarded_requests'),0);
+ const aiResponse=await expectStatus(ask(cookieA,wa.id),200);
+ assert.equal((await aiResponse.json()).response,'Synthetic response');
+ assert.equal(aiResponse.headers.get('Cache-Control'),'no-store');
+ await expectStatus(ask(cookieA,wa.id),429);
+ await expectStatus(ask(cookieB,wb.id),429);
+ assert.equal(aiCalls,1);
+ assert.equal(await count('guarded_requests'),1);
+ assert.equal(await count('usage_periods'),1);
+ assert.equal((await DB.prepare('SELECT reserved_cost_micros FROM platform_usage').first()).reserved_cost_micros,10);
+ console.log('PASS: customer AI reserves spending in real local D1, allows authorized requests and denies excess or unauthorized requests.');
  const docPath=(w,key='customers')=>'/api/documents?'+new URLSearchParams({workspace:w,key});
  const doc=async(fn,cookie,w,method='GET',body,key,from=origin)=>fn(context(docPath(w,key),{cookie,method,body,from}));
  const pa=[{name:'Fictional A'}],pb=[{name:'Fictional B'}];
