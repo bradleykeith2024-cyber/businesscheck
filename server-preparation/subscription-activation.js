@@ -1,3 +1,4 @@
+import {confirmedBillingWrite} from './billing-write-confirmation.js';
 import {checkoutPrice} from './checkout-gate.js';
 
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
@@ -34,7 +35,7 @@ export async function applyInitialSubscription(db,{snapshot,policy,now}){
  if(!activation)return {applied:false,reason:'reconciliation_required'};
  // One statement and its database triggers either apply every change or none.
  // Never acknowledge an insert error as successful payment processing.
- const result=await db.prepare("INSERT INTO initial_subscription_activations(attempt_id,event_id,payment_id,customer_id,subscription_id,paid_at,period_end,activated_at) VALUES(?,?,?,?,?,?,?,?)").bind(activation.attemptId,activation.eventId,activation.paymentId,activation.customerId,activation.subscriptionId,activation.paidAt,activation.periodEnd,now).run();
- if(!result.success||result.meta?.changes!==1)throw Error('Subscription activation requires reconciliation');
+ const result=await db.prepare("INSERT INTO initial_subscription_activations(attempt_id,event_id,payment_id,customer_id,subscription_id,paid_at,period_end,activated_at) VALUES(?,?,?,?,?,?,?,?) RETURNING attempt_id,event_id,payment_id").bind(activation.attemptId,activation.eventId,activation.paymentId,activation.customerId,activation.subscriptionId,activation.paidAt,activation.periodEnd,now).run();
+ if(!confirmedBillingWrite(result,{attempt_id:activation.attemptId,event_id:activation.eventId,payment_id:activation.paymentId}))throw Error('Subscription activation requires reconciliation');
  return {applied:true};
 }

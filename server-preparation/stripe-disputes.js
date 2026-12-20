@@ -1,3 +1,4 @@
+import {confirmedBillingWrite} from './billing-write-confirmation.js';
 import {verifyStripeSandboxEvent} from './stripe-webhook-signature.js';
 const types=['charge.dispute.created','charge.dispute.updated','charge.dispute.closed','charge.dispute.funds_withdrawn','charge.dispute.funds_reinstated'];
 const statuses=['warning_needs_response','warning_under_review','warning_closed','needs_response','under_review','won','lost','prevented'];
@@ -29,7 +30,7 @@ export async function reconcileStripeDispute({db,rawBody,signature,webhookSecret
  if(prior)return {applied:false,reason:'already_applied'};
  const s=await readStripeDispute({db,event,secret,now,fetcher});
  if(!s)return {applied:false,reason:'reconciliation_required'};
- const r=await db.prepare("INSERT INTO payment_dispute_observations(event_id,dispute_id,payment_id,charge_id,amount_minor,currency,provider_status,due_at,event_at,observed_at) VALUES(?,?,?,?,?,'USD',?,?,?,?)").bind(s.eventId,s.disputeId,s.paymentId,s.chargeId,s.amountMinor,s.status,s.dueAt,s.eventAt,s.observedAt).run();
- if(!r.success||r.meta?.changes!==1)throw Error('Dispute requires reconciliation');
+ const r=await db.prepare("INSERT INTO payment_dispute_observations(event_id,dispute_id,payment_id,charge_id,amount_minor,currency,provider_status,due_at,event_at,observed_at) VALUES(?,?,?,?,?,'USD',?,?,?,?) RETURNING event_id,dispute_id,payment_id").bind(s.eventId,s.disputeId,s.paymentId,s.chargeId,s.amountMinor,s.status,s.dueAt,s.eventAt,s.observedAt).run();
+ if(!confirmedBillingWrite(r,{event_id:s.eventId,dispute_id:s.disputeId,payment_id:s.paymentId}))throw Error('Dispute requires reconciliation');
  return {applied:true};
 }

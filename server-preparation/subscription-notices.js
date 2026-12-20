@@ -1,3 +1,4 @@
+import {confirmedBillingWrite} from './billing-write-confirmation.js';
 const validId=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(value);
 const kinds=['payment_failed','cancel_scheduled','cancel_reversed','ended'];
 
@@ -25,7 +26,7 @@ export async function applySubscriptionNotice(db,{snapshot,now}){
  const billing=await db.prepare("SELECT workspace_id,provider_customer_id,provider_subscription_id,status,period_end FROM billing_accounts WHERE provider_subscription_id=?").bind(snapshot.subscriptionId).first();
  const notice=validateSubscriptionNotice({billing,snapshot,now});
  if(!notice)return {applied:false,reason:'reconciliation_required'};
- const result=await db.prepare("INSERT INTO subscription_notices(event_id,workspace_id,customer_id,subscription_id,kind,observed_at,recorded_at,paid_period_end) VALUES(?,?,?,?,?,?,?,?)").bind(notice.eventId,notice.workspaceId,notice.customerId,notice.subscriptionId,notice.kind,notice.observedAt,now,notice.paidPeriodEnd).run();
- if(!result.success||result.meta?.changes!==1)throw Error('Subscription notice requires reconciliation');
+ const result=await db.prepare("INSERT INTO subscription_notices(event_id,workspace_id,customer_id,subscription_id,kind,observed_at,recorded_at,paid_period_end) VALUES(?,?,?,?,?,?,?,?) RETURNING event_id,workspace_id,kind").bind(notice.eventId,notice.workspaceId,notice.customerId,notice.subscriptionId,notice.kind,notice.observedAt,now,notice.paidPeriodEnd).run();
+ if(!confirmedBillingWrite(result,{event_id:notice.eventId,workspace_id:notice.workspaceId,kind:notice.kind}))throw Error('Subscription notice requires reconciliation');
  return {applied:true};
 }
