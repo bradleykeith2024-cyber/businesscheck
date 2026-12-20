@@ -15,7 +15,7 @@ async function fixture(t){
  sql.prepare("INSERT INTO billing_accounts(workspace_id,provider_customer_id,provider_subscription_id,plan_key,status,period_end) VALUES('w1','cus_private','sub_private','professional','active',?)").run(now+86400);
  sql.prepare("INSERT INTO usage_periods(workspace_id,period_key,ai_requests,search_requests,reserved_cost_micros) VALUES('w1',?,7,2,100)").run(period);
  const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({success:true,results:sql.prepare(query).all(...args)})};}};},batch:async queries=>Promise.all(queries.map(q=>q.all()))};
- const env={DB,CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_AI_POLICY:JSON.stringify({plans:{free:{ai:5,search:0,costMicros:100},professional:{ai:50,search:10,costMicros:1000}}})};
+ const env={DB,CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_AI_POLICY:JSON.stringify({aiCostMicros:10,searchCostMicros:20,platformCeiling:10000,requestsPerMinute:10,plans:{free:{ai:5,search:0,costMicros:100},professional:{ai:50,search:10,costMicros:1000}}})};
  const call=(account='alice',workspace='w1',override={})=>onRequestGet({request:new Request('https://example.test/api/membership?'+new URLSearchParams({workspace}),{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,...override}});
  return {sql,call,now,period};
 }
@@ -75,4 +75,21 @@ test('invalid seat configuration is explicit and over-cap remaining never become
  assert.deepEqual(d.teamCapacity,{pending:0,limit:null,remaining:null,state:'unconfigured'});
  d=await (await call('alice','w1',{CUSTOMER_TEAM_PLAN_REQUIRED:'true',CUSTOMER_TEAM_SEAT_LIMITS:'{"business":1,"business_plus":2}'})).json();
  assert.deepEqual(d.teamCapacity,{pending:0,limit:1,remaining:0,state:'limited'});
+});
+
+test('enabled but incomplete AI policy does not advertise allowances or availability',async t=>{
+ const {call}=await fixture(t);
+ for(const CUSTOMER_AI_POLICY of ['invalid',JSON.stringify({plans:{free:{ai:5,search:0,costMicros:100}}}), JSON.stringify({aiCostMicros:10,searchCostMicros:20,platformCeiling:10000,requestsPerMinute:10,plans:{free:{ai:5,search:0,costMicros:100},business:{ai:-1,search:0,costMicros:100}}})]){
+  const r=await call('alice','w1',{CUSTOMER_AI_ENABLED:'true',CUSTOMER_AI_POLICY});
+  assert.equal(r.status,200);
+  const d=await r.json();
+  assert.equal(d.plan,'professional');
+  assert.deepEqual(d.usage,{ai:7,search:2});
+  assert.equal(d.allowances,null);assert.equal(d.remaining,null);assert.equal(d.aiServiceEnabled,null);
+ }
+});
+test('valid AI policy with enabled flag reports configured availability',async t=>{
+ const {call}=await fixture(t);
+ const d=await (await call('alice','w1',{CUSTOMER_AI_ENABLED:'true'})).json();
+ assert.equal(d.aiServiceEnabled,true);assert.deepEqual(d.allowances,{ai:50,search:10});
 });
