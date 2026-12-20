@@ -18,13 +18,13 @@ test('database refusal prevents reservation',async()=>assert.equal(await reserve
 test('database error propagates for fail-closed caller',async()=>assert.rejects(reserveGuarded({prepare(){throw Error('offline');}},args),/offline/));
 
 test('known allowance trigger refusals are treated as normal quota exhaustion',async()=>{
- for(const message of ['allowance exhausted','workspace allowance exhausted','D1_ERROR: platform allowance exhausted: SQLITE_CONSTRAINT','D1_ERROR: workspace allowance exhausted: SQLITE_CONSTRAINT_TRIGGER']){
+ for(const message of ['allowance exhausted','workspace allowance exhausted','D1_ERROR: platform allowance exhausted: SQLITE_CONSTRAINT','D1_ERROR: workspace allowance exhausted: SQLITE_CONSTRAINT_TRIGGER','D1_ERROR: workspace allowance exhausted: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)','platform allowance exhausted: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_TRIGGER)']){
   const db={prepare:()=>({bind:()=>({run:async()=>{throw Error(message);}})})};
   assert.equal(await reserveGuarded(db,args),false);
  }
 });
 test('unrelated constraint or database failures still propagate',async()=>{
- for(const message of ['D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT','unexpected workspace allowance exhausted failure','database unavailable']){
+ for(const message of ['D1_ERROR: FOREIGN KEY constraint failed: SQLITE_CONSTRAINT','unexpected workspace allowance exhausted failure','database unavailable','D1_ERROR: workspace allowance exhausted: SQLITE_CONSTRAINT (extended: SQLITE_CONSTRAINT_UNIQUE)']){
   const db={prepare:()=>({bind:()=>({run:async()=>{throw Error(message);}})})};
   await assert.rejects(reserveGuarded(db,args),error=>error.message===message);
  }

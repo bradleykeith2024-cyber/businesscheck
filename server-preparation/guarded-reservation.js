@@ -15,7 +15,7 @@ export async function reserveGuarded(db,{workspace,requestId,period,withSearch,c
   // SQLite trigger aborts roll back the complete reservation. D1 may wrap
   // those exact messages with its error prefix and SQLite constraint code.
   // Only these known allowance refusals are normal; all other errors propagate.
-  const exhausted=/^(?:D1_ERROR: )?(?:(?:workspace|platform) )?allowance exhausted(?:: SQLITE_CONSTRAINT(?:_TRIGGER)?)?$/;
+  const exhausted=/^(?:D1_ERROR: )?(?:(?:workspace|platform) )?allowance exhausted(?:: SQLITE_CONSTRAINT(?:_TRIGGER)?(?: \(extended: SQLITE_CONSTRAINT_TRIGGER\))?)?$/;
   if([error?.message,error?.cause?.message].some(message=>typeof message==='string'&&exhausted.test(message)))return false;
   throw error;
  }
