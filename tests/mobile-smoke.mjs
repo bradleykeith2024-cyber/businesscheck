@@ -21,8 +21,48 @@ async function fit(page,label){
  const dimensions=await page.evaluate(()=>({width:document.documentElement.clientWidth,content:Math.max(document.documentElement.scrollWidth,document.body.scrollWidth)}));
  assert.ok(dimensions.content<=dimensions.width+1,label+' horizontal overflow: '+JSON.stringify(dimensions));
 }
+
+async function keyboardReach(page,target,label){
+ for(let n=0;n<20;n++){
+  await page.keyboard.press('Tab');
+  if(await target.evaluate(el=>el===document.activeElement)){
+   const focus=await target.evaluate(el=>{
+    const style=getComputedStyle(el),rect=el.getBoundingClientRect();
+    return {visible:el.matches(':focus-visible'),outline:style.outlineStyle!=='none'&&parseFloat(style.outlineWidth)>0,
+     inViewport:rect.width>0&&rect.height>0&&rect.right>0&&rect.left<innerWidth&&rect.bottom>0&&rect.top<innerHeight};
+   });
+   assert.ok(focus.visible&&focus.outline&&focus.inViewport,label+' missing visible keyboard focus: '+JSON.stringify(focus));
+   return;
+  }
+ }
+ assert.fail(label+' not reachable with Tab within 20 steps');
+}
 try{
  browser=await chromium.launch({headless:true});
+ // Desktop keyboard checks, including narrow CSS viewports as reflow proxies.
+ // These are not physical-device, actual browser-zoom or screen-reader tests.
+ for(const viewport of [{width:1280,height:960},{width:640,height:480},{width:320,height:480}]){
+  const context=await browser.newContext({viewport});
+  try{
+   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   const page=await context.newPage(),label=viewport.width+'x'+viewport.height;
+   await page.goto(origin+'/welcome.html');
+   await page.getByRole('heading',{name:'Run your business with more clarity and less busywork.'}).waitFor();
+   await fit(page,'Keyboard welcome '+label);
+   await keyboardReach(page,page.getByRole('link',{name:'Customer sign-in',exact:true}),'Welcome sign-in '+label);
+   await page.keyboard.press('Enter');
+   await page.getByText('Sign in to access your cloud workspace.').waitFor();
+   await fit(page,'Keyboard account '+label);
+   await keyboardReach(page,page.getByRole('link',{name:'Sign in',exact:true}),'Account sign-in '+label);
+   await keyboardReach(page,page.getByRole('link',{name:'Membership and usage'}),'Membership link '+label);
+   await page.keyboard.press('Enter');
+   await page.getByText('Sign in to BusinessCheck to view your membership.').waitFor();
+   assert.equal(await page.locator('#details').isVisible(),false);
+   await fit(page,'Keyboard membership '+label);
+   console.log('PASS: keyboard navigation and reflow '+label+' — welcome, sign-in and gated membership.');
+  }finally{await context.close();}
+ }
+
  for(const viewport of [{width:360,height:800},{width:390,height:844},{width:844,height:390}]){
   const context=await browser.newContext({viewport,isMobile:true,hasTouch:true,deviceScaleFactor:1});
   try{
