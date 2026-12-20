@@ -15,7 +15,9 @@ export async function authorizeCustomerAI({request,env,workspace,withSearch}){
  if(!policy)return 503;
  const limits=await customerEntitlement(env.DB,{account,workspace,plans:policy.plans,now});
  if(!limits.allowed)return 403;
- const slot=await takeRateSlot(env.DB,'ai:'+account,now,60,policy.requestsPerMinute);
+ let slot;
+ try{slot=await takeRateSlot(env.DB,'ai:'+account,now,60,policy.requestsPerMinute);}
+ catch{return 503;}
  if(!slot.allowed)return 429;
  const cost=policy.aiCostMicros+(withSearch?policy.searchCostMicros:0);
  const reserved=await reserveGuarded(env.DB,{workspace,requestId:crypto.randomUUID(),period:new Date(now*1000).toISOString().slice(0,7),withSearch,cost,limits,platformCeiling:policy.platformCeiling});

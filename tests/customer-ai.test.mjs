@@ -83,3 +83,36 @@ test('customer AI refuses invalid policy before any entitlement or reservation q
  }
  assert.equal(searches,0);
 });
+
+// A failed or ambiguous rate reservation is service unavailability, not quota
+// exhaustion. Neither provider nor the spending reservation may be reached.
+test('customer AI requires a confirmed rate slot before any provider call',async t=>{
+ const policy={aiCostMicros:10,searchCostMicros:20,platformCeiling:100,requestsPerMinute:3,plans:{free:{ai:10,search:10,costMicros:100}}};
+ let searches=0;
+ t.mock.method(globalThis,'fetch',async()=>{searches++;throw Error('unexpected provider call');});
+ for(const [rateResult,status] of [[{success:true,results:[]},429],[{success:false,results:[]},503],[{meta:{changes:1}},503],[{success:true,results:[{scope:'wrong',window_start:0,requests:1}]},503],[new Error('database unavailable'),503]]){
+  let rateQueries=0,unexpectedQueries=0;
+  const DB={prepare(query){return {bind(...args){
+   if(query.includes('FROM account_sessions'))return {first:async()=>({account_id:'fictional-account'})};
+   if(query.includes('FROM memberships'))return {first:async()=>({role:'owner'})};
+   if(query.includes('FROM account_restrictions'))return {all:async()=>({success:true,results:[]})};
+   if(query.includes('FROM billing_accounts'))return {first:async()=>null};
+   if(query.startsWith('INSERT INTO request_windows')){
+    rateQueries++;assert.equal(args[0],'ai:fictional-account');
+    return {run:async()=>{if(rateResult instanceof Error)throw rateResult;return rateResult;}};
+   }
+   unexpectedQueries++;throw Error('unexpected spending reservation');
+  }};}};
+  const s=setup({DB,CUSTOMER_AI_POLICY:JSON.stringify(policy),TAVILY_API_KEY:'synthetic-only'});
+  for(const webSearch of [false,true]){
+   const req=request({webSearch});
+   req.headers.set('Cookie','__Host-bc_session='+'a'.repeat(64));
+   const r=await onRequestPost({request:req,env:s.env});
+   assert.equal(r.status,status);
+   assert.deepEqual(await r.json(),{error:status===429?'AI allowance or request limit reached.':'Customer AI unavailable.'});
+   assert.equal(r.headers.get('Cache-Control'),'no-store');
+  }
+  assert.equal(rateQueries,2);assert.equal(unexpectedQueries,0);assert.equal(s.calls(),0);
+ }
+ assert.equal(searches,0);
+});
