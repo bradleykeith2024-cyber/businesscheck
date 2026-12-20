@@ -1,4 +1,15 @@
 // AI conversations may contain private business information. Never cache responses.
+function isolatedPrototypeEnabled(env) {
+  return env.CUSTOMER_AI_ENABLED !== "true" && env.PROTOTYPE_AI_ENABLED === "true" &&
+    env.CUSTOMER_AUTH_ENABLED !== "true" && env.CUSTOMER_PILOT_ENABLED !== "true" &&
+    env.OIDC_LOGIN_ENABLED !== "true";
+}
+
+// Display-only capability: no customer state, credentials, provider requests or usage reservation.
+export function onRequestGet({env}) {
+  const available = isolatedPrototypeEnabled(env) && !!env.TEST_PASSWORD && typeof env.AI?.run === 'function';
+  return Response.json({prototypeAvailable:available},{headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
+}
 export async function onRequestPost(context) {
   const response = await handleChat(context);
   const headers = new Headers(response.headers);
@@ -51,10 +62,7 @@ const safeHistory = Array.isArray(history)
     // isolated prototype. Never fall back to it in customer or pilot mode, even
     // if the old password remains configured or customer AI has been switched off.
     if (env.CUSTOMER_AI_ENABLED !== "true") {
-      if (env.PROTOTYPE_AI_ENABLED !== "true" ||
-          env.CUSTOMER_AUTH_ENABLED === "true" ||
-          env.CUSTOMER_PILOT_ENABLED === "true" ||
-          env.OIDC_LOGIN_ENABLED === "true") {
+      if (!isolatedPrototypeEnabled(env)) {
         return Response.json({error:"AI service is not enabled."},{status:503});
       }
       if (!env.TEST_PASSWORD || password !== env.TEST_PASSWORD) {
