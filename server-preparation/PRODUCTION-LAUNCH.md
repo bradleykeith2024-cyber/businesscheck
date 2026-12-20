@@ -34,7 +34,7 @@ Test registration, verified email, repeat login, account recovery through the id
 
 ## AI cost control
 
-Keep CUSTOMER_AI_ENABLED disabled until the identity and AI bindings work and CUSTOMER_AI_POLICY contains approved per-plan limits, request rate limits, estimated request costs and the global spending ceiling. Verify failed authentication cannot call the provider. Remove the shared TEST_PASSWORD prototype access from commercial production. Do not promise unlimited usage or activate overage charges.
+Keep CUSTOMER_AI_ENABLED disabled until the identity and AI bindings work and CUSTOMER_AI_POLICY contains approved per-plan limits, request rate limits, estimated request costs and the global spending ceiling. Verify failed authentication cannot call the provider. Remove the shared TEST_PASSWORD prototype secret from commercial production and staging. The shared-password route additionally requires `PROTOTYPE_AI_ENABLED=true` and is denied whenever customer authentication, pilot admission or OIDC login is enabled. Keep `PROTOTYPE_AI_ENABLED` unset in both deployed customer environments; use it only for an isolated non-customer prototype with synthetic data. When customer AI is disabled, requests on customer deployments must return HTTP 503 before any AI or web-search provider calls. This intentionally disables old password-based AI generation on the customer-facing preview; the non-AI workflows remain available. Configuration removal is still a separate owner-approved operation. Do not promise unlimited usage or activate overage charges.
 
 ## Paid team feature gate (provisional)
  
