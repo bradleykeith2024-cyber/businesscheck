@@ -3,13 +3,16 @@ on:
   schedule:
     - cron: '17 * * * *'
   workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/live-monitor.yml'
   push:
     branches: [main]
     paths:
       - '.github/workflows/live-monitor.yml'
 permissions: {}
 concurrency:
-  group: businesscheck-live-monitor
+  group: ${{ github.event_name == 'pull_request' && format('businesscheck-live-monitor-pr-{0}', github.event.pull_request.number) || 'businesscheck-live-monitor' }}
   cancel-in-progress: false
 jobs:
   public-probes:
@@ -18,6 +21,9 @@ jobs:
     timeout-minutes: 3
     steps:
       - name: Check production, custom domains and staging without authentication or mutations
+        env:
+          # PRs exercise only the deterministic self-tests, never the live sites.
+          BC_MONITOR_SELF_TEST_ONLY: ${{ github.event_name == 'pull_request' && '1' || '0' }}
         run: |
           node --input-type=module <<'NODE'
           import assert from 'node:assert/strict';
@@ -30,6 +36,7 @@ jobs:
           // now requires anonymous access to fail with 401 on every reviewed host.
           // Sandbox billing and diagnostics must remain unavailable on production.
           // Valid synthetic AI probe omits all credentials; no provider call is possible in the reviewed implementation.
+          const aiProbe={message:'Anonymous monitor probe',workspace:'monitor-no-workspace',webSearch:false};
           const checks=[production,custom,www,staging].flatMap(origin=>{
             const live=origin!==staging;
             return [
@@ -38,9 +45,12 @@ jobs:
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
               {origin,path:'/api/session',status:401,json:{authenticated:false}},
               {origin,path:'/api/workspaces',status:401,json:{error:'Unauthorized.'}},
-              {origin,path:'/api/chat',method:'POST',status:live?401:503,json:{error:live?'Customer AI request denied.':'AI service is not enabled.'}},
+              {origin,path:'/api/chat',method:'POST',body:aiProbe,status:live?401:503,json:{error:live?'Customer AI request denied.':'AI service is not enabled.'}},
               ...(live?[
                 {origin,path:'/api/payment-sandbox',status:503,json:{error:'Sandbox billing unavailable.'}},
+                // Intentionally unsigned and not a Stripe event. A 400 signature
+                // rejection instead of 503 means the production origin gate is open.
+                {origin,path:'/api/stripe-webhook-sandbox',method:'POST',body:{},status:503,json:{error:'Sandbox webhook unavailable.'}},
                 {origin,path:'/api/refund-sandbox',status:503,json:{error:'Sandbox refunds unavailable.'}},
                 {origin,path:'/api/fraud-sandbox',status:503,json:{error:'Sandbox administration unavailable.'}},
                 {origin,path:'/api/reconciliation-sandbox',status:503,json:{error:'Reconciliation unavailable.'}},
@@ -51,7 +61,7 @@ jobs:
           function requireCondition(ok,message){if(!ok)throw new Error(message);}
           async function inspect(check,fetcher=fetch){
             const request=(origin)=>({method:check.method||'GET',redirect:'manual',cache:'no-store',
-              credentials:'omit',signal:AbortSignal.timeout(12000),...(check.method==='POST'?{headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify({message:'Anonymous monitor probe',workspace:'monitor-no-workspace',webSearch:false})}:{})});
+              credentials:'omit',signal:AbortSignal.timeout(12000),...(check.method==='POST'?{headers:{'Content-Type':'application/json',Origin:origin},body:JSON.stringify(check.body)}:{})});
             let r=await fetcher(check.origin+check.path,request(check.origin));
             // WWW may serve the site directly or redirect to the identical HTTPS apex path.
             // Never follow arbitrary redirects, downgrade HTTPS, or accept another destination.
@@ -119,6 +129,26 @@ jobs:
           const paymentSample=checks.find(c=>c.origin===production&&c.path==='/api/payment-sandbox');
           await inspect(paymentSample,fake(JSON.stringify(paymentSample.json),503));
           await assert.rejects(inspect(paymentSample,fake('{"testMode":true}',200)),/unexpected HTTP status/);
+          for(const origin of [production,custom,www]){
+            const hook=checks.find(c=>c.origin===origin&&c.path==='/api/stripe-webhook-sandbox');
+            assert.ok(hook);
+            const webhookHops=[];
+            await inspect(hook,async(url,options)=>{
+              webhookHops.push(url);
+              assert.equal(options.method,'POST');
+              assert.equal(options.credentials,'omit');
+              assert.equal(options.redirect,'manual');
+              assert.equal(options.body,'{}');
+              assert.deepEqual(options.headers,{'Content-Type':'application/json',Origin:new URL(url).origin});
+              return origin===www&&url.startsWith(www)?redirect(custom+hook.path):new Response(JSON.stringify(hook.json),{status:503,headers:{'content-type':'application/json','cache-control':'no-store'}});
+            });
+            assert.deepEqual(webhookHops,origin===www?[www+hook.path,custom+hook.path]:[origin+hook.path]);
+            await assert.rejects(inspect(hook,fake('{"error":"Invalid signature."}',400)),/unexpected HTTP status/);
+            await assert.rejects(inspect(hook,fake('{"received":true}',200)),/unexpected HTTP status/);
+            await assert.rejects(inspect(hook,fake('{"error":"Sandbox webhook unavailable.","record":"unexpected"}',503)),/unexpected anonymous/);
+          }
+          assert.equal(checks.filter(c=>c.path==='/api/stripe-webhook-sandbox').length,3);
+          assert.equal(checks.length,42);
           console.log('PASS monitor failure-detection self-tests');
           if(process.env.BC_MONITOR_SELF_TEST_ONLY==='1')process.exit(0);
           const outcomes=await Promise.all(checks.map(async check=>{
