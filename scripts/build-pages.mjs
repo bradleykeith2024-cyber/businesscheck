@@ -1,4 +1,5 @@
-import {copyFile,mkdir,lstat,rm} from 'node:fs/promises';
+import {copyFile,mkdir,lstat,rm,writeFile} from 'node:fs/promises';
+import {execFileSync} from 'node:child_process';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 // Explicit public allowlist. Add new browser files here deliberately.
@@ -89,7 +90,18 @@ export const publicFiles=Object.freeze([
  "server-preparation/financial-validation.js",
  "server-preparation/contract-validation.js"
 ]);
-export async function buildPublicSite(root,output){
+export const validRevision=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
+// Public repository SHA only. Never serialize the build environment, URLs,
+// branch names, tokens or secrets. Verify the provider's injected commit
+// against the actual checked-out source so an override is not mistaken for proof.
+export function pagesRevision(root,env=process.env,readHead=()=>execFileSync('git',['rev-parse','--verify','HEAD'],{cwd:root,encoding:'utf8',stdio:['ignore','pipe','ignore']}).trim()){
+ if(env.CF_PAGES!=='1')return null;
+ const revision=env.CF_PAGES_COMMIT_SHA;
+ if(!validRevision(revision)||readHead()!==revision)throw Error('Pages revision could not be confirmed');
+ return revision;
+}
+export async function buildPublicSite(root,output,revision=null){
+ if(revision!==null&&!validRevision(revision))throw Error('Invalid release revision');
  for(const file of publicFiles){
   const src=resolve(root,file),info=await lstat(src);
   if(!info.isFile()||info.isSymbolicLink())throw Error('Expected regular public asset: '+file);
@@ -100,12 +112,15 @@ export async function buildPublicSite(root,output){
   const dest=resolve(output,file);await mkdir(dirname(dest),{recursive:true});
   await copyFile(resolve(root,file),dest);
  }
- return publicFiles.length;
+ // These two known generated artifacts are the only additions to the reviewed allowlist.
+ await writeFile(resolve(output,'release-info.json'),JSON.stringify({revision})+'\n');
+ await writeFile(resolve(output,'_headers'),'/release-info.json\n  Cache-Control: no-store\n  X-Content-Type-Options: nosniff\n');
+ return publicFiles.length+1;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const root=fileURLToPath(new URL('../',import.meta.url)),output=resolve(root,'dist');
  // Recreate only the fixed generated output; never upload the repository root.
  await rm(output,{recursive:true,force:true});
- const count=await buildPublicSite(root,output);
+ const count=await buildPublicSite(root,output,pagesRevision(root));
  console.log('Prepared '+count+' explicitly approved public assets in dist.');
 }
