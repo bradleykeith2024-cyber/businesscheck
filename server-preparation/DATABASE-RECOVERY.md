@@ -72,3 +72,9 @@ No remote restore, backup export, credentials, provider records or live customer
 ### Fresh source after an interrupted drill
 
 For the next isolated drill, the reviewed source name is `businesscheck-recovery-source-r3`; the target remains `businesscheck-recovery-target`. Preserve the earlier fictional source unchanged. Verify the new source's exact UUID, empty schema and absence of deployment bindings before updating the protected source ID. Do not rerun against the populated source or reset either database automatically.
+
+## Verified full-schema remote recovery — December 20, 2026 (evidence reviewed December 21)
+
+The previous interrupted attempts and empty-target preflight records above are historical. The subsequent [isolated remote recovery drill run 50632331683](https://github.com/bradleykeith2024-cyber/businesscheck/actions/runs/50632331683) completed both the verify and remote-drill jobs successfully. The credential-bearing adapter step actually executed and reported: fictional isolated D1 backup/restore and session invalidation passed, with `verified: true`, 49 tables, 113 schema objects and 32 migrations. Its recorded execution lasted approximately 4 minutes 35 seconds; this is an isolated adapter runtime, not a production recovery-time objective. The source/target binding attestation was set to SOURCE_AND_TARGET_UNBOUND. The review did not independently inspect current Cloudflare binding, token revocation or data state. Do not rerun against those now-populated drill databases; preserve the fictional evidence and review any future drill separately.
+
+This establishes remote full-schema fictional restore and session invalidation evidence, not a production backup, privacy fulfillment, production incident reconciliation, or proof of current recovery retention. Production-specific backup and operational checks remain required. No new token, remote write, external processing or configuration change was made during this evidence review.

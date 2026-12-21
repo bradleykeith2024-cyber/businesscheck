@@ -65,5 +65,11 @@ Each participant should create a fictional business profile, customer, quote and
 
 - Approved: standard monthly prices and initial per-workspace included AI/search counts; $25 estimated ceiling after provider verification; initial no-charge pilot scope.
 - Implemented: schedule consistency and read-only diagnostic checks; CI regression fixtures.
-- Pending: fresh actual provider test matrix; provider spending authorization and observed costs; production billing mode integration; final tax/customer terms; fresh live authenticated mobile/privacy/recovery acceptance; specific consenting external participants; explicit paid launch approval.
+- Pending: fresh actual provider test matrix; provider spending authorization and observed costs; production billing mode integration; final tax/customer terms; actual handset, live authenticated privacy/withdrawal and production-specific recovery acceptance; specific consenting external participants; explicit paid launch approval.
 - Keep public registration and live billing closed. Keep new pilot optional services off until their individual gates pass. Never substitute configuration flags or automated CI for real end-to-end proof.
+
+### Latest verified evidence — December 21, 2026
+
+- Main revision `c4b4740e2335704d2dda0832cd31b5b038f15414`: AI endpoint tests, database regression, mobile browser smoke and canonical deployed revision workflows all report success. The isolated staging Pages deployment displayed the same commit, and the second controlled account successfully loaded its fictional customer workspace.
+- The full fictional remote D1 recovery drill [50632331683](https://github.com/bradleykeith2024-cyber/businesscheck/actions/runs/50632331683) passed both its local verification and remote execution jobs, restoring 49 tables, 113 schema objects and 32 migrations and invalidating restored sessions. See DATABASE-RECOVERY.md for scope and caveats. Production-specific recovery and incident reconciliation remain open.
+- The staging internal invitation list is stored as a Cloudflare secret. Its full existing value was not visible, so no invitation overwrite or session revocation was attempted. The controlled live withdrawal gate remains open; maintain existing invitations until a verified, exact restoration path is available. No external admission, paid AI, live billing, public registration or additional spending is authorized.
