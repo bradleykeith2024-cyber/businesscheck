@@ -1,0 +1,21 @@
+name: Canonical deployment revision
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: businesscheck-canonical-revision
+  cancel-in-progress: true
+jobs:
+  canonical-revision:
+    if: github.repository == 'bradleykeith2024-cyber/businesscheck' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/verify-live-revision.mjs
