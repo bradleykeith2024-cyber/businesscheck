@@ -116,3 +116,64 @@ test('customer AI requires a confirmed rate slot before any provider call',async
  }
  assert.equal(searches,0);
 });
+
+
+// Exercise rate admission plus the spending reservation in the real endpoint.
+// Only confirmed quota exhaustion should look like a customer usage limit.
+for(const [name,reservation,status] of [
+ ['confirmed quota exhaustion',()=>{throw Error('D1_ERROR: workspace allowance exhausted: SQLITE_CONSTRAINT');},429],
+ ['confirmed platform ceiling exhaustion',()=>{throw Error('D1_ERROR: platform allowance exhausted: SQLITE_CONSTRAINT');},429],
+ ['database unavailable',()=>{throw Error('private storage failure marker');},503],
+ ['failed write',()=>({success:false,results:[]}),503],
+ ['empty returned rows',()=>({success:true,results:[]}),503],
+ ['unconfirmed legacy metadata',()=>({meta:{changes:3}}),503],
+ ['wrong request identity',()=>({success:true,results:[{request_id:'different-id'}]}),503],
+ ['ambiguous request identity',id=>({success:true,results:[{request_id:id},{request_id:id}]}),503],
+ ['confirmed reservation',id=>({success:true,results:[{request_id:id}],meta:{changes:3}}),200]
+]){
+ test('customer chat spending reservation: '+name,async t=>{
+  const policy={aiCostMicros:10,searchCostMicros:20,platformCeiling:100,requestsPerMinute:3,plans:{free:{ai:10,search:10,costMicros:100}}};
+  let events=[];
+  t.mock.method(globalThis,'fetch',async endpoint=>{
+   assert.equal(endpoint,'https://api.tavily.com/search');
+   events.push('search');
+   return Response.json({results:[{title:'Example source',url:'https://example.org/',content:'Fictional evidence.'}]});
+  });
+  for(const webSearch of [false,true]){
+   events=[];
+   const DB={prepare(query){return {bind(...args){
+    if(query.includes('FROM account_sessions'))return {first:async()=>({account_id:'fictional-account'})};
+    if(query.includes('FROM memberships')){
+     assert.deepEqual(args,['fictional-account','w']);
+     return {first:async()=>({role:'owner'})};
+    }
+    if(query.includes('FROM account_restrictions'))return {all:async()=>({success:true,results:[]})};
+    if(query.includes('FROM billing_accounts'))return {first:async()=>null};
+    if(query.startsWith('INSERT INTO request_windows'))return {run:async()=>{
+     events.push('rate');assert.equal(args[0],'ai:fictional-account');
+     return {success:true,results:[{scope:args[0],window_start:args[1],requests:1}]};
+    }};
+    if(query.startsWith('INSERT INTO guarded_requests'))return {run:async()=>{
+     events.push('reserve');assert.equal(args[0],'w');
+     assert.equal(args[3],Number(webSearch));assert.equal(args[4],webSearch?30:10);
+     assert.deepEqual(args.slice(5),[10,10,100,100]);
+     return reservation(args[1]);
+    }};
+    throw Error('unexpected database query');
+   }};}};
+   const s=setup({DB,CUSTOMER_AI_POLICY:JSON.stringify(policy),TAVILY_API_KEY:'synthetic-only',AI:{run:async()=>{events.push('ai');return {response:'ok'};}}});
+   const req=request({webSearch});
+   req.headers.set('Cookie','__Host-bc_session='+'a'.repeat(64));
+   const r=await onRequestPost({request:req,env:s.env});
+   assert.equal(r.status,status);assert.equal(r.headers.get('Cache-Control'),'no-store');
+   const body=await r.json();
+   if(status===200){
+    assert.deepEqual(events,webSearch?['rate','reserve','search','ai']:['rate','reserve','ai']);
+    assert.equal(body.response,'ok');assert.equal(body.sources.length,Number(webSearch));
+   }else{
+    assert.deepEqual(events,['rate','reserve']);
+    assert.deepEqual(body,{error:status===429?'AI allowance or request limit reached.':'Customer AI unavailable.'});
+   }
+  }
+ });
+}
