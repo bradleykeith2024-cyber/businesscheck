@@ -1,6 +1,6 @@
 # First-customer acquisition — invitation-only pilot
 
-Status: invitation-only pilot preparation. No external participants have been invited or enrolled and no payment has been collected. Two controlled test accounts have been used for internal staging checks. The public preview is not an unrestricted commercial deployment.
+Status: invitation-only pilot preparation and prospect outreach. Outreach expressions of interest are not account invitations or enrollment; no payment is collected in this pilot. Two controlled test accounts have been used for internal staging checks. The public preview is not an unrestricted commercial deployment.
 
 ## Target the first three businesses
 
@@ -24,19 +24,18 @@ Subject: Quick question about your business paperwork
 
 Hi [first name],
 
-I'm building BusinessCheck AI, a workspace designed for small service businesses to organize customers, quotes and jobs in one place. I'm looking for a few business owners who would be willing to tell me which everyday office tasks take up the most time.
+We're building BusinessCheck AI, a workspace designed for small service businesses to organize customers, quotes and jobs in one place. We're looking for a few business owners who would be willing to tell me which everyday office tasks take up the most time.
 
 Would you be interested in taking a look at the development preview and sharing your feedback? There's no payment or commitment required. Please don't enter real customer information into the preview.
 
 Thanks,
-Bradley
-BusinessCheck AI
+The BusinessCheck AI Team
 
 Use the verified welcome-page link only after confirming it opens: https://businesscheck.pages.dev/welcome.html.
 
 ### Follow-up — once, after 3–5 business days
 
-Hi [first name], just following up on BusinessCheck AI. I'm particularly interested in whether managing quotes, customer follow-ups or scheduling is a time-consuming part of your work. If you'd like to share feedback, I'd appreciate it. If not, no problem.
+Hi [first name], just following up on BusinessCheck AI. We're particularly interested in whether managing quotes, customer follow-ups or scheduling is a time-consuming part of your work. If you'd like to share feedback, we'd appreciate it. If not, no problem.
 
 Stop if declined or after this unanswered follow-up.
 
@@ -44,13 +43,12 @@ Stop if declined or after this unanswered follow-up.
 
 Hi [first name],
 
-Thanks for your interest. I'd like to invite you to try the BusinessCheck AI pilot at no charge. We'll start with business profile setup, customer management, quotes and scheduling. Some features, including payments and AI, may still be unavailable. Please use fictional customer records until I confirm the privacy and data-handling checks are complete.
+Thanks for your interest. We'd like to invite you to try the BusinessCheck AI pilot at no charge. We'll start with business profile setup, customer management, quotes and scheduling. Some features, including payments and AI, may still be unavailable. Please use fictional customer records until we confirm the privacy and data-handling checks are complete.
 
-If you'd like to participate, please confirm the email address you want to use for sign-in. I'll enable access for that address privately and send instructions once it is ready.
+If you'd like to participate, please confirm the email address you want to use for sign-in. We'll confirm eligibility and send sign-in instructions once your access has been enabled privately.
 
 Thanks,
-Bradley
-BusinessCheck AI
+The BusinessCheck AI Team
 
 Never request a password, verification code, payment details or an identity-provider secret.
 
@@ -158,9 +156,9 @@ The following evidence does **not** authorize external invitations or paid launc
 | Pilot feedback | Voluntary private feedback and administrator-aggregate access have local tests. Verify the actual invited-account authorization and administrator separation in the intended environment before enabling feedback. |
 | Payments | In staging, a delayed deletion for a previously fully refunded test subscription and an unpaid expired checkout were safely acknowledged after read-only local record verification. Stripe returned HTTP 200 on both retries, and the expired checkout remained expired with no activation. Historic attempts can remain red despite recovery. No real charge, new refund or entitlement was issued. Live checkout, approved pricing and commercial terms remain separate gates. |
 
-### Before the first external invitation
+### Before granting the first external account invitation
 
-1. Choose one consenting owner-operated service business and agree on fictional data only. Do not share an invitation or add an email before owner approval.
+1. Choose one consenting owner-operated service business and agree on fictional data only. Expressions of interest may be collected via separately authorized outreach; do not send account access instructions or add an email before individual owner approval.
 2. Review the unresolved gates above and the production launch runbook. Verify the exact intended deployment, allowlist, database and optional-service safety controls. Keep public registration, real payments, paid AI, automated sending and unreviewed integrations off.
 3. Confirm access with the participant's verified email through the authorized private configuration; do not request a password or verification code. Record only non-sensitive acceptance evidence.
 4. Ask the participant to save a fictional profile, customer, quote and job, sign out, sign back in and verify persistence. Ask for voluntary private feedback. Keep the participant count to one initially, then expand to a maximum of three external participants only after the first completes the acceptance checklist.
