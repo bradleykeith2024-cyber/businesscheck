@@ -2,7 +2,7 @@ import {customerRequest} from './customer-api.js';
 const $=id=>document.getElementById(id);
 const checkLabels={customerAuthentication:'Customer authentication flag',identityLogin:'Identity login flag',identityIssuer:'HTTPS issuer',identityAuthorization:'HTTPS authorization endpoint',identityClient:'Identity client settings',identityCallback:'Exact callback URL',paymentSandboxEnabled:'Payment sandbox flag',stripeTestKey:'Test key format',stripeWebhookSecret:'Webhook secret format',stripeTestPrices:'Test prices configured',stripePortal:'Test portal configuration'};
 const pilotLabels={admissionEnabled:'Pilot admission enabled',allowlistConfigured:'Valid private allowlist',invitedEmailCount:'Invited email count',feedbackEnabled:'Feedback enabled',feedbackAdminConfigured:'Feedback administrator list configured'};
-const flagLabels={customerAI:'Customer AI',websiteLeads:'Website leads',websiteBooking:'Website booking',bookingEmail:'Booking email',leadEmail:'Lead email',paymentSandbox:'Payment sandbox',recovery:'Manual checkout recovery'};
+const flagLabels={customerAI:'Customer AI',websiteLeads:'Website leads',websiteBooking:'Website booking',bookingEmail:'Booking email',leadEmail:'Lead email',paymentSandbox:'Payment sandbox',paymentWebhookReconciliation:'Webhook reconciliation while checkout is paused',paymentWebhookReceipt:'Signed webhook receipt configured',recovery:'Manual checkout recovery'};
 function renderRows(id,labels,data,flag=false){
  const root=$(id);root.replaceChildren();
  for(const [key,label] of Object.entries(labels)){

@@ -1,4 +1,4 @@
-import {sandboxRequestOrigin,sandboxMarkerVerified,sandboxAdminAllowed} from '../../server-preparation/sandbox-access.js';
+import {sandboxRequestOrigin,sandboxMarkerVerified,sandboxAdminAllowed,sandboxWebhookGateEnabled} from '../../server-preparation/sandbox-access.js';
 import {pilotEmailList} from '../../server-preparation/pilot-admission.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {createStripeSandbox,stripeSandboxPrices} from '../../server-preparation/stripe-sandbox.js';
@@ -14,7 +14,7 @@ export function stagingChecks(env,origin){
   invitedEmailCount:pilotEmails?.length??0,
   feedbackEnabled:env.PILOT_FEEDBACK_ENABLED==='true',
   feedbackAdminConfigured:(()=>{const a=parse(env.PILOT_FEEDBACK_ADMIN_ACCOUNTS);return Array.isArray(a)&&a.length>0&&a.every(v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v));})(),
-  optionalServiceFlags:{customerAI:env.CUSTOMER_AI_ENABLED==='true',websiteLeads:env.WEBSITE_LEADS_ENABLED==='true',websiteBooking:env.WEBSITE_BOOKING_ENABLED==='true',bookingEmail:env.BOOKING_EMAIL_ENABLED==='true',leadEmail:env.LEAD_EMAIL_ENABLED==='true',paymentSandbox:env.PAYMENT_SANDBOX_ENABLED==='true',recovery:env.PAYMENT_SANDBOX_RECOVERY_ENABLED==='true'}
+  optionalServiceFlags:{customerAI:env.CUSTOMER_AI_ENABLED==='true',websiteLeads:env.WEBSITE_LEADS_ENABLED==='true',websiteBooking:env.WEBSITE_BOOKING_ENABLED==='true',bookingEmail:env.BOOKING_EMAIL_ENABLED==='true',leadEmail:env.LEAD_EMAIL_ENABLED==='true',paymentSandbox:env.PAYMENT_SANDBOX_ENABLED==='true',paymentWebhookReconciliation:env.PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED==='true',paymentWebhookReceipt:sandboxWebhookGateEnabled(env),recovery:env.PAYMENT_SANDBOX_RECOVERY_ENABLED==='true'}
  };
  const policy=parse(env.PAYMENT_SANDBOX_POLICY);
  const configuredPrices=stripeSandboxPrices(policy)??[];

@@ -27,3 +27,23 @@ export function sandboxAdminAllowed(env,account,{requireAdminEnabled=false}={}){
   return Array.isArray(ids)&&ids.every(validAccount)&&ids.includes(account);
  }catch{return false;}
 }
+
+// This is a configuration gate, not evidence that a webhook was delivered or
+// that the provider is reachable. Preserve legacy sandbox behavior when the
+// customer payment sandbox is enabled; reconciliation-only is opt-in otherwise.
+export const sandboxWebhookGateEnabled=env=>env.PAYMENT_SANDBOX_ENABLED==='true'||env.PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED==='true';
+
+async function sandboxProviderConfig(request,env){
+ const origin=sandboxRequestOrigin(request,env);
+ if(!origin||typeof env.STRIPE_TEST_SECRET!=='string'||!/^sk_test_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_SECRET))return null;
+ if(!await sandboxMarkerVerified(env.DB,origin))return null;
+ return {db:env.DB,secret:env.STRIPE_TEST_SECRET,origin};
+}
+export async function sandboxPaymentConfig(request,env){
+ if(env.PAYMENT_SANDBOX_ENABLED!=='true')return null;
+ return sandboxProviderConfig(request,env);
+}
+export async function sandboxWebhookConfig(request,env){
+ if(!sandboxWebhookGateEnabled(env))return null;
+ return sandboxProviderConfig(request,env);
+}

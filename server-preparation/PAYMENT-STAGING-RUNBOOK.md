@@ -26,6 +26,7 @@ Configure a separate OIDC test client and register the exact staging callback. S
 | OIDC_REDIRECT_URI | https://businesscheck-staging.pages.dev/api/auth-callback |
 | PAYMENT_SANDBOX_ORIGIN | https://businesscheck-staging.pages.dev |
 | PAYMENT_SANDBOX_ENABLED | false until all prerequisites are verified |
+| PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED | false by default; true only for approved staging reconciliation while checkout is paused |
 | STRIPE_TEST_SECRET | secret, sk_test_ prefix |
 | STRIPE_TEST_WEBHOOK_SECRET | secret, whsec_ prefix, from the staging webhook endpoint |
 | STRIPE_TEST_PORTAL_CONFIGURATION | staging bpc_ configuration ID |
@@ -67,6 +68,12 @@ Configure a sandbox customer portal with invoice history and payment method upda
 
 Register a sandbox webhook at https://businesscheck-staging.pages.dev/api/stripe-webhook-sandbox for checkout.session.completed, checkout.session.expired, invoice.paid, invoice.payment_failed, customer.subscription.updated, customer.subscription.deleted, refund.created, refund.updated, charge.dispute.created, charge.dispute.updated, charge.dispute.closed, charge.dispute.funds_withdrawn and charge.dispute.funds_reinstated. Use the endpoint's own signing secret. Verify test-mode delivery and retry behavior. Do not subscribe the live Stripe account.
 
+### Pause checkout without stopping verified event reconciliation
+
+In isolated staging only, set `PAYMENT_SANDBOX_ENABLED=false` and, if deliberately approved, `PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED=true` (exact string). This blocks new customer checkout, tip and portal sessions and the payment-gated refund/fraud routes; it does not cancel previously issued Stripe sessions, interrupt already-running requests, or stop provider-side renewals. Signed test events for existing records can still be received and reconciled, with the same origin, marker, authentication configuration, test credentials, policy, signature, identity and idempotency requirements. No new provider payment is initiated by the webhook. Keep the server-side policy and required secrets valid while reconciling.
+
+The readiness response reports `paymentWebhookReconciliation` and `paymentWebhookReceipt` as configuration flags only; they do not certify successful delivery, provider connectivity or readiness for launch. The latter flag is true when either sandbox flag is exactly true. Set both flags false to stop new webhook processing. Disabling customer authentication also stops webhook receipt. Review missed events and verified provider records before restoring checkout. This setting never enables live billing or public registration.
+
 ## 4. Execute the test matrix
 
 Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequisites are verified. Sign in with a test owner, then visit /payment-sandbox.html. Use only Stripe-provided test payment details. Do not enter real card data.
@@ -74,6 +81,7 @@ Enable PAYMENT_SANDBOX_ENABLED only on the isolated staging project when prerequ
 - Successful subscription: checkout attempt open then completed; matching activation, one ledger record, paid-through date and correct entitlement.
 - Declined/abandoned checkout: no paid access; unresolved attempts require verified expiry or reconciliation. Do not simply delete attempts.
 - Duplicate checkout and repeated webhook: no second subscription or ledger entry.
+- Reconciliation-only: pause checkout with the opt-in above; deliver a signed test event for a pre-existing checkout or renewal, verify exactly one corresponding record, and verify replay, invalid signature, live-mode payload and new checkout/tip/portal rejection. Restore the default disabled reconciliation flag afterward.
 - Test renewal: exactly one additional payment and consecutive paid period. Failed invoice does not erase already-paid access.
 - Portal: correct customer invoices, payment method and cancellation at period end; plan changes disabled.
 - Refund: visit /refund-sandbox.html, submit a test request as its purchaser, approve it as a separate authorized administrator, verify full refund and cancelled subscription before recording completion. Nonqualifying and partial refunds require manual review.
