@@ -39,6 +39,74 @@ async function keyboardReach(page,target,label){
 }
 try{
  browser=await chromium.launch({headless:true});
+ // The public calculator promises no sign-in, saved records or payment/provider use.
+ // Exercise it in a fresh context, allowing only same-origin static GET resources.
+ {
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,serviceWorkers:'block'});
+  try{
+   const requests=[],blocked=[];
+   await context.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url()),kind=req.resourceType();
+    requests.push(kind+' '+req.method()+' '+url.pathname);
+    if(url.origin!==origin||req.method()!=='GET'||url.pathname.startsWith('/api/')||!['document','script','image','stylesheet','font'].includes(kind)){
+     blocked.push(kind+' '+req.method()+' '+url.pathname);
+     await route.abort();
+    }else await route.continue();
+   });
+   const page=await context.newPage();
+   await page.goto(origin+'/welcome.html');
+   await page.locator('#demo-scenario').waitFor();
+   await page.waitForFunction(()=>document.querySelector('#demo-scenario').disabled===false);
+   const baseline=requests.length;
+   const results=async()=>Promise.all(['labor','cost','remaining'].map(key=>page.locator('#demo-'+key).textContent()));
+   assert.deepEqual(await results(),['$90.00','$105.00','$45.00']);
+   await page.locator('#demo-scenario').selectOption('repair');
+   assert.deepEqual(await results(),['$210.00','$385.00','$165.00']);
+   await page.locator('#demo-price').fill('385');
+   assert.deepEqual(await results(),['$210.00','$385.00','$0.00']);
+   assert.equal(await page.locator('#demo-remaining').evaluate(el=>el.classList.contains('positive')||el.classList.contains('negative')),false);
+   await page.locator('#demo-hours').fill('-1');
+   assert.equal(await page.locator('#demo-hours').getAttribute('aria-invalid'),'true');
+   assert.equal(await page.locator('#demo-error').isVisible(),true);
+   assert.deepEqual(await results(),['—','—','—']);
+   await page.locator('#demo-scenario').selectOption('lawn');
+   assert.deepEqual(await results(),['$70.00','$90.00','$50.00']);
+   assert.equal(await page.locator('#demo-hours').getAttribute('aria-invalid'),'false');
+   assert.equal(await page.locator('#demo-error').isVisible(),false);
+   await fit(page,'Fictional quote privacy');
+   // No additional network request should be initiated by changing sample inputs.
+   assert.equal(requests.length,baseline);
+   const storage=await page.evaluate(async()=>({
+    local:localStorage.length,session:sessionStorage.length,
+    databases:(await indexedDB.databases()).length,cache:(await caches.keys()).length
+   }));
+   assert.deepEqual(storage,{local:0,session:0,databases:0,cache:0});
+   assert.deepEqual(await context.cookies(),[]);
+   // A second page in the same browser context must start with the fictional default.
+   const fresh=await context.newPage();
+   await fresh.goto(origin+'/welcome.html');
+   await fresh.waitForFunction(()=>document.querySelector('#demo-scenario').disabled===false);
+   assert.equal(await fresh.locator('#demo-scenario').inputValue(),'cleaning');
+   assert.equal(await fresh.locator('#demo-remaining').textContent(),'$45.00');
+   assert.deepEqual(blocked,[],'The public quote must not attempt API, provider, external or non-GET requests');
+   console.log('PASS: fictional quote — all three presets, break-even, invalid input recovery, no interaction requests or stored browser records.');
+  }finally{await context.close();}
+ }
+ // A no-JavaScript visit should communicate that the visible values are only an
+ // example and prevent edits against an inactive calculator.
+ {
+  const context=await browser.newContext({javaScriptEnabled:false,viewport:{width:360,height:800}});
+  try{
+   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   const page=await context.newPage();
+   await page.goto(origin+'/welcome.html');
+   assert.equal(await page.locator('#demo-remaining').textContent(),'$45.00');
+   for(const key of ['scenario','hours','rate','materials','price'])assert.equal(await page.locator('#demo-'+key).isEnabled(),false);
+   assert.ok(await page.getByText('The fictional default example is shown; enable JavaScript to adjust it.',{exact:true}).isVisible());
+   await fit(page,'No-JavaScript quote');
+   console.log('PASS: fictional quote — clear disabled-controls fallback without JavaScript.');
+  }finally{await context.close();}
+ }
  // Desktop keyboard checks, including narrow CSS viewports as reflow proxies.
  // These are not physical-device, actual browser-zoom or screen-reader tests.
  for(const viewport of [{width:1280,height:960},{width:640,height:480},{width:320,height:480}]){
