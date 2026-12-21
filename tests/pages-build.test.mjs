@@ -11,7 +11,7 @@ test('Pages build includes reviewed browser assets and excludes server-only sour
  assert.equal(await buildPublicSite(root,output,'a'.repeat(40)),publicFiles.length+1);
  assert.deepEqual(JSON.parse(await readFile(join(output,'release-info.json'),'utf8')),{revision:'a'.repeat(40)});
  assert.equal(await readFile(join(output,'_headers'),'utf8'),'/release-info.json\n  Cache-Control: no-store\n  X-Content-Type-Options: nosniff\n');
- for(const f of ['index.html','welcome.html','account.html','customer-dashboard.js','launch-readiness.js','pilot-feedback.js','server-preparation/estimate-validation.js'])assert.ok((await stat(join(output,f))).isFile());
+ for(const f of ['index.html','welcome.html','account.html','customer-dashboard.js','launch-readiness.js','pilot-feedback.js','pilot-preview.js','server-preparation/estimate-validation.js'])assert.ok((await stat(join(output,f))).isFile());
  for(const f of ['database','functions','workers','tests','.github','package.json','server-preparation/PRODUCTION-LAUNCH.md','server-preparation/sessions.js'])await assert.rejects(stat(join(output,f)),{code:'ENOENT'});
  assert.deepEqual((await readdir(join(output,'server-preparation'))).sort(),['contract-validation.js','estimate-validation.js','financial-validation.js']);
  for(const file of publicFiles.filter(f=>f.endsWith('.js'))){

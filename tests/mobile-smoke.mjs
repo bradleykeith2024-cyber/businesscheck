@@ -92,6 +92,16 @@ try{
    await page.goto(origin+'/welcome.html');
    await page.getByRole('heading',{name:'Run your business with more clarity and less busywork.'}).waitFor();
    assert.ok(await page.getByText(/Early development preview/).isVisible());
+   await page.locator('#demo-hours').fill('4');
+   await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='$15.00');
+   await page.locator('#demo-price').fill('100');
+   await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='-$35.00');
+   await page.locator('#demo-hours').fill('');
+   await page.locator('#demo-error').waitFor();
+   assert.equal(await page.locator('#demo-remaining').textContent(),'—');
+   await page.locator('#demo-scenario').selectOption('lawn');
+   await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='$50.00');
+   assert.equal(await page.locator('#demo-error').isVisible(),false);
    await fit(page,'Welcome '+label);
    const nav=page.getByRole('link',{name:'Customer sign-in',exact:true});
    await nav.click();

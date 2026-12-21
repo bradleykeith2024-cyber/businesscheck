@@ -70,6 +70,7 @@ export const publicFiles=Object.freeze([
  "payment-sandbox.js",
  "pilot-feedback.html",
  "pilot-feedback.js",
+ "pilot-preview.js",
  "quote-builder.js",
  "reconciliation-sandbox.html",
  "reconciliation-sandbox.js",
