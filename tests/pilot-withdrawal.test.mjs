@@ -5,23 +5,25 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {beginAuthorization} from '../server-preparation/oidc-flow.js';
 import {storeLoginState} from '../server-preparation/oidc-state.js';
 import {finishAuthorization} from '../server-preparation/oidc-callback.js';
-import {pilotAllowsIdentity} from '../server-preparation/pilot-admission.js';
+import {verifiedPilotAdmission} from '../server-preparation/pilot-admission.js';
 import {issueSession,revokeSession,readSessionToken,sessionHash} from '../server-preparation/sessions.js';
 import {onRequestGet as session} from '../functions/api/session.js';
 import {onRequestGet as workspaces} from '../functions/api/workspaces.js';
 import {onRequestGet as getDocument,onRequestPut as putDocument} from '../functions/api/documents.js';
-import {onRequestGet as feedback} from '../functions/api/pilot-feedback.js';
+import {onRequestGet as feedback,onRequestPost as postFeedback} from '../functions/api/pilot-feedback.js';
+import {onRequestGet as privacy,onRequestPost as postPrivacy} from '../functions/api/workspace-privacy.js';
 
-const origin='https://pilot.example.test',issuer='https://id.example.test';
+// This is a synthetic Request target only: no network calls are made.
+const origin='https://businesscheck-staging.pages.dev',issuer='https://id.example.test';
 const identities={
  a:{issuer,subject:'pilot-a',email:'owner-a@example.test',emailVerified:true},
  b:{issuer,subject:'pilot-b',email:'owner-b@example.test',emailVerified:true}
 };
-function fixture(t){
+function fixture(t,mode){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
  const dir=new URL('../database/',import.meta.url);
  for(const file of readdirSync(dir).filter(n=>/^\d+_.*\.sql$/.test(n)).sort())sql.exec(readFileSync(new URL(file,dir),'utf8'));
- const result=(query,args)=>({success:true,meta:{changes:Number(sql.prepare(query).run(...args).changes)}});
+ const result=(query,args)=>/^SELECT\s/i.test(query)?{success:true,results:sql.prepare(query).all(...args)}:({success:true,meta:{changes:Number(sql.prepare(query).run(...args).changes)}});
  const DB={prepare(query){return {bind(...args){return {query,args,
   first:async()=>sql.prepare(query).get(...args)??null,
   all:async()=>({success:true,results:sql.prepare(query).all(...args)}),
@@ -34,7 +36,17 @@ function fixture(t){
  };
  const now=Math.floor(Date.now()/1000);
  const env={DB,CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',PILOT_FEEDBACK_ENABLED:'true',
-  CUSTOMER_PILOT_EMAILS:JSON.stringify(Object.values(identities).map(i=>i.email))};
+  OIDC_LOGIN_ENABLED:'true',WORKSPACE_PRIVACY_ENABLED:'true',PILOT_FEEDBACK_ADMIN_ACCOUNTS:'["fictional-admin"]',
+  PAYMENT_SANDBOX_ORIGIN:origin,OIDC_REDIRECT_URI:origin+'/api/auth-callback'};
+ function setInvited(invited){
+  env.CUSTOMER_PILOT_EMAILS=JSON.stringify(mode==='external'||!invited?[identities.b.email]:[identities.a.email,identities.b.email]);
+  env.CUSTOMER_EXTERNAL_PILOT_EMAILS=JSON.stringify(mode==='external'&&invited?[identities.a.email]:[]);
+ }
+ if(mode==='external'){
+  sql.prepare("INSERT INTO payment_sandbox_environment(id,origin,purpose) VALUES(1,?,'isolated_test_only')").run(origin);
+  env.CUSTOMER_EXTERNAL_PILOT_ENABLED='true';
+ }
+ setInvited(true);
  // Same admission predicate and state-consuming callback used by the real
  // provider adapter, but the verified identity exchange is strictly fictional.
  async function login(identity){
@@ -45,7 +57,7 @@ function fixture(t){
   const request=new Request(redirectUri+'?'+new URLSearchParams({state:flow.state,code:'fictional-code'}),{headers:{Cookie:'__Host-bc_login='+browserToken}});
   return finishAuthorization({db:DB,request,now,exchangeVerifiedIdentity:async args=>{
    assert.equal(args.state,flow.state);assert.equal(args.nonce,flow.nonce);assert.equal(args.verifier,flow.verifier);
-   if(!pilotAllowsIdentity(identity,env))throw Error('Pilot admission denied');
+   if(!await verifiedPilotAdmission(identity,env,request))throw Error('Pilot admission denied');
    return identity;
   }});
  }
@@ -53,11 +65,11 @@ function fixture(t){
  const call=(handler,path,c,method='GET',body)=>handler({request:new Request(origin+path,{method,headers:{Cookie:c,Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})}),env});
  const getWorkspaces=c=>call(workspaces,'/api/workspaces',c);
  const documentPath=workspace=>'/api/documents?'+new URLSearchParams({workspace,key:'customers'});
- return {sql,DB,now,env,login,cookie,call,getWorkspaces,documentPath};
+ return {sql,DB,now,env,login,cookie,call,getWorkspaces,documentPath,setInvited};
 }
 
-test('withdrawing and re-inviting one fictional pilot owner revokes old sessions without affecting another business',async t=>{
- const {sql,DB,now,env,login,cookie,call,getWorkspaces,documentPath}=fixture(t);
+for(const mode of ['internal','external'])test('withdrawing and re-inviting a fictional '+mode+' pilot owner revokes old sessions without affecting another business',async t=>{
+ const {sql,DB,now,env,login,cookie,call,getWorkspaces,documentPath,setInvited}=fixture(t,mode);
  const first=await login(identities.a),second=await login(identities.a),other=await login(identities.b);
  assert.equal(first.created,true);assert.equal(second.created,false);assert.equal(other.created,true);
  const a1=cookie(first),a2=cookie(second),b=cookie(other);
@@ -75,15 +87,22 @@ test('withdrawing and re-inviting one fictional pilot owner revokes old sessions
  const expiredHash=await hash(expiredCookie),revokedHash=await hash(revokedCookie);
  const sessionRow=h=>sql.prepare('SELECT * FROM account_sessions WHERE token_hash=?').get(h);
  const expiredBefore=sessionRow(expiredHash),revokedBefore=sessionRow(revokedHash);
- const businessTables=['accounts','account_identities','workspaces','memberships','workspace_documents','payment_ledger','billing_accounts','account_restrictions','pilot_feedback'];
+ env.PILOT_FEEDBACK_ADMIN_ACCOUNTS=JSON.stringify([accountB]);
+ const privacyPath=workspace=>'/api/workspace-privacy?'+new URLSearchParams({workspace});
+ const feedbackPath=workspace=>'/api/pilot-feedback?'+new URLSearchParams({workspace});
+ const businessTables=['accounts','account_identities','workspaces','memberships','workspace_documents','payment_ledger','billing_accounts','account_restrictions','pilot_feedback','workspace_deletion_requests'];
  const businessState=()=>businessTables.map(n=>sql.prepare('SELECT * FROM '+n+' ORDER BY rowid').all());
  const before=businessState(),otherBefore=sql.prepare('SELECT * FROM account_sessions WHERE account_id=?').all(accountB);
  for(const c of [a1,a2])assert.equal((await call(session,'/api/session',c)).status,200);
  assert.equal((await call(getDocument,documentPath(wA),a1)).status,200);
  assert.equal((await call(getDocument,documentPath(wB),a1)).status,404);
+ assert.equal((await call(privacy,privacyPath(wA),a1)).status,200);
+ assert.equal((await call(privacy,privacyPath(wA),b)).status,404);
+ assert.equal((await call(feedback,'/api/pilot-feedback?summary=true',a1)).status,403);
+ assert.equal((await call(feedback,'/api/pilot-feedback?summary=true',b)).status,200);
 
  // Removing only the email prevents fresh login, but is not cookie revocation.
- env.CUSTOMER_PILOT_EMAILS=JSON.stringify([identities.b.email]);
+ setInvited(false);
  const totalSessions=sql.prepare('SELECT COUNT(*) AS n FROM account_sessions').get().n;
  await assert.rejects(login(identities.a),/Pilot admission denied/);
  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM account_sessions').get().n,totalSessions);
@@ -97,7 +116,7 @@ test('withdrawing and re-inviting one fictional pilot owner revokes old sessions
  assert.deepEqual(sql.prepare('SELECT * FROM account_sessions WHERE account_id=?').all(accountB),otherBefore);
  async function denied(c){
   const s=await call(session,'/api/session',c);assert.equal(s.status,401);assert.deepEqual(await s.json(),{authenticated:false});
-  for(const [fn,path,method,body] of [[workspaces,'/api/workspaces'],[getDocument,documentPath(wA)],[putDocument,documentPath(wA),'PUT',{payload:[],revision:1}],[feedback,'/api/pilot-feedback?'+new URLSearchParams({workspace:wA})]]){
+  for(const [fn,path,method,body] of [[workspaces,'/api/workspaces'],[getDocument,documentPath(wA)],[putDocument,documentPath(wA),'PUT',{payload:[],revision:1}],[feedback,feedbackPath(wA)],[feedback,'/api/pilot-feedback?summary=true'],[postFeedback,feedbackPath(wA),'POST',{action:'clear'}],[privacy,privacyPath(wA)],[postPrivacy,privacyPath(wA),'POST',{action:'request_deletion',confirmation:'REQUEST WORKSPACE DELETION'}],[postPrivacy,privacyPath(wA),'POST',{action:'export',section:'documents'}]]){
    const r=await call(fn,path,c,method,body);assert.equal(r.status,401);assert.deepEqual(await r.json(),{error:'Unauthorized.'});
   }
  }
@@ -109,12 +128,22 @@ test('withdrawing and re-inviting one fictional pilot owner revokes old sessions
  assert.deepEqual(businessState(),before);
 
  // Re-invitation requires a fresh verified login to the same identity.
- env.CUSTOMER_PILOT_EMAILS=JSON.stringify([identities.a.email,identities.b.email]);
+ setInvited(true);
+ if(mode==='external'){
+  // Re-invitation alone is insufficient if optional paid services are not paused.
+  env.CUSTOMER_AI_ENABLED='true';
+  await assert.rejects(login(identities.a),/Pilot admission denied/);
+  env.CUSTOMER_AI_ENABLED='false';
+  assert.equal((await call(session,'/api/session',b)).status,200);
+ }
  const again=await login(identities.a);assert.equal(again.created,false);
  const newCookie=cookie(again);assert.notEqual(newCookie,a1);assert.notEqual(newCookie,a2);
  assert.deepEqual((await (await getWorkspaces(newCookie)).json()).workspaces.map(w=>w.id),[wA]);
  assert.equal((await (await call(getDocument,documentPath(wA),newCookie)).json()).payload[0].name,'Fictional A');
  for(const c of [a1,a2])await denied(c);
  assert.equal((await call(session,'/api/session',b)).status,200);
+ assert.equal((await call(privacy,privacyPath(wA),newCookie)).status,200);
+ assert.equal((await call(feedback,'/api/pilot-feedback?summary=true',newCookie)).status,403);
+ assert.equal((await call(feedback,'/api/pilot-feedback?summary=true',b)).status,200);
  assert.deepEqual(businessState(),before);
 });
