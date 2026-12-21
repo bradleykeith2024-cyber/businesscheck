@@ -2,7 +2,7 @@ import {stagingChecks} from '../functions/api/staging-readiness.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {onboardingState} from '../customer-onboarding.js';
-import {pilotEmailList,pilotAllowsIdentity} from '../server-preparation/pilot-admission.js';
+import {pilotEmailList,pilotAllowsIdentity,externalPilotEmailList,externalPilotConfiguration,verifiedPilotAdmission,pilotOptionalServiceFlags} from '../server-preparation/pilot-admission.js';
 test('onboarding uses saved profile fields and does not require optional personal information',()=>{
  const profile={name:'Example Services',industry:'Landscaping',services:'Mowing'};
  assert.equal(onboardingState(profile,'owner').profileReady,true);
@@ -38,4 +38,62 @@ test('staging launch diagnostics redact all private allowlist and credential val
  assert.equal(invalid.pilot.allowlistConfigured,false);
  assert.equal(invalid.pilot.invitedEmailCount,0);
  assert.equal(invalid.pilot.feedbackAdminConfigured,false);
+});
+
+test('separate external pilot admission is disabled by default and capped at three distinct addresses',async()=>{
+ const origin='https://businesscheck-staging.pages.dev',request=new Request(origin+'/api/auth-callback');
+ let markerReads=0;
+ const DB={prepare(sql){assert.match(sql,/payment_sandbox_environment/);return {bind(){return {async first(){markerReads++;return {origin};}};}};}};
+ const internal={email:'internal@example.test',emailVerified:true};
+ const external={email:'EXTERNAL@example.test',emailVerified:true};
+ const env={DB,CUSTOMER_AUTH_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',CUSTOMER_PILOT_EMAILS:'["internal@example.test"]',CUSTOMER_EXTERNAL_PILOT_EMAILS:'["external@example.test","second@example.test","third@example.test"]',PAYMENT_SANDBOX_ORIGIN:origin,OIDC_REDIRECT_URI:origin+'/api/auth-callback',WORKSPACE_PRIVACY_ENABLED:'true'};
+ assert.equal(await verifiedPilotAdmission(internal,env,request),true);
+ assert.equal(await verifiedPilotAdmission(external,env,request),false);
+ assert.equal(markerReads,0);
+ const enabled={...env,CUSTOMER_EXTERNAL_PILOT_ENABLED:'true'};
+ assert.equal(externalPilotConfiguration(enabled,origin).admissionConfigured,true);
+ assert.equal(externalPilotEmailList(enabled).length,3);
+ assert.equal(await verifiedPilotAdmission(external,enabled,request),true);
+ assert.equal(markerReads,1);
+ assert.equal(await verifiedPilotAdmission({email:'uninvited@example.test',emailVerified:true},enabled,request),false);
+ assert.equal(await verifiedPilotAdmission({...external,emailVerified:false},enabled,request),false);
+ for(const raw of ['not-json','null','[null]','["external@example.test","EXTERNAL@example.test"]','["external@example.test","INTERNAL@example.test"]','["external@example.test","a@example.test","b@example.test","c@example.test"]']){
+  const invalid={...enabled,CUSTOMER_EXTERNAL_PILOT_EMAILS:raw};
+  assert.equal(externalPilotEmailList(invalid),null);
+  assert.equal(externalPilotConfiguration(invalid,origin).allowlistValid,false);
+  assert.equal(await verifiedPilotAdmission(external,invalid,request),false);
+  assert.equal(await verifiedPilotAdmission(internal,invalid,request),true);
+ }
+ assert.equal(await verifiedPilotAdmission(external,{...enabled,CUSTOMER_EXTERNAL_PILOT_EMAILS:'[]'},request),false);
+ assert.equal(await verifiedPilotAdmission(external,{...enabled,CUSTOMER_PILOT_EMAILS:'[]'},request),false);
+ assert.equal(await verifiedPilotAdmission(external,{...enabled,CUSTOMER_EXTERNAL_PILOT_ENABLED:'TRUE'},request),false);
+ assert.equal(markerReads,1);
+ assert.equal(await verifiedPilotAdmission(external,{...enabled,DB:{prepare(){return {bind(){return {async first(){return null}}}}}}},request),false);
+ assert.equal(await verifiedPilotAdmission(external,{...enabled,DB:{prepare(){throw Error('unavailable')}}},request),false);
+ const other='https://businesscheck.pages.dev';
+ assert.equal(await verifiedPilotAdmission(external,{...enabled,PAYMENT_SANDBOX_ORIGIN:other,OIDC_REDIRECT_URI:other+'/api/auth-callback'},new Request(other+'/api/auth-callback')),false);
+ assert.equal(await verifiedPilotAdmission(external,enabled,new Request('https://preview.businesscheck-staging.pages.dev/api/auth-callback')),false);
+});
+test('external pilot sign-in fails closed if local safety prerequisites or optional service gates change',async()=>{
+ const origin='https://businesscheck-staging.pages.dev',request=new Request(origin+'/api/auth-callback');
+ const env={DB:{prepare(){throw Error('must not read marker for invalid configuration')}},CUSTOMER_AUTH_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',CUSTOMER_PILOT_EMAILS:'["internal@example.test"]',CUSTOMER_EXTERNAL_PILOT_ENABLED:'true',CUSTOMER_EXTERNAL_PILOT_EMAILS:'["external@example.test"]',PAYMENT_SANDBOX_ORIGIN:origin,OIDC_REDIRECT_URI:origin+'/api/auth-callback',WORKSPACE_PRIVACY_ENABLED:'true'};
+ const identity={email:'external@example.test',emailVerified:true};
+ const flags=['CUSTOMER_AI_ENABLED','PROTOTYPE_AI_ENABLED','WEBSITE_LEADS_ENABLED','WEBSITE_BOOKING_ENABLED','BOOKING_EMAIL_ENABLED','LEAD_EMAIL_ENABLED','PAYMENT_SANDBOX_ENABLED','PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED','PAYMENT_SANDBOX_INSPECTION_ENABLED','PAYMENT_SANDBOX_ADMIN_ENABLED','PAYMENT_SANDBOX_TIPS','PAYMENT_SANDBOX_RECOVERY_ENABLED'];
+ for(const flag of flags){
+  const invalid={...env,[flag]:'true'};
+  assert.equal(externalPilotConfiguration(invalid,origin).optionalServicesPaused,false,flag);
+  assert.equal(await verifiedPilotAdmission(identity,invalid,request),false,flag);
+ }
+ for(const patch of [{WORKSPACE_PRIVACY_ENABLED:'false'},{CUSTOMER_AUTH_ENABLED:'false'},{CUSTOMER_PILOT_ENABLED:'false'},{OIDC_LOGIN_ENABLED:'false'},{PAYMENT_SANDBOX_ORIGIN:'https://other.example.test'},{OIDC_REDIRECT_URI:origin+'/wrong'},{PILOT_FEEDBACK_ENABLED:'true'},{PILOT_FEEDBACK_ENABLED:'true',PILOT_FEEDBACK_ADMIN_ACCOUNTS:'[null]'}]){
+  assert.equal(externalPilotConfiguration({...env,...patch},origin).admissionConfigured,false);
+  assert.equal(await verifiedPilotAdmission(identity,{...env,...patch},request),false);
+ }
+ const d=stagingChecks(env,origin);
+ assert.equal(d.externalPilot.invitedEmailCount,1);
+ assert.equal(d.externalPilot.limit,3);
+ assert.equal(d.externalPilot.admissionConfigured,true);
+ assert.deepEqual(d.pilot.optionalServiceFlags,pilotOptionalServiceFlags(env));
+ assert.equal(JSON.stringify(d).includes('external@example.test'),false);
+ assert.equal(JSON.stringify(d).includes('internal@example.test'),false);
+ assert.equal(stagingChecks({...env,CUSTOMER_EXTERNAL_PILOT_EMAILS:'["a@example.test","b@example.test","c@example.test","d@example.test"]'},origin).externalPilot.admissionConfigured,false);
 });
