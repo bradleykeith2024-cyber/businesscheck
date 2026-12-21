@@ -442,6 +442,7 @@ test('readiness reports missing settings while billing is disabled, never exposi
  const r=await readiness({override:{PAYMENT_SANDBOX_ENABLED:'false',OIDC_CLIENT_SECRET:'private_identity_example'}});
  assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
  const d=await r.json();assert.equal(d.scope,'local_configuration_only');assert.equal(d.checks.paymentSandboxEnabled,false);assert.equal(d.checks.stripeTestKey,true);assert.equal(d.configurationComplete,false);assert.equal(d.providerConnectivityVerified,false);assert.equal(d.productionReady,false);
+ assert.equal(d.launch.standardTestPricesConfigured,false);assert.equal(d.launch.aiPolicyValid,false);assert.equal(d.launch.standardAllowancesMatchSchedule,false);
  for(const secretValue of ['sk_test_example','whsec_example','private_identity_example','price_test'])assert.ok(!JSON.stringify(d).includes(secretValue));
 });
 test('Stripe price diagnostics require explicit inspection flag and staging administrator, and are read-only while payment is disabled',async t=>{

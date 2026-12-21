@@ -2,6 +2,7 @@ import {customerRequest} from './customer-api.js';
 const $=id=>document.getElementById(id);
 const checkLabels={customerAuthentication:'Customer authentication flag',identityLogin:'Identity login flag',identityIssuer:'HTTPS issuer',identityAuthorization:'HTTPS authorization endpoint',identityClient:'Identity client settings',identityCallback:'Exact callback URL',paymentSandboxEnabled:'Payment sandbox flag',stripeTestKey:'Test key format',stripeWebhookSecret:'Webhook secret format',stripeTestPrices:'Test prices configured',stripePortal:'Test portal configuration'};
 const pilotLabels={admissionEnabled:'Pilot admission enabled',allowlistConfigured:'Valid private allowlist',invitedEmailCount:'Invited email count',feedbackEnabled:'Feedback enabled',feedbackAdminConfigured:'Feedback administrator list configured'};
+const launchLabels={standardTestPricesConfigured:'All three standard paid test prices configured',testPricesMatchLaunchSchedule:'Test amounts match approved launch schedule',aiPolicyValid:'Valid server AI policy',standardAllowancesMatchSchedule:'Standard plan allowances match approved schedule',workspaceBudgetsCoverAllowances:'Workspace budgets cover configured counts',platformBudgetCoversLargestPlan:'Global estimate covers one full standard plan',platformBudgetMatchesApprovedCeiling:'Global estimate matches approved $25 initial ceiling',aiBindingConfigured:'AI binding present',searchKeyConfigured:'Search credential present',teamSeatGateConfigured:'Team seat gate matches approved limits',pilotAdmissionConfigured:'Private pilot admission configured',pilotOptionalServicesPaused:'Optional services paused for no-charge pilot'};
 const flagLabels={customerAI:'Customer AI',websiteLeads:'Website leads',websiteBooking:'Website booking',bookingEmail:'Booking email',leadEmail:'Lead email',paymentSandbox:'Payment sandbox',paymentWebhookReconciliation:'Webhook reconciliation while checkout is paused',paymentWebhookReceipt:'Signed webhook receipt configured',recovery:'Manual checkout recovery'};
 function renderRows(id,labels,data,flag=false){
  const root=$(id);root.replaceChildren();
@@ -15,8 +16,8 @@ async function refresh(){
  if(busy)return;busy=true;$('refresh').disabled=true;$('dashboard').hidden=true;$('status').textContent='Reading staging configuration…';
  try{
   const d=await customerRequest('staging-readiness');
-  if(d.testMode!==true||d.scope!=='local_configuration_only'||d.stagingMarkerVerified!==true||d.providerConnectivityVerified!==false||d.productionReady!==false||!d.checks||!d.pilot?.optionalServiceFlags)throw Error('Unexpected diagnostic response');
-  renderRows('pilot',pilotLabels,d.pilot);renderRows('payments',checkLabels,d.checks);renderRows('flags',flagLabels,d.pilot.optionalServiceFlags,true);
+  if(d.testMode!==true||d.scope!=='local_configuration_only'||d.stagingMarkerVerified!==true||d.providerConnectivityVerified!==false||d.productionReady!==false||!d.checks||!d.pilot?.optionalServiceFlags||!d.launch)throw Error('Unexpected diagnostic response');
+  renderRows('pilot',pilotLabels,d.pilot);renderRows('payments',checkLabels,d.checks);renderRows('commercial',launchLabels,d.launch);renderRows('flags',flagLabels,d.pilot.optionalServiceFlags,true);
   $('status').textContent='Authorized staging configuration loaded. Provider connectivity remains unverified.';
   $('dashboard').hidden=false;
  }catch(e){$('status').textContent=e.status===401?'Sign in with an authorized staging administrator account.':e.status===403?'Administrator access required.':'Staging diagnostics are unavailable or disabled.';}

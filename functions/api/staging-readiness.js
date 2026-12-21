@@ -2,6 +2,7 @@ import {sandboxRequestOrigin,sandboxMarkerVerified,sandboxAdminAllowed,sandboxWe
 import {pilotEmailList} from '../../server-preparation/pilot-admission.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {createStripeSandbox,stripeSandboxPrices} from '../../server-preparation/stripe-sandbox.js';
+import {launchConfiguration} from '../../server-preparation/launch-configuration.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const present=v=>typeof v==='string'&&v.trim().length>0;
 const https=v=>{try{const u=new URL(v);return u.protocol==='https:'&&!u.username&&!u.password;}catch{return false;}};
@@ -31,7 +32,7 @@ export function stagingChecks(env,origin){
   stripeTestPrices:configuredPrices.length>0,
   stripePortal:typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string'&&/^bpc_[A-Za-z0-9_]+$/.test(env.STRIPE_TEST_PORTAL_CONFIGURATION),
  };
- return {checks,pilot,configuredTestPlanCount:configuredPrices.length,optional:{tipTestsEnabled:env.PAYMENT_SANDBOX_TIPS==='true',adminTestsEnabled:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true'}};
+ return {checks,pilot,launch:launchConfiguration(env,configuredPrices,pilot),configuredTestPlanCount:configuredPrices.length,optional:{tipTestsEnabled:env.PAYMENT_SANDBOX_TIPS==='true',adminTestsEnabled:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true'}};
 }
 // Read-only diagnostics. The default never calls providers. The explicitly
 // opted-in price inspection can perform only Stripe test-price GETs, subject

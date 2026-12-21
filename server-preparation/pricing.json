@@ -24,11 +24,35 @@
       "customQuote": true
     }
   },
-  "usageLimits": null,
+  "usageLimits": {
+    "period": "calendar_month_utc",
+    "scope": "workspace",
+    "searchAlsoUsesAIRequest": true,
+    "plans": {
+      "free": {
+        "ai": 20,
+        "search": 3
+      },
+      "professional": {
+        "ai": 200,
+        "search": 30
+      },
+      "business": {
+        "ai": 500,
+        "search": 100
+      },
+      "business_plus": {
+        "ai": 1000,
+        "search": 200
+      }
+    },
+    "enterprise": "custom_quote"
+  },
   "voluntaryTips": true,
   "overageCharges": false,
   "checkoutEnabled": false,
   "legacyPlanMapping": {
     "paid": "professional"
-  }
+  },
+  "approvalScope": "launch_preparation"
 }

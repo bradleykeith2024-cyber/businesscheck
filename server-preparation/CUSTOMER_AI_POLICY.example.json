@@ -1,0 +1,28 @@
+{
+  "aiCostMicros": 15000,
+  "searchCostMicros": 10000,
+  "platformCeiling": null,
+  "requestsPerMinute": 6,
+  "plans": {
+    "free": {
+      "ai": 20,
+      "search": 3,
+      "costMicros": 330000
+    },
+    "professional": {
+      "ai": 200,
+      "search": 30,
+      "costMicros": 3300000
+    },
+    "business": {
+      "ai": 500,
+      "search": 100,
+      "costMicros": 8500000
+    },
+    "business_plus": {
+      "ai": 1000,
+      "search": 200,
+      "costMicros": 17000000
+    }
+  }
+}

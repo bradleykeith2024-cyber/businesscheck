@@ -80,9 +80,9 @@ Keep this in a private local document or authorized CRM. Never commit real prosp
 
 ## Pilot success criteria
 
-Start with 1–3 consenting businesses. Ask each tester to complete a saved business profile, add a fictional customer, prepare a sample quote and create a sample job. Verify sign-out, repeat login and persistence. Ask what is confusing, what saves time and what prevents them from using the product again.
+The owner approved starting with up to three consenting external businesses at no charge (December 21, 2026). Begin with one and expand to no more than three after it passes. Ask each tester to complete a saved business profile, add a fictional customer, prepare a sample quote and create a sample job. Verify sign-out, repeat login and persistence. Ask what is confusing, what saves time and what prevents them from using the product again.
 
-Measure invited businesses, completed onboarding, completed core workflows, repeat visits and willingness to pay. These are pilot measurements, not promised conversion rates. Resolve security and data-loss issues before expanding. Ask about willingness to pay without collecting money or presenting provisional pricing as final.
+Measure invited businesses, completed onboarding, completed core workflows, repeat visits and willingness to pay. These are pilot measurements, not promised conversion rates. Resolve security and data-loss issues before expanding. Ask about willingness to pay using the approved launch-preparation schedule in pricing.json, without collecting money or implying checkout or AI is already available.
 
 ## Conversion gate
 
@@ -163,5 +163,7 @@ The following evidence does **not** authorize external invitations or paid launc
 1. Choose one consenting owner-operated service business and agree on fictional data only. Do not share an invitation or add an email before owner approval.
 2. Review the unresolved gates above and the production launch runbook. Verify the exact intended deployment, allowlist, database and optional-service safety controls. Keep public registration, real payments, paid AI, automated sending and unreviewed integrations off.
 3. Confirm access with the participant's verified email through the authorized private configuration; do not request a password or verification code. Record only non-sensitive acceptance evidence.
-4. Ask the participant to save a fictional profile, customer, quote and job, sign out, sign back in and verify persistence. Ask for voluntary private feedback. Keep the participant count to one initially.
+4. Ask the participant to save a fictional profile, customer, quote and job, sign out, sign back in and verify persistence. Ask for voluntary private feedback. Keep the participant count to one initially, then expand to a maximum of three external participants only after the first completes the acceptance checklist.
 5. Stop invitations if isolation, privacy, persistence, authentication or recovery fails. Withdraw access by the reviewed two-step procedure in PRODUCTION-LAUNCH.md and preserve data for the separate privacy process. A successful pilot does not authorize live billing or public registration.
+
+The combined release plan in COMBINED-LAUNCH-PLAN.md records the approved prices, allowances, conditional $25 estimated platform ceiling, and the no-charge pilot scope. This approval does not identify or enroll a participant, authorize outbound outreach, or permit actual charges.
