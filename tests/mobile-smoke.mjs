@@ -39,6 +39,47 @@ async function keyboardReach(page,target,label){
 }
 try{
  browser=await chromium.launch({headless:true});
+ // Logout must work while the owner workspace is still loading, not only after it mounts.
+ {
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+  let releaseWorkspace;
+  const workspaceGate=new Promise(resolve=>{releaseWorkspace=resolve;});
+  let workspacePending=false,authenticated=true,logoutPosts=0;
+  try{
+   await context.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url()),method=request.method();
+    if(url.origin!==origin)return route.abort();
+    if(!url.pathname.startsWith('/api/'))return route.continue();
+    let status=401,body={error:'Unauthenticated fictional fixture'};
+    if(url.pathname==='/api/session'&&method==='GET'&&authenticated){status=200;body={account:{id:'fictional-owner'}};}
+    else if(url.pathname==='/api/workspaces'&&method==='GET'&&authenticated){
+     workspacePending=true;
+     await workspaceGate;
+     if(authenticated){status=200;body={workspaces:[{id:'fictional',name:'Fictional business',role:'owner'}]};}
+     // A successful logout reload may already have cancelled this read.
+     return route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)}).catch(()=>{});
+    }else if(url.pathname==='/api/logout'&&method==='POST'){
+     logoutPosts++;authenticated=false;status=200;body={authenticated:false};
+     releaseWorkspace();
+    }else if(!['GET','HEAD'].includes(method))throw Error('Unexpected fixture write '+method+' '+url.pathname);
+    await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+   });
+   const page=await context.newPage();
+   await page.goto(origin+'/account.html',{waitUntil:'commit'});
+   const logout=page.getByRole('button',{name:'Sign out',exact:true});
+   await logout.waitFor();
+   await page.waitForRequest(req=>new URL(req.url()).pathname==='/api/workspaces',{timeout:1000}).catch(()=>{if(!workspacePending)throw Error('Workspace request did not start');});
+   assert.equal(workspacePending,true);
+   assert.equal(authenticated,true);
+   await logout.click();
+   await page.getByText('Sign in to access your cloud workspace.',{exact:true}).waitFor({timeout:10000});
+   assert.equal(logoutPosts,1);
+   assert.equal(await logout.isVisible(),false);
+   await page.reload();
+   await page.getByText('Sign in to access your cloud workspace.',{exact:true}).waitFor();
+   console.log('PASS: logout during a pending fictional workspace read remains signed out after reload.');
+  }finally{releaseWorkspace();await context.close();}
+ }
  // The public calculator promises no sign-in, saved records or payment/provider use.
  // Exercise it in a fresh context, allowing only same-origin static GET resources.
  {
