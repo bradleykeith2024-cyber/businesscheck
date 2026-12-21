@@ -873,3 +873,57 @@ test('second signed satisfaction refund applies one account-wide ban across work
  assert.equal(count('satisfaction_refund_completions'),2);assert.equal(count('account_restrictions',"kind='permanent'"),1);
  assert.equal(secondPayment(),1500);assert.equal(session('b'),null);assert.deepEqual(other(),untouched);
 });
+
+
+test('read-only renewal clock diagnostic verifies exact test associations without changing billing or webhook time',async t=>{
+ const {reconciliation,eventRequest,sql,now}=await fixture(t);
+ purchase(sql,now);
+ const start=sql.prepare("SELECT period_end FROM billing_accounts WHERE workspace_id='w1'").get().period_end,end=start+2592000;
+ const clockId='clock_fixture',list=x=>({has_more:false,data:[x]});
+ const sub={id:'sub_purchase',object:'subscription',livemode:false,status:'active',customer:'cus_purchase',latest_invoice:'in_clock',test_clock:clockId,metadata:{purpose:'subscription',checkout_id:'purchase1',workspace_id:'w1'},items:list({id:'si_clock',quantity:1,current_period_start:start,current_period_end:end,price:{id:'price_test',livemode:false,currency:'usd',unit_amount:1500,recurring:{interval:'month',interval_count:1,usage_type:'licensed'}}})};
+ const customer={id:'cus_purchase',object:'customer',livemode:false,test_clock:clockId,email:'private_fixture@example.test'};
+ const clock={id:clockId,object:'test_helpers.test_clock',livemode:false,status:'ready',frozen_time:start+3600};
+ const inv={id:'in_clock',object:'invoice',livemode:false,test_clock:clockId,customer:sub.customer,parent:{type:'subscription_details',subscription_details:{subscription:sub.id}},billing_reason:'subscription_cycle',status:'paid',currency:'usd',amount_paid:1500,total:1500,amount_remaining:0,post_payment_credit_notes_amount:0,lines:list({amount:1500,quantity:1,parent:{subscription_item_details:{subscription_item:'si_clock',proration:false}},pricing:{price_details:{price:'price_test'}},period:{start,end}})};
+ const pay={object:'invoice_payment',livemode:false,invoice:inv.id,status:'paid',currency:'usd',amount_paid:1500,payment:{type:'payment_intent',payment_intent:'pi_clock'},status_transitions:{paid_at:start}};
+ const pi={id:'pi_clock',object:'payment_intent',livemode:false,status:'succeeded',customer:sub.customer,currency:'usd',amount_received:1500,latest_charge:'ch_clock'};
+ const charge={id:'ch_clock',object:'charge',livemode:false,payment_intent:pi.id,customer:sub.customer,currency:'usd',amount:1500,amount_captured:1500,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,payment_method_details:{type:'card'}};
+ const objects={'/v1/subscriptions/sub_purchase':sub,'/v1/customers/cus_purchase':customer,['/v1/test_helpers/test_clocks/'+clockId]:clock};
+ objects['/v1/invoices/in_clock']=inv;objects['/v1/invoice_payments']=list(pay);objects['/v1/payment_intents/pi_clock']=pi;objects['/v1/charges/ch_clock']=charge;
+ let reads=0,changeState=false;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  reads++;const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');
+  assert.equal(options.method??'GET','GET');assert.equal(options.headers.Authorization,'Bearer '+secret);
+  assert.equal(options.headers['Stripe-Version'],'2025-08-27.basil');assert.equal(options.redirect,'manual');
+  if(u.pathname==='/v1/invoice_payments'){assert.equal(u.searchParams.get('invoice'),inv.id);assert.equal(u.searchParams.get('status'),'paid');}
+  if(changeState&&u.pathname==='/v1/charges/ch_clock')sql.prepare("UPDATE billing_accounts SET updated_at='changed' WHERE workspace_id='w1'").run();
+  assert.ok(objects[u.pathname],u.pathname);return Response.json(objects[u.pathname]);
+ });
+ const query='?kind=renewal&attempt=purchase1',override={PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true'};
+ const count=table=>sql.prepare('SELECT count(*) AS n FROM '+table).get().n;
+ const before={billing:sql.prepare('SELECT * FROM billing_accounts ORDER BY workspace_id').all(),renewals:count('subscription_renewals'),ledger:count('payment_ledger'),events:count('billing_events')};
+ const unchanged=()=>{assert.deepEqual(sql.prepare('SELECT * FROM billing_accounts ORDER BY workspace_id').all(),before.billing);assert.equal(count('subscription_renewals'),before.renewals);assert.equal(count('payment_ledger'),before.ledger);assert.equal(count('billing_events'),before.events);};
+ assert.equal((await reconciliation({query,account:null,override})).status,401);
+ assert.equal((await reconciliation({query,account:'a',override})).status,403);
+ assert.equal((await reconciliation({query})).status,503);
+ assert.equal((await reconciliation({query,override:{...override,STRIPE_TEST_SECRET:'sk_live_invalid'}})).status,503);
+ assert.equal((await reconciliation({query:'?kind=renewal&attempt=unknown',override})).status,404);
+ assert.equal((await reconciliation({body:{action:'recover_expired',kind:'renewal',attemptId:'purchase1',confirm:true},override:{...override,PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true'}})).status,400);
+ assert.equal(reads,0);unchanged();
+ const read=async()=>{const r=await reconciliation({query,override});assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');const d=await r.json();assert.equal(d.testMode,true);const s=d.inspection;assert.equal(s.readOnly,true);assert.equal(s.signedEventVerified,false);assert.equal(s.databaseWriteVerified,false);assert.equal(s.productionReady,false);for(const v of ['private_fixture','clock_fixture','sub_purchase','cus_purchase','in_clock','pi_clock','ch_clock','price_test','sk_test_example'])assert.ok(!JSON.stringify(d).includes(v));return s;};
+ sub.test_clock=null;assert.equal((await read()).assessment,'no_test_clock');assert.equal(reads,1);sub.test_clock=clockId;
+ customer.test_clock='clock_other';assert.equal((await read()).assessment,'clock_mismatch');customer.test_clock=clockId;
+ clock.status='advancing';assert.equal((await read()).assessment,'clock_not_ready');clock.status='ready';
+ clock.livemode=true;assert.equal((await read()).assessment,'clock_mismatch');clock.livemode=false;
+ inv.test_clock='clock_other';assert.equal((await read()).assessment,'invoice_mismatch');inv.test_clock=clockId;
+ inv.billing_reason='subscription_create';assert.equal((await read()).assessment,'awaiting_renewal');inv.billing_reason='subscription_cycle';
+ charge.refunded=true;assert.equal((await read()).assessment,'renewal_not_verified');charge.refunded=false;
+ const evidence=await read();assert.equal(evidence.assessment,'test_clock_validation_only');assert.equal(evidence.subscriptionMatched,true);assert.equal(evidence.clockMatched,true);assert.equal(evidence.paymentMatched,true);assert.equal(evidence.wallClockValidationPassed,false);assert.equal(evidence.testClockValidationPassed,true);unchanged();
+ // The original signed webhook still rejects future payment timestamps, and
+ // separately rejects an event whose own timestamp is too far in the future.
+ const event={id:'evt_clock',object:'event',created:now,livemode:false,type:'invoice.paid',data:{object:{id:inv.id}}};
+ assert.equal((await eventRequest(event)).status,503);unchanged();
+ const previousReads=reads;
+ assert.equal((await eventRequest({...event,created:start})).status,400);assert.equal(reads,previousReads);unchanged();
+ changeState=true;const race=await read();assert.equal(race.assessment,'local_state_changed');assert.equal(race.testClockValidationPassed,false);
+ assert.equal(count('subscription_renewals'),before.renewals);assert.equal(count('payment_ledger'),before.ledger);assert.equal(count('billing_events'),before.events);
+});
