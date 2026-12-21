@@ -186,6 +186,26 @@ try{
    });
    await page.goto(origin+'/index.html');
    await page.getByText('AI generation is currently unavailable in this preview. Manual business tools still work.',{exact:true}).waitFor();
+   // Business Insights belongs immediately after Customer Manager in Customers & Sales.
+   const sidebar=page.locator('#bcSidebar');
+   await page.locator('#bcMenuToggle').click();
+   const customerNav=sidebar.locator('.nav').filter({has:page.getByRole('button',{name:'Customer Manager',exact:true})});
+   assert.equal(await customerNav.count(),1);
+   assert.equal(await customerNav.evaluate(el=>el.previousElementSibling.textContent.trim()),'CUSTOMERS & SALES');
+   assert.deepEqual((await customerNav.locator('button').allTextContents()).map(t=>t.trim()),['Customer Manager','Business Insights','Customer Replies','Quotes & Invoices']);
+   assert.equal(await sidebar.getByRole('button',{name:'Business Insights',exact:true}).count(),1);
+   await customerNav.getByRole('button',{name:'Customer Manager',exact:true}).click();
+   await page.locator('#customerManager').waitFor();
+   assert.equal(await page.locator('#pageTitle').textContent(),'Customer Manager');
+   await page.locator('#bcMenuToggle').click();
+   await customerNav.getByRole('button',{name:'Business Insights',exact:true}).click();
+   await page.locator('#insights').waitFor();
+   assert.equal(await page.locator('#pageTitle').textContent(),'Business Insights');
+   await fit(page,'Business Insights '+label);
+   await page.locator('#bcMenuToggle').click();
+   await sidebar.getByRole('button',{name:'Dashboard',exact:true}).click();
+   await page.locator('#home').waitFor();
+   console.log('PASS: Customer Manager and Business Insights adjacent and navigable '+label);
    await page.getByRole('button',{name:'Ask AI Assistant',exact:true}).click();
    await page.getByText('AI generation unavailable',{exact:true}).waitFor();
    await page.locator('#question').fill('Fictional draft');
