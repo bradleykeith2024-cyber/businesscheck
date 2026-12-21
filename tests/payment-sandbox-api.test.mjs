@@ -812,3 +812,63 @@ test('reconciliation-only mode records a previously paid test checkout while pre
  assert.equal((await eventRequest({...event,id:'evt_paused_duplicate'},undefined,paused)).status,200);assert.equal(count('payment_ledger'),1);
  assert.equal((await call({override:paused})).status,503);
 });
+
+
+test('second signed satisfaction refund applies one account-wide ban across workspaces and preserves other owners',async t=>{
+ const {sql,now,eventRequest,adminCall,call}=await fixture(t);
+ // All records here are fictional, in-memory history. Never import this data
+ // into staging or production, or move a real account's cooldown backward.
+ const old=now-95*86400;
+ sql.exec("INSERT INTO workspaces(id,name) VALUES('w_history','Historical test workspace'); INSERT INTO memberships VALUES('w_history','a','owner');");
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('purchase_old','w_history','a','professional','price_test',1500,'open','cs_test_old',?,?)").run(old-120,old-120);
+ sql.prepare("INSERT INTO initial_subscription_activations VALUES('purchase_old','evt_old_purchase','pi_old','cus_old','sub_old',?,?,?)").run(old-110,old-110+2592000,old-100);
+ sql.exec("INSERT INTO refund_reviews(id,workspace_id,provider_payment_id,reason_category) VALUES('review_old','w_history','pi_old','satisfaction')");
+ sql.prepare("INSERT INTO satisfaction_refund_approvals VALUES('review_old','b',?,?)").run(old-90,old-80);
+ sql.prepare("INSERT INTO satisfaction_refund_completions VALUES('review_old','evt_old_refund','re_old','pi_old','a',1500,?,?)").run(old-70,old-60);
+ const first=sql.prepare("SELECT kind,ends_at FROM account_restrictions WHERE review_id='review_old'").get();
+ assert.equal(first.kind,'paid_cooldown');assert.ok(first.ends_at<now);
+ assert.equal((await call({account:'a'})).status,200);
+
+ // Simulate a different owner with an independent active subscription.
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('purchase_other','w2','b','professional','price_test',1500,'open','cs_test_other',?,?)").run(now-120,now-120);
+ sql.prepare("INSERT INTO initial_subscription_activations VALUES('purchase_other','evt_other_purchase','pi_other','cus_other','sub_other',?,?,?)").run(now-110,now-110+2592000,now-100);
+ const other=()=>sql.prepare("SELECT * FROM billing_accounts WHERE workspace_id='w2'").get();
+ const untouched=other();
+ purchase(sql,now);
+ const created=await adminCall({kind:'refund',account:'a',body:{action:'request',workspace:'w1',purchaseId:'purchase1',category:'satisfaction'}});
+ assert.equal(created.status,201);const {reviewId}=await created.json();
+ assert.equal((await adminCall({kind:'refund',body:{action:'approve',reviewId}})).status,200);
+ const approved=sql.prepare('SELECT approved_at FROM satisfaction_refund_approvals WHERE review_id=?').get(reviewId).approved_at;
+ const refund={id:'re_second',object:'refund',status:'succeeded',currency:'usd',payment_intent:'pi_purchase',charge:'ch_second',amount:1500,created:approved};
+ const pi={id:'pi_purchase',object:'payment_intent',livemode:false,status:'succeeded',customer:'cus_purchase',currency:'usd',amount_received:1500,latest_charge:'ch_second'};
+ const charge={id:'ch_second',object:'charge',livemode:false,customer:'cus_purchase',payment_intent:pi.id,currency:'usd',amount_captured:1500,refunded:true,amount_refunded:1500,disputed:false};
+ const sub={id:'sub_purchase',object:'subscription',livemode:false,status:'canceled',customer:'cus_purchase',ended_at:approved,metadata:{workspace_id:'w1',checkout_id:'purchase1',purpose:'subscription'}};
+ const objects={'/v1/refunds/re_second':refund,'/v1/payment_intents/pi_purchase':pi,'/v1/charges/ch_second':charge,'/v1/subscriptions/sub_purchase':sub};
+ let reads=0;
+ t.mock.method(globalThis,'fetch',async(url,options)=>{
+  reads++;const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(options.method??'GET','GET');
+  assert.equal(options.headers.Authorization,'Bearer '+secret);assert.equal(options.headers['Stripe-Version'],'2025-08-27.basil');
+  assert.ok(objects[u.pathname]);return Response.json(objects[u.pathname]);
+ });
+ const event={id:'evt_second_refund',object:'event',created:approved,livemode:false,type:'refund.updated',data:{object:{id:refund.id,status:'succeeded'}}};
+ const count=(table,where='1=1')=>sql.prepare('SELECT count(*) AS n FROM '+table+' WHERE '+where).get().n;
+ const secondPayment=()=>sql.prepare("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_purchase'").get().refunded_minor;
+ const session=id=>sql.prepare('SELECT revoked_at FROM account_sessions WHERE account_id=?').get(id).revoked_at;
+ function before(){assert.equal(count('satisfaction_refund_completions'),1);assert.equal(count('account_restrictions',"kind='permanent'"),0);assert.equal(secondPayment(),0);assert.equal(session('a'),null);assert.equal(session('b'),null);assert.deepEqual(other(),untouched);}
+ before();
+ assert.equal((await eventRequest(event,'invalid')).status,400);assert.equal(reads,0);before();
+ refund.amount=1499;assert.equal((await eventRequest(event)).status,503);refund.amount=1500;before();
+ sub.metadata.workspace_id='w2';assert.equal((await eventRequest(event)).status,503);sub.metadata.workspace_id='w1';before();
+ assert.equal((await eventRequest(event)).status,200);
+ assert.equal(count('satisfaction_refund_completions',"account_id='a'"),2);
+ assert.equal(count('account_restrictions',"account_id='a' AND kind='permanent' AND ends_at IS NULL"),1);
+ assert.equal(count('account_restrictions',"account_id='b'"),0);
+ assert.equal(sql.prepare("SELECT plan_key FROM billing_accounts WHERE workspace_id='w1'").get().plan_key,'free');
+ assert.equal(secondPayment(),1500);assert.ok(session('a')!==null);assert.equal(session('b'),null);
+ assert.equal((await call({account:'a'})).status,401);assert.equal((await call({account:'b'})).status,200);
+ assert.deepEqual(other(),untouched);
+ const replayReads=reads;assert.deepEqual(await (await eventRequest(event)).json(),{received:true,replayed:true});assert.equal(reads,replayReads);
+ assert.equal((await eventRequest({...event,id:'evt_second_refund_duplicate'})).status,200);
+ assert.equal(count('satisfaction_refund_completions'),2);assert.equal(count('account_restrictions',"kind='permanent'"),1);
+ assert.equal(secondPayment(),1500);assert.equal(session('b'),null);assert.deepEqual(other(),untouched);
+});
