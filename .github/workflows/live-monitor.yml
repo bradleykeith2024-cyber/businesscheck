@@ -33,29 +33,26 @@ jobs:
           const custom='https://businesscheckai.com';
           const www='https://www.businesscheckai.com';
           // Production schema initialization has completed and owner-approved monitoring
-          // now requires anonymous access to fail with 401 on every reviewed host.
-          // Sandbox billing and diagnostics must remain unavailable on production.
+          // now requires anonymous account access to fail with 401 on every reviewed host.
+          // During the no-charge pilot, AI, sandbox billing and diagnostics must remain unavailable on every canonical host.
           // Valid synthetic AI probe omits all credentials; no provider call is possible in the reviewed implementation.
           const aiProbe={message:'Anonymous monitor probe',workspace:'monitor-no-workspace',webSearch:false};
           const checks=[production,custom,www,staging].flatMap(origin=>{
-            const live=origin!==staging;
             return [
               {origin,path:'/',status:200,title:'BusinessCheck AI'},
               {origin,path:'/welcome',status:200,title:'BusinessCheck AI | Your small business command center'},
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
               {origin,path:'/api/session',status:401,json:{authenticated:false}},
               {origin,path:'/api/workspaces',status:401,json:{error:'Unauthorized.'}},
-              {origin,path:'/api/chat',method:'POST',body:aiProbe,status:live?401:503,json:{error:live?'Customer AI request denied.':'AI service is not enabled.'}},
-              ...(live?[
-                {origin,path:'/api/payment-sandbox',status:503,json:{error:'Sandbox billing unavailable.'}},
-                // Intentionally unsigned and not a Stripe event. A 400 signature
-                // rejection instead of 503 means the production origin gate is open.
-                {origin,path:'/api/stripe-webhook-sandbox',method:'POST',body:{},status:503,json:{error:'Sandbox webhook unavailable.'}},
-                {origin,path:'/api/refund-sandbox',status:503,json:{error:'Sandbox refunds unavailable.'}},
-                {origin,path:'/api/fraud-sandbox',status:503,json:{error:'Sandbox administration unavailable.'}},
-                {origin,path:'/api/reconciliation-sandbox',status:503,json:{error:'Reconciliation unavailable.'}},
-                {origin,path:'/api/staging-readiness',status:503,json:{error:'Diagnostics unavailable.'}}
-              ]:[])
+              {origin,path:'/api/chat',method:'POST',body:aiProbe,status:503,json:{error:'AI service is not enabled.'}},
+              {origin,path:'/api/payment-sandbox',status:503,json:{error:'Sandbox billing unavailable.'}},
+              // Intentionally unsigned and not a Stripe event. A 400 signature
+              // rejection instead of 503 means webhook receipt is not paused.
+              {origin,path:'/api/stripe-webhook-sandbox',method:'POST',body:{},status:503,json:{error:'Sandbox webhook unavailable.'}},
+              {origin,path:'/api/refund-sandbox',status:503,json:{error:'Sandbox refunds unavailable.'}},
+              {origin,path:'/api/fraud-sandbox',status:503,json:{error:'Sandbox administration unavailable.'}},
+              {origin,path:'/api/reconciliation-sandbox',status:503,json:{error:'Reconciliation unavailable.'}},
+              {origin,path:'/api/staging-readiness',status:503,json:{error:'Diagnostics unavailable.'}}
             ];
           });
           function requireCondition(ok,message){if(!ok)throw new Error(message);}
@@ -118,18 +115,18 @@ jobs:
             postHops.push(url);
             assert.equal(options.method,'POST');assert.equal(options.credentials,'omit');assert.deepEqual(JSON.parse(options.body),{message:'Anonymous monitor probe',workspace:'monitor-no-workspace',webSearch:false});
             assert.deepEqual(options.headers,{'Content-Type':'application/json',Origin:new URL(url).origin});
-            return url.startsWith(www)?redirect(custom+aiPost.path):new Response(JSON.stringify(aiPost.json),{status:401,headers:{'content-type':'application/json','cache-control':'no-store'}});
+            return url.startsWith(www)?redirect(custom+aiPost.path):new Response(JSON.stringify(aiPost.json),{status:503,headers:{'content-type':'application/json','cache-control':'no-store'}});
           });
           assert.deepEqual(postHops,[www+aiPost.path,custom+aiPost.path]);
-          await assert.rejects(inspect(aiPost,fake('{"error":"Unauthorized access."}',401)),/unexpected anonymous/);
+          await assert.rejects(inspect(aiPost,fake('{"error":"Unauthorized access."}',503)),/unexpected anonymous/);
           await assert.rejects(inspect(aiPost,fake('{"response":"unexpected"}',200)),/unexpected HTTP status/);
-          await assert.rejects(inspect(aiPost,fake('{"error":"AI service is not enabled."}',503)),/unexpected HTTP status/);
+          await assert.rejects(inspect(aiPost,fake('{"error":"Customer AI request denied."}',401)),/unexpected HTTP status/);
           const stagingAI=checks.find(c=>c.origin===staging&&c.path==='/api/chat');
           await inspect(stagingAI,fake(JSON.stringify(stagingAI.json),503));
           const paymentSample=checks.find(c=>c.origin===production&&c.path==='/api/payment-sandbox');
           await inspect(paymentSample,fake(JSON.stringify(paymentSample.json),503));
           await assert.rejects(inspect(paymentSample,fake('{"testMode":true}',200)),/unexpected HTTP status/);
-          for(const origin of [production,custom,www]){
+          for(const origin of [production,custom,www,staging]){
             const hook=checks.find(c=>c.origin===origin&&c.path==='/api/stripe-webhook-sandbox');
             assert.ok(hook);
             const webhookHops=[];
@@ -147,8 +144,8 @@ jobs:
             await assert.rejects(inspect(hook,fake('{"received":true}',200)),/unexpected HTTP status/);
             await assert.rejects(inspect(hook,fake('{"error":"Sandbox webhook unavailable.","record":"unexpected"}',503)),/unexpected anonymous/);
           }
-          assert.equal(checks.filter(c=>c.path==='/api/stripe-webhook-sandbox').length,3);
-          assert.equal(checks.length,42);
+          assert.equal(checks.filter(c=>c.path==='/api/stripe-webhook-sandbox').length,4);
+          assert.equal(checks.length,48);
           console.log('PASS monitor failure-detection self-tests');
           if(process.env.BC_MONITOR_SELF_TEST_ONLY==='1')process.exit(0);
           const outcomes=await Promise.all(checks.map(async check=>{
