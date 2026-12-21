@@ -1,6 +1,6 @@
 # Combined BusinessCheck AI release plan — December 21, 2026
 
-The owner approved the prices and included monthly usage below for launch preparation, and an invitation-only pilot of up to three external service businesses at no charge. These decisions do not enable checkout, actual provider spending, public registration or any participant's access. No participant has been identified or enrolled by this change.
+The owner approved the prices and included monthly usage below for launch preparation, an initial $25 estimated monthly platform AI/search spending-reservation ceiling after provider verification, and an invitation-only pilot of up to three external service businesses at no charge. These decisions do not enable checkout, actual provider spending, public registration or any participant's access. No participant has been identified or enrolled by this change.
 
 ## 1. Approved launch preparation
 
@@ -31,9 +31,9 @@ Illustrative conservative reservations: $0.015 per AI request and $0.010 additio
 
 *Conservative cent-rounded estimate at 3.6% + $0.30; actual separate fees and account contract may differ. This is not profit or a prediction. Free usage is subsidized and must be tightly bounded.
 
-The server-only CUSTOMER_AI_POLICY.example.json contains approved plan counts and illustrative estimated per-request/workspace reservations. Its platformCeiling is deliberately null so the runtime validator rejects it. Do not install it as-is. Separately approve a global monthly cost ceiling, measure actual test usage and provider usage limits, confirm no unforeseen paid account commitments, and enter a complete policy only in the appropriate environment. No provider expenditure is authorized by this plan. Use no additional paid services until independently approved. Initial rate-limit example is six requests per minute per verified account; validate before deployment. Enterprise limits require an individual quote, and no implicit enterprise allowance or entitlement is granted.
+The server-only CUSTOMER_AI_POLICY.example.json contains approved plan counts and illustrative estimated per-request/workspace reservations. Its platformCeiling is deliberately null so the runtime validator rejects it. Do not install it as-is. The owner approved an initial $25 estimated global monthly reservation ceiling (25000000 micros) conditional on controlled provider verification. Measure actual test usage and provider usage limits, confirm no unforeseen paid account commitments, and enter a complete policy with that ceiling only in the appropriate environment after explicit activation approval. No provider expenditure is authorized by this plan. Use no additional paid services until independently approved. Initial rate-limit example is six requests per minute per verified account; validate before deployment. Enterprise limits require an individual quote, and no implicit enterprise allowance or entitlement is granted.
 
-The staging-only launch readiness dashboard reports configuration alignment for test prices, plan allowances, workspace and global estimate capacity, provider binding presence, seats and isolated pilot flags. It does not return credentials or internal budgets, call providers by default, or mark production ready. The global estimate check covers at most one fully utilized standard plan, not concurrent customers or actual provider invoices. The existing $1 sandbox fixture intentionally may not match the commercial schedule; do not overwrite existing test subscriptions or classify a price mismatch as a failed provider payment. The test-price diagnostic remains separately opted-in and read-only.
+The staging-only launch readiness dashboard reports configuration alignment for test prices, plan allowances, workspace and global estimate capacity, provider binding presence, seats and isolated pilot flags. It does not return credentials or internal budgets, call providers by default, or mark production ready. The global estimate checks confirm the intended $25 ceiling and that it covers one fully utilized standard plan, not concurrent customers or actual provider invoices. The existing $1 sandbox fixture intentionally may not match the commercial schedule; do not overwrite existing test subscriptions or classify a price mismatch as a failed provider payment. The test-price diagnostic remains separately opted-in and read-only.
 
 ## 3. Billing verification
 
@@ -63,7 +63,7 @@ Each participant should create a fictional business profile, customer, quote and
 
 ## 5. Release decision
 
-- Approved: standard monthly prices and initial per-workspace included AI/search counts; initial no-charge pilot scope.
+- Approved: standard monthly prices and initial per-workspace included AI/search counts; $25 estimated ceiling after provider verification; initial no-charge pilot scope.
 - Implemented: schedule consistency and read-only diagnostic checks; CI regression fixtures.
-- Pending: fresh actual provider test matrix; approved global/provider spend ceiling and observed costs; production billing mode integration; final tax/customer terms; fresh live authenticated mobile/privacy/recovery acceptance; specific consenting external participants; explicit paid launch approval.
+- Pending: fresh actual provider test matrix; provider spending authorization and observed costs; production billing mode integration; final tax/customer terms; fresh live authenticated mobile/privacy/recovery acceptance; specific consenting external participants; explicit paid launch approval.
 - Keep public registration and live billing closed. Keep new pilot optional services off until their individual gates pass. Never substitute configuration flags or automated CI for real end-to-end proof.

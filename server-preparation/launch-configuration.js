@@ -33,6 +33,7 @@ export function launchConfiguration(env,prices,pilot){
   standardAllowancesMatchSchedule:allowanceMatch,
   workspaceBudgetsCoverAllowances:workspaceBudgetsCover,
   platformBudgetCoversLargestPlan:platformCoversLargest,
+  platformBudgetMatchesApprovedCeiling:!!policy&&policy.platformCeiling===25000000,
   aiBindingConfigured:typeof env.AI?.run==='function',
   searchKeyConfigured:typeof env.TAVILY_API_KEY==='string'&&env.TAVILY_API_KEY.trim().length>0,
   teamSeatGateConfigured:env.CUSTOMER_TEAM_PLAN_REQUIRED==='true'&&!!seats&&seats.business===standard.business.seats&&seats.business_plus===standard.business_plus.seats,

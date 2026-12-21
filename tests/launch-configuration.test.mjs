@@ -74,7 +74,11 @@ test('cost caps cannot silently undercut counts or overflow the diagnostic arith
  ]){
   const checks=launchConfiguration({...env,CUSTOMER_AI_POLICY:JSON.stringify(p)},prices,pilot);
   assert.equal(checks.platformBudgetCoversLargestPlan,false);
+  assert.equal(checks.platformBudgetMatchesApprovedCeiling,p.platformCeiling===25000000);
  }
+ const high=launchConfiguration({...env,CUSTOMER_AI_POLICY:JSON.stringify({...approved,platformCeiling:50000000})},prices,pilot);
+ assert.equal(high.platformBudgetCoversLargestPlan,true);
+ assert.equal(high.platformBudgetMatchesApprovedCeiling,false);
  const tiny={...approved,plans:{...approved.plans,business_plus:{...approved.plans.business_plus,costMicros:1}}};
  const checks=launchConfiguration({...env,CUSTOMER_AI_POLICY:JSON.stringify(tiny)},prices,pilot);
  assert.equal(checks.standardAllowancesMatchSchedule,true);
