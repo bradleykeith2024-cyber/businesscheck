@@ -286,6 +286,10 @@ try{
    await page.getByText('Customer saved.',{exact:true}).waitFor();
    assert.equal(docs.get('customers').payload.records[0].name,'Mobile fictional customer');
    await page.getByRole('button',{name:'Open quotes',exact:true}).click();
+   await page.getByText('Saved quotes',{exact:true}).click();
+   await page.getByText('No saved quotes yet.',{exact:true}).waitFor();
+   await page.getByText('Saved invoices',{exact:true}).click();
+   await page.getByText('No saved invoices yet.',{exact:true}).waitFor();
    const quoteForm=page.locator('form').filter({has:page.getByRole('textbox',{name:'Service description',exact:true})});
    await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Mobile fictional customer');
    await quoteForm.getByRole('textbox',{name:'Service description',exact:true}).fill('Fictional mowing');
@@ -297,6 +301,8 @@ try{
    await page.getByRole('button',{name:'Save current quote',exact:true}).click();
    await page.getByText('Quote saved.',{exact:true}).waitFor();
    assert.equal(docs.get('drafts').payload.quotes[0].total,9000);
+   assert.equal(await page.getByText('No saved quotes yet.',{exact:true}).isVisible(),false);
+   assert.ok(await page.getByText('No saved invoices yet.',{exact:true}).isVisible());
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    const month=await page.getByLabel('Schedule month',{exact:true}).inputValue();
    const date=month+'-20';
@@ -313,6 +319,7 @@ try{
    await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
    await page.getByRole('button',{name:'Open customers',exact:true}).click();
    await page.getByText('Mobile fictional customer · active · Fictional mowing',{exact:false}).first().waitFor();
+   await page.getByText('1 customer',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Open quotes',exact:true}).click();
    await page.getByText('Saved quotes',{exact:true}).click();
    await page.getByText(/Mobile fictional customer · \$90\.00/).waitFor();
