@@ -101,3 +101,60 @@ test('staging diagnostic combines plan readiness and pilot safety without secret
  assert.ok(!JSON.stringify(result).includes('price_test_'));
  assert.ok(!JSON.stringify(result).includes('private_test_search_key'));
 });
+
+test('no-charge pilot configuration is independent of payment and paid plan configuration',()=>{
+ const origin='https://businesscheck-staging.pages.dev';
+ const env={
+  CUSTOMER_AUTH_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',OIDC_ISSUER:'https://identity.example.test',
+  OIDC_AUTHORIZATION_ENDPOINT:'https://identity.example.test/authorize',OIDC_CLIENT_ID:'fixture_client',
+  OIDC_CLIENT_SECRET:'fixture_secret',OIDC_REDIRECT_URI:origin+'/api/auth-callback',
+  CUSTOMER_PILOT_ENABLED:'true',CUSTOMER_PILOT_EMAILS:'["synthetic@example.test"]',
+  WORKSPACE_PRIVACY_ENABLED:'true'
+ };
+ const result=stagingChecks(env,origin);
+ assert.deepEqual(result.pilotConfiguration,{
+  identitySettingsConfigured:true,invitationOnlyAdmissionConfigured:true,privacyControlsEnabled:true,
+  feedbackDisabledOrAdminConfigured:true,optionalServicesPaused:true
+ });
+ assert.equal(result.checks.paymentSandboxEnabled,false);
+ assert.equal(result.checks.stripeTestKey,false);
+ assert.equal(result.launch.teamSeatGateConfigured,false);
+ assert.equal(result.launch.aiPolicyValid,false);
+ assert.ok(!Object.hasOwn(result,'productionReady'));
+ for(const secret of ['fixture_secret','fixture_client','synthetic@example.test'])assert.ok(!JSON.stringify(result).includes(secret));
+ for(const [key,value,expected] of [
+  ['CUSTOMER_AUTH_ENABLED','false','identitySettingsConfigured'],
+  ['OIDC_LOGIN_ENABLED','false','identitySettingsConfigured'],
+  ['OIDC_ISSUER','http://identity.example.test','identitySettingsConfigured'],
+  ['OIDC_AUTHORIZATION_ENDPOINT','not a URL','identitySettingsConfigured'],
+  ['OIDC_CLIENT_SECRET','','identitySettingsConfigured'],
+  ['OIDC_REDIRECT_URI','https://unreviewed.example.test/api/auth-callback','identitySettingsConfigured'],
+  ['CUSTOMER_PILOT_ENABLED','false','invitationOnlyAdmissionConfigured'],
+  ['CUSTOMER_PILOT_EMAILS','[]','invitationOnlyAdmissionConfigured'],
+  ['CUSTOMER_PILOT_EMAILS','invalid','invitationOnlyAdmissionConfigured'],
+  ['WORKSPACE_PRIVACY_ENABLED','false','privacyControlsEnabled'],
+  ['PILOT_FEEDBACK_ENABLED','true','feedbackDisabledOrAdminConfigured']
+ ]){
+  assert.equal(stagingChecks({...env,[key]:value},origin).pilotConfiguration[expected],false,key);
+ }
+ assert.equal(stagingChecks({...env,PILOT_FEEDBACK_ENABLED:'true',PILOT_FEEDBACK_ADMIN_ACCOUNTS:'["fixture_admin"]'},origin).pilotConfiguration.feedbackDisabledOrAdminConfigured,true);
+ assert.equal(stagingChecks({...env,PILOT_FEEDBACK_ENABLED:'true',PILOT_FEEDBACK_ADMIN_ACCOUNTS:'["invalid account"]'},origin).pilotConfiguration.feedbackDisabledOrAdminConfigured,false);
+});
+test('each optional AI, sending, booking and payment test flag independently prevents a paused-pilot diagnostic',()=>{
+ const flags=['CUSTOMER_AI_ENABLED','PROTOTYPE_AI_ENABLED','WEBSITE_LEADS_ENABLED','WEBSITE_BOOKING_ENABLED','BOOKING_EMAIL_ENABLED','LEAD_EMAIL_ENABLED','PAYMENT_SANDBOX_ENABLED','PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED','PAYMENT_SANDBOX_INSPECTION_ENABLED','PAYMENT_SANDBOX_ADMIN_ENABLED','PAYMENT_SANDBOX_TIPS','PAYMENT_SANDBOX_RECOVERY_ENABLED'];
+ const origin='https://businesscheck-staging.pages.dev';
+ for(const flag of flags){
+  const result=stagingChecks({[flag]:'true'},origin);
+  assert.equal(result.pilotConfiguration.optionalServicesPaused,false,flag);
+  assert.equal(result.launch.pilotOptionalServicesPaused,false,flag);
+ }
+ assert.equal(stagingChecks({PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true'},origin).pilotConfiguration.optionalServicesPaused,true);
+});
+test('readiness dashboard labels pilot configuration as local evidence rather than release approval',()=>{
+ const html=read('launch-readiness.html'),js=read('launch-readiness.js');
+ assert.match(html,/No-charge pilot configuration/);
+ assert.match(html,/does not authorize invitations/);
+ assert.match(js,/manual release gates remain pending/);
+ assert.match(js,/Pilot configuration evidence unavailable/);
+ assert.match(js,/d\.pilotConfiguration/);
+});
