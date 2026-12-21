@@ -188,10 +188,16 @@ try{
    await page.getByRole('textbox',{name:'Business display name'}).fill('Mobile fixture business');
    await page.getByRole('textbox',{name:'Industry (optional)'}).fill('Lawn care');
    await page.getByRole('textbox',{name:'Services offered (optional)'}).fill('Fictional mowing');
+   const websiteField=page.getByRole('textbox',{name:'Website (optional)',exact:true});
+   for(const [value,valid] of [['example.test',false],['https://example.test',true],['',true]]){
+    await websiteField.fill(value);
+    assert.equal(await websiteField.evaluate(el=>el.checkValidity()),valid);
+   }
    await fit(page,'Authenticated profile '+label);
    await page.getByRole('button',{name:'Save business profile'}).click();
    await page.getByText('Business profile saved.',{exact:true}).waitFor();
    assert.equal(docs.get('profile').payload.name,'Mobile fixture business');
+   assert.equal(docs.get('profile').payload.website,'');
    await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
    await page.getByRole('button',{name:'Open customers',exact:true}).click();
    const customerForm=page.locator('form').filter({has:page.getByRole('button',{name:'Add customer',exact:true})});
