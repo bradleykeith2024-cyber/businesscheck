@@ -13,7 +13,7 @@ Use existing professional relationships, referrals and publicly listed business 
 - Verify the welcome page and public preview work on mobile and desktop.
 - Confirm that preview visitors are told not to enter sensitive information.
 - Do not offer account access until Cloudflare, identity, database isolation, backups, privacy and deletion checks pass.
-- Use the verified-email pilot allowlist for each consenting participant. Do not publish the allowlist.
+- Use the separate verified-email external pilot allowlist for each consenting participant, never the internal test allowlist. The staging-only external admission gate is disabled by default and rejects configurations over three distinct email addresses. Enable only after individual approval and the manual gates pass; do not rotate entries to bypass the approved scope. Revoke existing sessions when withdrawing access. Do not publish the allowlists.
 - Keep paid checkout, AI provider use and automated sending disabled until their respective release gates pass.
 
 ## Outreach scripts
