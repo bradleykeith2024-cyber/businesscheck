@@ -14,7 +14,7 @@ test('paid restriction falls back to free',()=>assert.equal(resolve({restriction
 const args={workspace:'w',requestId:'request_1234567890',period:'2026-12',withSearch:false,cost:10,limits:plans.free,platformCeiling:100};
 test('search allowance enforced before database access',async()=>assert.equal(await reserveGuarded({}, {...args,withSearch:true}),false));
 test('platform ceiling enforced',async()=>assert.equal(await reserveGuarded({}, {...args,platformCeiling:9}),false));
-test('database refusal prevents reservation',async()=>assert.equal(await reserveGuarded({prepare:()=>({bind:()=>({run:async()=>({meta:{changes:0}})})})},args),false));
+test('unconfirmed database result prevents reservation and raises an availability error',async()=>assert.rejects(reserveGuarded({prepare:()=>({bind:()=>({run:async()=>({meta:{changes:0}})})})},args),/Spending reservation not confirmed/));
 test('database error propagates for fail-closed caller',async()=>assert.rejects(reserveGuarded({prepare(){throw Error('offline');}},args),/offline/));
 
 test('known allowance trigger refusals are treated as normal quota exhaustion',async()=>{
@@ -60,9 +60,11 @@ test('missing, wrong or ambiguous returned rows and failed D1 results fail close
   {success:true,results:[{request_id:'another_request_id'}],meta:{changes:3}},
   {success:true,results:[{request_id:args.requestId},{request_id:args.requestId}]},
   {success:false,results:[{request_id:args.requestId}]},
-  {meta:{changes:1}}
+  {meta:{changes:1}},
+  null,
+  undefined
  ]){
   const db={prepare:()=>({bind:()=>({run:async()=>result})})};
-  assert.equal(await reserveGuarded(db,args),false);
+  await assert.rejects(reserveGuarded(db,args),/Spending reservation not confirmed/);
  }
 });

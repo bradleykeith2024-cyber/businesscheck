@@ -20,6 +20,8 @@ export async function authorizeCustomerAI({request,env,workspace,withSearch}){
  catch{return 503;}
  if(!slot.allowed)return 429;
  const cost=policy.aiCostMicros+(withSearch?policy.searchCostMicros:0);
- const reserved=await reserveGuarded(env.DB,{workspace,requestId:crypto.randomUUID(),period:new Date(now*1000).toISOString().slice(0,7),withSearch,cost,limits,platformCeiling:policy.platformCeiling});
+ let reserved;
+ try{reserved=await reserveGuarded(env.DB,{workspace,requestId:crypto.randomUUID(),period:new Date(now*1000).toISOString().slice(0,7),withSearch,cost,limits,platformCeiling:policy.platformCeiling});}
+ catch{return 503;}
  return reserved?200:429;
 }

@@ -9,8 +9,9 @@ export async function reserveGuarded(db,{workspace,requestId,period,withSearch,c
   const result=await db.prepare("INSERT INTO guarded_requests(workspace_id,request_id,period_key,search_count,cost,ai_limit,search_limit,workspace_ceiling,platform_ceiling) VALUES(?,?,?,?,?,?,?,?,?) RETURNING request_id").bind(workspace,requestId,period,Number(withSearch),cost,ai,search,costMicros,platformCeiling).run();
   // D1 meta.changes includes trigger writes, so a successful reservation can
   // report more than one change. Require the exact row returned by the insert.
-  return result.success===true && Array.isArray(result.results) &&
-    result.results.length===1 && result.results[0]?.request_id===requestId;
+  if(result?.success!==true || !Array.isArray(result.results) ||
+    result.results.length!==1 || result.results[0]?.request_id!==requestId)throw Error('Spending reservation not confirmed');
+  return true;
  }catch(error){
   // SQLite trigger aborts roll back the complete reservation. D1 may wrap
   // those exact messages with its error prefix and SQLite constraint code.
