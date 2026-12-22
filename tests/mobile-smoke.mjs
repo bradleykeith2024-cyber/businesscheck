@@ -412,6 +412,47 @@ try{
    assert.equal(docs.get('drafts').payload.quotes[0].total,9000);
    assert.equal(await page.getByText('No saved quotes yet.',{exact:true}).isVisible(),false);
    assert.ok(await page.getByText('No saved invoices yet.',{exact:true}).isVisible());
+   const quoteSearch=page.getByRole('searchbox',{name:'Search saved quotes',exact:true});
+   const quoteStatus=page.getByLabel('Filter quotes by status',{exact:true});
+   const savedQuote=page.getByRole('button',{name:'View saved quote',exact:true});
+   const recordedStatus=page.getByLabel('Recorded quote status',{exact:true});
+   await recordedStatus.selectOption('sent');
+   await quoteSearch.fill('  FICTIONAL mowing  ');
+   await savedQuote.waitFor();
+   await quoteSearch.fill('does not match');
+   await page.getByText('No matching quotes. Try another search or status.',{exact:true}).waitFor();
+   assert.equal(await savedQuote.isVisible(),false);
+   await quoteSearch.fill('');
+   await quoteStatus.selectOption('accepted');
+   assert.equal(await savedQuote.isVisible(),false);
+   await quoteStatus.selectOption('draft');
+   await savedQuote.waitFor();
+   assert.equal(await recordedStatus.inputValue(),'sent'); // search doesn't reconstruct editable controls
+   assert.deepEqual(mutations,['profile','customers','drafts']); // filtering made no writes
+   await recordedStatus.selectOption('accepted');
+   await page.getByRole('button',{name:'Record status',exact:true}).click();
+   await page.getByText('Quote status recorded manually.',{exact:true}).waitFor();
+   assert.equal(await savedQuote.isVisible(),false); // the active draft filter still applies after save
+   await quoteStatus.selectOption('accepted');
+   await savedQuote.waitFor();
+   await page.getByRole('button',{name:'Create invoice draft',exact:true}).click();
+   await page.getByText('Invoice draft created. No payment requested or message sent.',{exact:true}).waitFor();
+   const invoiceSearch=page.getByRole('searchbox',{name:'Search saved invoices',exact:true});
+   const invoiceStatus=page.getByLabel('Filter invoices by status',{exact:true});
+   const invoiceView=page.getByRole('button',{name:'View invoice',exact:true});
+   await invoiceView.waitFor();
+   await invoiceSearch.fill('not a match');
+   await page.getByText('No matching invoices. Try another search or status.',{exact:true}).waitFor();
+   assert.equal(await invoiceView.isVisible(),false);
+   await invoiceSearch.fill('fictional mowing');
+   await invoiceView.waitFor();
+   await invoiceStatus.selectOption('issued');
+   assert.equal(await invoiceView.isVisible(),false);
+   await invoiceStatus.selectOption('draft');
+   await invoiceView.waitFor();
+   assert.equal(await page.getByText('Issued invoices: $0.00',{exact:true}).isVisible(),true);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts']);
+   await fit(page,'Authenticated quote and invoice filters '+label);
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    const month=await page.getByLabel('Schedule month',{exact:true}).inputValue();
    const date=month+'-20';
@@ -453,7 +494,7 @@ try{
    assert.equal(await page.getByRole('button',{name:'Download JSON',exact:true}).isEnabled(),false);
    assert.deepEqual(privacyActions,['request_deletion','cancel_deletion','request_deletion']);
    await fit(page,'Authenticated privacy controls '+label);
-   assert.deepEqual(mutations,['profile','customers','drafts','job']);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job']);
    console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job, reload persistence and privacy response guards.');
 
   }finally{await context.close();}
