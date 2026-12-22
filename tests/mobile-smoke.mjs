@@ -210,11 +210,11 @@ try{
    await page.locator('#bcMenuToggle').click();
    const menuSearch=sidebar.getByRole('searchbox',{name:'Search menu'});
    await menuSearch.fill('  BUSINESS insights  ');
-   await page.locator('#bcSidebarSearchStatus').getByText('1 matching tool',{exact:true}).waitFor();
+   assert.equal(await page.locator('#bcSidebarSearchStatus').textContent(),'1 matching tool');
    assert.equal(await sidebar.getByRole('button',{name:'Business Insights',exact:true}).isVisible(),true);
    assert.equal(await sidebar.getByRole('button',{name:'Customer Manager',exact:true}).count(),0);
    await menuSearch.fill('no matching tool xyz');
-   await page.locator('#bcSidebarSearchStatus').getByText('No matching tools. Try another search.',{exact:true}).waitFor();
+   assert.equal(await page.locator('#bcSidebarSearchStatus').textContent(),'No matching tools. Try another search.');
    assert.equal(await sidebar.locator('.nav button:visible').count(),0);
    await menuSearch.fill('');
    assert.equal(await sidebar.getByRole('button',{name:'Customer Manager',exact:true}).isVisible(),true);
@@ -238,11 +238,11 @@ try{
    await page.locator('#bcMenuToggle').click();
    await sidebar.getByRole('button',{name:'Dashboard',exact:true}).click();
    await dashboardSearch.fill('Business Insights');
-   await page.locator('#bcDashboardSearchStatus').getByText('No matching tools. Try another search.',{exact:true}).waitFor();
+   assert.equal(await page.locator('#bcDashboardSearchStatus').textContent(),'No matching tools. Try another search.');
    assert.equal(await results.isVisible(),false);
    await page.locator('#bcMenuToggle').click();
    await menuSearch.fill('Business Insights');
-   await page.locator('#bcSidebarSearchStatus').getByText('No matching tools. Try another search.',{exact:true}).waitFor();
+   assert.equal(await page.locator('#bcSidebarSearchStatus').textContent(),'No matching tools. Try another search.');
    await menuSearch.fill('');
    await sidebar.getByRole('button',{name:'Settings',exact:true}).click();
    await page.locator('#wsChoices').getByRole('checkbox',{name:'Business Insights',exact:true}).check();
