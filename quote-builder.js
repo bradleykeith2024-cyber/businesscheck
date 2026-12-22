@@ -20,6 +20,7 @@ function createFinancialFilter(kind,list){
  searchLabel.append(search);
  const statusLabel=document.createElement('label'),status=document.createElement('select');
  statusLabel.textContent='Filter '+plural+' by status ';statusLabel.style.display='block';
+ status.setAttribute('aria-label','Filter '+plural+' by status');
  status.add(new Option('All statuses',''));for(const value of statuses)status.add(new Option(value[0].toUpperCase()+value.slice(1),value));
  statusLabel.append(status);
  const count=document.createElement('p');count.setAttribute('role','status');count.hidden=true;
