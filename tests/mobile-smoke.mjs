@@ -472,7 +472,9 @@ try{
    await page.getByText('1 customer',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Open quotes',exact:true}).click();
    await page.getByText('Saved quotes',{exact:true}).click();
-   await page.getByText(/Mobile fictional customer · \$90\.00/).waitFor();
+   await page.getByText(/^Q-[A-Z0-9-]+ · Mobile fictional customer · \$90\.00/).waitFor();
+   await page.getByText('Saved invoices',{exact:true}).click();
+   await page.getByText(/^INV-[A-Z0-9-]+ · Mobile fictional customer · \$90\.00/).waitFor();
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    await page.getByRole('heading',{name:'Mobile fictional job',exact:true}).waitFor();
    await fit(page,'Authenticated restored workspace '+label);
