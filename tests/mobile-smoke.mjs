@@ -221,7 +221,7 @@ try{
    await menuSearch.fill('Business Insights');
    await menuSearch.press('Enter');
    await page.locator('#insights').waitFor();
-   assert.equal(await menuSearch.inputValue(),'');
+   assert.equal(await page.locator('#bcSidebarSearch').inputValue(),'');
    await page.locator('#bcMenuToggle').click();
    await sidebar.getByRole('button',{name:'Dashboard',exact:true}).click();
    const dashboardSearch=page.getByRole('searchbox',{name:'Search business tools'});
@@ -231,7 +231,7 @@ try{
    await fit(page,'Dashboard tool search '+label);
    await results.getByRole('button',{name:'Job Intelligence',exact:true}).click();
    await page.locator('#jobIntelligence').waitFor();
-   assert.equal(await dashboardSearch.inputValue(),'');
+   assert.equal(await page.locator('#bcDashboardSearch').inputValue(),'');
    await page.locator('#bcMenuToggle').click();
    await sidebar.getByRole('button',{name:'Settings',exact:true}).click();
    await page.locator('#wsChoices').getByRole('checkbox',{name:'Business Insights',exact:true}).uncheck();
