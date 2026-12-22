@@ -269,12 +269,31 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 }
 @media screen and (max-width:360px){#home .overview-grid{grid-template-columns:1fr}}
 @media screen and (max-width:600px){input,textarea,select{font-size:16px}.bc-tool-library{padding:14px}.bc-ai-window-header button{min-height:44px}}
+/* Tool search uses only existing local navigation and tool descriptions. */
+.bc-tool-search{min-width:0;margin:0 0 15px}
+.bc-tool-search label{margin:0 0 7px;color:#344b62;font-size:13px}
+.bc-tool-search input{min-height:44px;max-width:100%;padding:10px 12px;background:#f8fafc}
+.bc-tool-search input:focus-visible,.bc-search-results button:focus-visible{outline:3px solid #3198d2;outline-offset:2px}
+.bc-search-status{font-size:12px;color:#536779;margin:6px 0 0}
+.bc-search-status:empty{display:none}
+.sidebar .tagline{margin-bottom:18px}
+.sidebar .nav[hidden],.sidebar .nav-label[hidden],.sidebar .nav button[hidden],.bc-search-results[hidden]{display:none!important}
+.bc-dashboard-search{background:white;border:1px solid #dce5ed;border-radius:12px;padding:16px;margin:0 0 18px}
+.bc-search-results{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:8px;margin-top:10px}
+.bc-search-results button{min-width:0;min-height:44px;text-align:left;white-space:normal;overflow-wrap:anywhere;background:#eaf5fc;color:#176b9e;border:1px solid #dce5ed;border-radius:8px;padding:10px 12px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+.bc-search-results button:hover{background:#dceffc}
+@media screen and (min-width:901px){body.bc-nav-collapsed .sidebar .bc-tool-search{display:none}}
 </style></head>
 <body>
 <div class="layout">
 <aside class="sidebar" id="bcSidebar">
   <div class="logo">BusinessCheck<span> AI</span></div><button type="button" id="bcMenuClose" onclick="bcCloseMenu(true)" aria-label="Close navigation">✕ Close</button>
   <div class="tagline">YOUR BUSINESS. YOUR GROWTH.</div>
+  <div class="bc-tool-search">
+    <label for="bcSidebarSearch">Search menu</label>
+    <input type="search" id="bcSidebarSearch" placeholder="Find a tool..." autocomplete="off" maxlength="100">
+    <p id="bcSidebarSearchStatus" class="bc-search-status" role="status"></p>
+  </div>
   <div class="nav-label">MAIN MENU</div>
   <nav class="nav">
     <button class="active" onclick="showPage('home',this)"><img src="bc-dashboard.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Dashboard</button>
@@ -320,6 +339,12 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
       <h2 id="obWelcome">Welcome to BusinessCheck AI</h2><p id="obSummary"></p><button class="action" id="obStart" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Personalize your workspace</button>
       <p>Your business support centre. Find tools, organize your work and take the next step towards growing your business.</p>
     </div>
+<div class="bc-tool-search bc-dashboard-search">
+  <label for="bcDashboardSearch">Search business tools</label>
+  <input type="search" id="bcDashboardSearch" placeholder="Try customers, quotes or insights" autocomplete="off" maxlength="100">
+  <p id="bcDashboardSearchStatus" class="bc-search-status" role="status"></p>
+  <div id="bcDashboardSearchResults" class="bc-search-results" hidden></div>
+</div>
 <div class="panel" data-bc-dashboard="overview">
   <h2><img src="bc-insights.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Business Overview</h2>
   <div class="cards overview-grid">
@@ -968,6 +993,59 @@ function bcExportBackup(){
  }catch{status.textContent='Backup could not be created. Existing records were not changed.';}
 }
 
+function bcToolSearchText(value){return String(value||'').toLowerCase().trim();}
+function bcToolMatches(text,query){const normalized=bcToolSearchText(text);return bcToolSearchText(query).split(/\s+/).filter(Boolean).every(term=>normalized.includes(term));}
+function bcToolKey(button){return (button.getAttribute('onclick')||'').match(/showPage\('([^']+)'/)?.[1]||'';}
+function bcToolCatalog(){
+  const cards=new Map([...document.querySelectorAll('.bc-tool-library .card')].map(card=>[bcToolKey(card.querySelector('button')),card.textContent]));
+  return [...document.querySelectorAll('#bcSidebar .nav button')].map(button=>{
+    const key=bcToolKey(button),name=button.textContent.trim(),group=button.parentElement.previousElementSibling.textContent.trim();
+    return {button,key,name,group,text:name+' '+group+' '+(cards.get(key)||''),enabled:button.style.display!=='none'};
+  });
+}
+function bcRefreshToolSearch(){
+  const sidebar=document.getElementById('bcSidebarSearch'),dashboard=document.getElementById('bcDashboardSearch');
+  const sidebarQuery=sidebar.value.trim(),dashboardQuery=dashboard.value.trim(),catalog=bcToolCatalog();
+  let matches=0;
+  for(const item of catalog){
+    const visible=item.enabled&&bcToolMatches(item.text,sidebarQuery);
+    item.button.hidden=!!sidebarQuery&&!visible;
+    if(visible)matches++;
+  }
+  for(const group of document.querySelectorAll('#bcSidebar .nav')){
+    group.hidden=!!sidebarQuery&&[...group.querySelectorAll('button')].every(button=>button.hidden||button.style.display==='none');
+    group.previousElementSibling.hidden=group.hidden;
+  }
+  document.getElementById('bcSidebarSearchStatus').textContent=sidebarQuery?(matches?matches+' matching '+(matches===1?'tool':'tools'):'No matching tools. Try another search.'):'';
+  const results=document.getElementById('bcDashboardSearchResults'),status=document.getElementById('bcDashboardSearchStatus');
+  results.replaceChildren();
+  const found=dashboardQuery?catalog.filter(item=>item.enabled&&item.key!=='home'&&bcToolMatches(item.text,dashboardQuery)):[];
+  for(const item of found){
+    const button=document.createElement('button');button.type='button';button.textContent=item.name;
+    button.onclick=()=>{showPage(item.key,item.button);document.getElementById('pageTitle').focus({preventScroll:true});};
+    results.append(button);
+  }
+  results.hidden=!found.length;
+  status.textContent=dashboardQuery?(found.length?found.length+' matching '+(found.length===1?'tool':'tools'):'No matching tools. Try another search.'):'';
+}
+function bcResetToolSearch(){
+  document.getElementById('bcSidebarSearch').value='';
+  document.getElementById('bcDashboardSearch').value='';
+  bcRefreshToolSearch();
+}
+function bcInitToolSearch(){
+  for(const id of ['bcSidebarSearch','bcDashboardSearch']){
+    const input=document.getElementById(id);input.addEventListener('input',bcRefreshToolSearch);
+    input.addEventListener('keydown',event=>{
+      if(event.key!=='Enter')return;
+      event.preventDefault();
+      const query=input.value.trim();if(!query)return;
+      const found=bcToolCatalog().filter(item=>item.enabled&&(id==='bcSidebarSearch'||item.key!=='home')&&bcToolMatches(item.text,query));
+      if(found.length===1){showPage(found[0].key,found[0].button);document.getElementById('pageTitle').focus({preventScroll:true});}
+    });
+  }
+  bcRefreshToolSearch();
+}
 const bcNarrow=window.matchMedia('(max-width:900px)');
 function bcCloseMenu(restoreFocus=false){
   const wasOpen=document.body.classList.contains('bc-menu-open');
@@ -1009,6 +1087,7 @@ page==='insights'?'Business Insights':page==='creator'?'Business Creator':page==
   else document.querySelectorAll('.nav button').forEach(b=>{
     if((b.getAttribute('onclick')||'').includes("'"+page+"'")) b.classList.add('active');
   });
+  bcResetToolSearch();
   const menuWasOpen=document.body.classList.contains("bc-menu-open");
   bcCloseMenu();
   if(menuWasOpen)document.getElementById("pageTitle").focus({preventScroll:true});
@@ -2096,7 +2175,7 @@ const wsTools={marketing:'Marketing Tools',customer:'Customer Replies',quotes:'Q
 function wsPresetValues(p){const presets={solo:['customer','quotes','customerManager','insights','marketing','jobIntelligence'],crew:['customer','quotes','customerManager','insights','marketing','jobIntelligence','academy','social'],online:['marketing','customer','quotes','planner','customerManager','insights','social'],startup:['creator','planner','marketing','quotes','customerManager']};const selected=Object.prototype.hasOwnProperty.call(presets,p)?presets[p]:Object.keys(wsTools);return Object.fromEntries(Object.keys(wsTools).map(k=>[k,selected.includes(k)]));}function wsPresetApply(){if(confirm('Replace current tool visibility preferences? No business records will be deleted.'))wsSave(wsPresetValues(slEl('wsPreset').value));}function wsNormalize(raw){return Object.fromEntries(Object.keys(wsTools).map(k=>[k,raw?.[k]!==false]));}
 let wsPrefs=wsNormalize(null);
 function wsApply(){for(const b of document.querySelectorAll('.nav button,#home button')){const k=Object.keys(wsTools).find(k=>(b.getAttribute('onclick')||'').includes("'"+k+"'"));if(k){const target=b.closest('#home .card')||b;target.style.display=wsPrefs[k]?'':'none';}}for(const [id,key] of [['scDashSummary','social'],['chartRevenue','insights']]){const p=document.getElementById(id)?.closest('.panel');if(p)p.style.display=wsPrefs[key]?'':'none';}for(const [id,key] of [['overviewCustomers','customerManager'],['overviewRevenue','insights'],['overviewExpenses','insights'],['overviewProfit','insights']]){const p=document.getElementById(id)?.closest('.card');if(p)p.style.display=wsPrefs[key]?'':'none';}}
-function wsSave(next){try{localStorage.setItem('bcWorkspaceV1',JSON.stringify(next));wsPrefs=next;wsApply();wsRender();slEl('wsStatus').textContent='Workspace preferences saved.';}catch{slEl('wsStatus').textContent='Unable to save preferences.';wsRender();}}
+function wsSave(next){try{localStorage.setItem('bcWorkspaceV1',JSON.stringify(next));wsPrefs=next;wsApply();bcRefreshToolSearch();wsRender();slEl('wsStatus').textContent='Workspace preferences saved.';}catch{slEl('wsStatus').textContent='Unable to save preferences.';wsRender();}}
 function wsAll(value){wsSave(Object.fromEntries(Object.keys(wsTools).map(k=>[k,value])));}
 function wsRender(){const root=slEl('wsChoices');root.replaceChildren();for(const [k,label] of Object.entries(wsTools)){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.style.width='auto';c.checked=wsPrefs[k];c.onchange=()=>wsSave({...wsPrefs,[k]:c.checked});l.append(c,document.createTextNode(' '+label));root.appendChild(l);}}
 function wsInit(){try{wsPrefs=wsNormalize(JSON.parse(localStorage.getItem('bcWorkspaceV1')||'null'));}catch{}wsApply();wsRender();}
@@ -2107,12 +2186,12 @@ function obSave(){const p=obValidate(slEl('obName').value,slEl('obIndustry').val
 const draftGroups={marketing:['marketService','marketOffer','marketAudience','marketBudget','marketType'],replies:['customerMessage','customerGoal','replyType','replyTone','replyLength'],planner:['planBusiness','planStage','planType','planBudget','planTime','planHorizon','planDate','planGoal','planAction'],advisor:['msaGoal','msaBudget','msaTime'],training:['taTopic','taQuestion'],creator:['creatorMode','creatorIdea','creatorBudget','creatorIncome','creatorHours','creatorType','creatorGoal','creatorInvolvement','creatorSkills','creatorResources'],scheduler:['spPeriod','spCount','spPlatform','spGoal'],efficiency:['jeContext']};
 function draftClean(group,raw){return Object.fromEntries((draftGroups[group]||[]).filter(k=>typeof raw?.[k]==='string'&&raw[k].length<=12000).map(k=>[k,raw[k]]));}
 function draftInit(){for(const [group,ids] of Object.entries(draftGroups)){const key='bcDraftV1:'+group,els=ids.map(id=>document.getElementById(id)).filter(Boolean);if(!els.length)continue;const panel=els[0].closest('.panel');if(!panel)continue;const status=document.createElement('p'),clear=document.createElement('button');status.setAttribute('role','status');status.style.fontSize='12px';clear.type='button';clear.className='action';clear.textContent='Clear saved draft';panel.append(status,clear);const defaults=Object.fromEntries(els.map(el=>[el.id,el.value]));let timer;try{const saved=draftClean(group,JSON.parse(localStorage.getItem(key)||'null'));for(const el of els)if(Object.hasOwn(saved,el.id))el.value=saved[el.id];if(group==='creator')creatorModeChanged();if(Object.keys(saved).length)status.textContent='Saved draft restored on this device.';}catch{status.textContent='Draft could not be restored.';}const save=()=>{clearTimeout(timer);timer=null;try{localStorage.setItem(key,JSON.stringify(draftClean(group,Object.fromEntries(els.map(el=>[el.id,el.value])))));status.textContent='Draft saved on this device.';}catch{status.textContent='Draft could not be saved.';}};for(const el of els){el.addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(save,300);});el.addEventListener('change',save);}window.addEventListener('pagehide',()=>{if(timer){save();timer=null;}});clear.onclick=()=>{if(!confirm('Clear this draft? Finalized records are unaffected.'))return;clearTimeout(timer);timer=null;try{localStorage.removeItem(key);for(const el of els)el.value=defaults[el.id];if(group==='creator')creatorModeChanged();status.textContent='Draft cleared.';}catch{status.textContent='Unable to clear draft.';}};}}
-bcInitChats();wsInit();obInit();draftInit();
+bcInitChats();wsInit();obInit();draftInit();bcInitToolSearch();
 </script>
 <dialog id="bcAIWindow" aria-labelledby="bcAIWindowTitle"><div class="bc-ai-window-header"><strong id="bcAIWindowTitle">AI Assistant</strong><button type="button" id="bcAIWindowFull">Full page</button><button type="button" id="bcAIWindowClose" aria-label="Close assistant">✕</button></div><div id="bcAIWindowContent"></div></dialog><button type="button" id="bcFloatingAI" hidden><img src="bc-assistant.webp" width="24" height="24" alt=""> Ask AI</button><script>
 (()=>{const pref=document.getElementById('bcFloatingPreference'),button=document.getElementById('bcFloatingAI'),status=document.getElementById('bcFloatingStatus');try{pref.checked=localStorage.getItem('bcFloatingAIEnabled')==='true';}catch{}button.hidden=!pref.checked;pref.addEventListener('change',()=>{button.hidden=!pref.checked;try{localStorage.setItem('bcFloatingAIEnabled',String(pref.checked));status.textContent='Assistant preference saved on this device.';}catch{status.textContent='Preference applies until this page is closed.';}});const dialog=document.getElementById('bcAIWindow'),panel=document.querySelector('#assistant > .panel'),home=panel.parentNode,slot=document.getElementById('bcAIWindowContent');function close(){if(dialog.open)dialog.close();}dialog.addEventListener('close',()=>{home.appendChild(panel);if(!button.hidden)button.focus();});document.getElementById('bcAIWindowClose').onclick=close;document.getElementById('bcAIWindowFull').onclick=()=>{close();home.appendChild(panel);showPage('assistant');document.getElementById('question').focus();};button.addEventListener('click',()=>{if(dialog.open){close();return;}slot.appendChild(panel);dialog.show();document.getElementById('question').focus({preventScroll:true});});pref.addEventListener('change',()=>{if(!pref.checked)close();});document.addEventListener('keydown',e=>{if(e.key==='Escape'&&dialog.open)close();});document.addEventListener('click',e=>{if(dialog.open&&e.target.closest('.nav button[onclick*="assistant"]')){close();home.appendChild(panel);}});})();</script>
 <script>
-(()=>{const toggle=document.getElementById('bcDesktopNav');let collapsed=false;try{collapsed=localStorage.getItem('bcNavCollapsed')==='true';}catch{}for(const button of document.querySelectorAll('#bcSidebar .nav button')){const label=button.textContent.trim();button.setAttribute('aria-label',label);button.title=label;}function apply(){document.body.classList.toggle('bc-nav-collapsed',collapsed);toggle.textContent=collapsed?'Show sidebar':'Hide sidebar';toggle.setAttribute('aria-expanded',String(!collapsed));}toggle.addEventListener('click',()=>{collapsed=!collapsed;apply();try{localStorage.setItem('bcNavCollapsed',String(collapsed));}catch{}});apply();})();
+(()=>{const toggle=document.getElementById('bcDesktopNav');let collapsed=false;try{collapsed=localStorage.getItem('bcNavCollapsed')==='true';}catch{}for(const button of document.querySelectorAll('#bcSidebar .nav button')){const label=button.textContent.trim();button.setAttribute('aria-label',label);button.title=label;}function apply(){document.body.classList.toggle('bc-nav-collapsed',collapsed);toggle.textContent=collapsed?'Show sidebar':'Hide sidebar';toggle.setAttribute('aria-expanded',String(!collapsed));}toggle.addEventListener('click',()=>{collapsed=!collapsed;bcResetToolSearch();apply();try{localStorage.setItem('bcNavCollapsed',String(collapsed));}catch{}});apply();})();
 </script>
 <script>
 (()=>{const groups=[["overview","Business overview"],["quick","Quick actions"],["finance","Financial performance"],["activity","Recent activity"],["social","Social media reminders"]];const root=document.getElementById('bcDashboardChoices'),status=document.getElementById('bcDashboardStatus');let prefs={};try{prefs=JSON.parse(localStorage.getItem('bcDashboardPrefsV1')||'{}')||{};}catch{}function apply(){for(const [key] of groups){const panel=document.querySelector('[data-bc-dashboard="'+key+'"]');if(panel)panel.hidden=prefs[key]===false;}}function save(){apply();try{localStorage.setItem('bcDashboardPrefsV1',JSON.stringify(prefs));status.textContent='Dashboard preferences saved on this device.';}catch{status.textContent='Preferences apply until reload.';}}function render(){root.replaceChildren();for(const [key,name] of groups){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.style.width='auto';check.checked=prefs[key]!==false;check.onchange=()=>{prefs[key]=check.checked;save();};label.append(check,document.createTextNode(' '+name));root.appendChild(label);}}document.getElementById('bcDashboardReset').onclick=()=>{prefs={};render();save();};render();apply();})();
