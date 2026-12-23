@@ -16,6 +16,7 @@ export function mountOnboarding(root,{profile,role,targets}){
  const state=onboardingState(profile,role);root.replaceChildren();root.hidden=!state;if(!state)return;
  const heading=document.createElement('h2');heading.textContent='Get started';
  const intro=document.createElement('p');intro.textContent='Choose a starting point. For pilot testing, use fictional records only. You can use the other tools without completing these suggestions.';root.append(heading,intro);
+ const next=document.createElement('p');next.className='next-recommendation';next.textContent=state.manager&&!state.profileReady?'Suggested next step: Save your business profile so your tools can use the correct business details.':'Suggested next step: Open a tool below to organize your next job, customer or quote.';if(!state.manager)next.textContent='Suggested next step: Choose an available tool for your role.';root.append(next);
  for(const step of state.steps){
   const target=targets[step.key];if(!target||target.hidden)continue;
   const item=document.createElement('div');item.className='onboarding-step';
@@ -25,4 +26,24 @@ export function mountOnboarding(root,{profile,role,targets}){
   button.addEventListener('click',()=>{if(target.hidden||!target.isConnected)return;if(target.tagName==='DETAILS')target.open=true;target.scrollIntoView({block:'start',behavior:'auto'});const focus=target.querySelector('summary,input:not([disabled]),textarea:not([disabled]),button:not([disabled])');focus?.focus({preventScroll:true});});
   item.append(text,button);root.append(item);
  }
+}
+
+// Search only tools already made available for the selected workspace and role.
+export function mountWorkspaceToolFinder(root,tools){
+ root.replaceChildren();root.hidden=false;
+ const available=tools.filter(tool=>tool.target?.isConnected&&!tool.target.hidden);
+ const heading=document.createElement('h2');heading.textContent='Find a business tool';
+ const label=document.createElement('label'),input=document.createElement('input');label.textContent='Search workspace tools';input.type='search';input.placeholder='Try customers, jobs, quotes or finances';input.maxLength=100;input.autocomplete='off';label.append(input);
+ const status=document.createElement('p');status.setAttribute('role','status');
+ const results=document.createElement('div');results.className='workspace-tool-results';
+ root.append(heading,label,status,results);
+ function render(){
+  const query=input.value.trim().toLowerCase();results.replaceChildren();
+  if(!query){status.textContent='Search '+available.length+' tools by name or what they help you do.';return;}
+  const terms=query.split(/\s+/);
+  const matches=available.filter(tool=>terms.every(term=>(tool.label+' '+tool.description).toLowerCase().includes(term))&&!tool.target.hidden&&tool.target.isConnected);
+  status.textContent=matches.length?matches.length+' matching '+(matches.length===1?'tool':'tools')+'.':'No matching tools available in this workspace. Try another search.';
+  for(const tool of matches){const card=document.createElement('article'),title=document.createElement('strong'),description=document.createElement('p'),go=document.createElement('button');title.textContent=tool.label;description.textContent=tool.description;go.type='button';go.textContent='Go to '+tool.label;go.onclick=()=>{if(!tool.target.isConnected||tool.target.hidden)return;if(tool.target.tagName==='DETAILS')tool.target.open=true;tool.target.scrollIntoView({block:'start'});tool.target.querySelector('summary,input:not([disabled]),textarea:not([disabled]),button:not([disabled])')?.focus({preventScroll:true});};card.append(title,description,go);results.append(card);}
+ }
+ input.addEventListener('input',render);render();
 }
