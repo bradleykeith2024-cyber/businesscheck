@@ -1,10 +1,10 @@
-import {emptyWebsite,normalizeWebsite,buildWebsiteHtml} from './website-builder-core.js';
+import {emptyWebsite,normalizeWebsite,buildWebsiteHtml,websiteExportChecklist} from './website-builder-core.js';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 function button(label,click){const b=el('button',label,'bc-growth-btn');b.type='button';b.onclick=click;return b;}
 export function mountWebsiteBuilder(root,{load,save,profile={},example=false}){
  root.classList.add('bc-growth-tool');
  const heading=el('h2','Website Builder'),desc=el('p','Choose one of three responsive layouts, add your branding and services, then preview your public contact buttons. Download the HTML to host it yourself; nothing is published or sent automatically.','bc-growth-note');
- const form=el('form',undefined,'bc-growth-form'),fields={},preview=el('iframe'),status=el('p',undefined,'bc-growth-note'),validation=el('p',undefined,'bc-growth-note');
+ const instructions=el('div',undefined,'bc-growth-card'),checklist=el('p',undefined,'bc-growth-note');instructions.append(el('h3','Before sharing your website'),checklist,el('p','Review your services, service area and public contact details; test the downloaded file on a phone. Choose hosting yourself only after approval. To take a hosted file offline, remove it through your host. BusinessCheck does not host this export, collect form submissions, or publish it.'));const form=el('form',undefined,'bc-growth-form'),fields={},preview=el('iframe'),status=el('p',undefined,'bc-growth-note'),validation=el('p',undefined,'bc-growth-note');
  preview.setAttribute('sandbox','');preview.title='Website live preview';preview.className='bc-website-preview';preview.hidden=true;status.setAttribute('role','status');validation.setAttribute('aria-live','polite');
  let ready=false,busy=false,revision,disposed=false;
  const active=()=>!disposed&&root.isConnected;
@@ -29,7 +29,7 @@ export function mountWebsiteBuilder(root,{load,save,profile={},example=false}){
  const exportButton=button('Download website HTML',()=>{
   if(!ready||busy)return;
   try{
-   const html=buildWebsiteHtml(values()),url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),link=el('a');
+   const html=buildWebsiteHtml(values());if(!confirm('Download a static website with the entered public business contact details? Review it locally first. No website will be published and no leads will be collected.'))return;const url=URL.createObjectURL(new Blob([html],{type:'text/html;charset=utf-8'})),link=el('a');
    link.href=url;link.download='index.html';root.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);status.textContent='HTML prepared for download. Review your contact information and host the file only when you are ready.';
   }catch(e){status.textContent=e.message;}
  });
@@ -40,12 +40,12 @@ export function mountWebsiteBuilder(root,{load,save,profile={},example=false}){
   for(const input of Object.values(fields))input.disabled=!ready||busy;
   saveButton.disabled=exampleButton.disabled=!ready||busy;exportButton.disabled=true;
   if(!ready){preview.hidden=true;return;}
-  try{normalizeWebsite(values());}catch(e){validation.textContent=e.message;saveButton.disabled=true;preview.hidden=true;return;}
+  try{const checks=websiteExportChecklist(values());checklist.textContent=(checks.contentReady?'Required content ready.':'Complete the required content.')+' '+(checks.serviceAreaPresent?'Service area entered.':'Add a service area if customers need to know where you work.')+' '+(checks.publicContactPresent?'Public contact supplied; verify it before sharing.':'Add a public phone or email.');}catch(e){checklist.textContent='Check your draft details.';validation.textContent=e.message;saveButton.disabled=true;preview.hidden=true;return;}
   try{const html=buildWebsiteHtml(values(),{preview:true});if(preview.srcdoc!==html)preview.srcdoc=html;preview.hidden=false;validation.textContent='Preview ready. Contact buttons are inactive in preview; the downloaded HTML uses your public phone and email.';exportButton.disabled=busy;}
   catch(e){validation.textContent=e.message;preview.hidden=true;}
  }
  for(const input of Object.values(fields))input.addEventListener('input',render);
- root.replaceChildren(heading,desc,form,status,el('h3','Live website preview'),validation,preview);
+ root.replaceChildren(heading,desc,form,status,instructions,el('h3','Live website preview'),validation,preview);
  status.textContent='Loading website draft…';render();
  void (async()=>{try{const saved=await load();if(!active())return;revision=saved.revision;ready=true;const draft=saved.state;if(example&&!draft.name&&profile.name)draft.name=String(profile.name).slice(0,120);fill(draft);status.textContent='Ready to edit. Save the draft when you want to keep your changes.';}catch{if(active())status.textContent='Unable to verify saved draft. Reload before editing.';}})();
  return {dispose(){disposed=true;}};
