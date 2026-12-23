@@ -148,6 +148,48 @@ try{
    console.log('PASS: fictional quote — clear disabled-controls fallback without JavaScript.');
   }finally{await context.close();}
  }
+ // Command center layout: browser-only fictional fixtures, no real financial data.
+ for(const width of [1280,768,390,320]){
+  const context=await browser.newContext({viewport:{width,height:900}});
+  try{
+   await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
+   const page=await context.newPage();
+   await page.route('**/api/chat',route=>route.fulfill({status:200,contentType:'application/json',body:'{"prototypeAvailable":false}'}));
+   await page.goto(origin+'/index.html');
+   await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
+   assert.equal(await page.locator('#bcOverviewPeriod').textContent(),'No monthly figures saved yet. Add them in Business Insights.');
+   assert.equal(await page.locator('#overviewProfit').textContent(),'$0.00');
+   const rects=await page.locator('#home .overview-grid>.card').evaluateAll(els=>els.map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,width:e.getBoundingClientRect().width})));
+   assert.equal(rects.length,4);
+   assert.ok(rects.every(r=>r.width>0),'overview cards visible');
+   if(width===1280){
+    assert.ok(rects.every(r=>Math.abs(r.y-rects[0].y)<2),'desktop metrics share one row');
+    const quick=await page.locator('[data-bc-dashboard="quick"]').boundingBox(),finance=await page.locator('[data-bc-dashboard="finance"]').boundingBox();
+    assert.ok(Math.abs(quick.y-finance.y)<2&&finance.x>quick.x,'command center panels are beside one another');
+   }else{assert.ok(Math.abs(rects[0].y-rects[1].y)<2&&rects[2].y>rects[0].y,'narrow overview uses two columns');}
+   await fit(page,'Command center layout '+width);
+   await page.evaluate(()=>{
+    const month='2026-01';
+    localStorage.setItem('bcMonthlyInsightsV1',JSON.stringify({[month]:{month,revenue:248000,expenses:112000,customers:14,goal:null,variable:null}}));
+    localStorage.setItem('bcRevenue','2480');localStorage.setItem('bcExpenses','1120');
+   });
+   await page.reload();
+   assert.equal(await page.locator('#bcOverviewPeriod').textContent(),'Latest saved reporting month: January 2026.');
+   assert.equal(await page.locator('#bcFinancePeriod').textContent(),'Latest saved reporting month: January 2026.');
+   assert.equal(await page.locator('#overviewRevenue').textContent(),'$2,480.00');
+   assert.equal(await page.locator('#overviewProfit').textContent(),'$1,360.00');
+   assert.equal(await page.locator('#profitMargin').textContent(),'54.8%');
+   await fit(page,'Command center with financial values '+width);
+   await page.evaluate(()=>localStorage.setItem('bcDashboardPrefsV1',JSON.stringify({quick:false,finance:false})));
+   await page.reload();
+   assert.equal(await page.locator('[data-bc-dashboard="quick"]').isVisible(),false);
+   assert.equal(await page.locator('[data-bc-dashboard="finance"]').isVisible(),false);
+   assert.equal(await page.locator('[data-bc-dashboard="quick"]').evaluate(el=>el.parentElement.hidden),true);
+   assert.equal(await page.locator('[data-bc-dashboard="overview"]').isVisible(),true);
+   await fit(page,'Command center preferences '+width);
+   console.log('PASS: command center responsive layout, reporting month, figures and panel preferences '+width);
+  }finally{await context.close();}
+ }
  // Desktop keyboard checks, including narrow CSS viewports as reflow proxies.
  // These are not physical-device, actual browser-zoom or screen-reader tests.
  for(const viewport of [{width:1280,height:960},{width:640,height:480},{width:320,height:480}]){
