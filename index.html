@@ -378,6 +378,23 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
  #home .overview-grid .card .bc-metric-value{font-size:clamp(19px,5.4vw,24px)}
  #home .bc-dashboard-search input{font-size:16px}
 }
+
+/* Guided first visit: only real saved preview data counts as completed. */
+#home .bc-start-guide{margin:0;padding:20px 22px;border-color:#d5e5ee;background:#fff}
+#home .bc-start-guide summary{font-size:17px;font-weight:750;color:#243447;cursor:pointer;line-height:1.5}
+#home .bc-start-guide summary:focus-visible{outline:3px solid #3198d2;outline-offset:3px}
+#home .bc-start-guide .bc-section-note{margin:8px 0 14px}
+#home .bc-start-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:12px}
+#home .bc-start-step{padding:14px;border:1px solid #dce5ed;background:#f7fafc;border-radius:10px;min-width:0;display:flex;flex-direction:column;gap:8px}
+#home .bc-start-step[hidden]{display:none!important}
+#home .bc-start-step strong{font-size:14px;line-height:1.4}
+#home .bc-start-step p{margin:0;font-size:13px;line-height:1.5;color:#536779}
+#home .bc-start-state{color:#176b9e;font-weight:700;font-size:12px}
+#home .bc-start-step[data-done="true"] .bc-start-state{color:#176447}
+#home .bc-start-step .action{margin-top:auto;align-self:start;min-height:44px;background:#176b9e;font-weight:650}
+#home .bc-start-guide .bc-next-step{color:#176447;font-weight:700;margin:12px 0 0;font-size:13px;line-height:1.5}
+.bc-launch-footer a{color:#176b9e;overflow-wrap:anywhere}
+@media(max-width:480px){#home .bc-start-guide{padding:16px}#home .bc-start-grid{grid-template-columns:1fr}}
 </style>
 </head>
 <body>
@@ -448,6 +465,16 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
         <div id="bcDashboardSearchResults" class="bc-search-results" hidden></div>
       </div>
     </div>
+    <details class="panel bc-start-guide" open>
+      <summary>Get started with your business <span id="bcGuideProgress"></span></summary>
+      <p class="bc-section-note">Try these three steps with fictional information. Your saved preview records determine the checklist status.</p>
+      <div class="bc-start-grid">
+        <div class="bc-start-step" id="bcStartProfile"><span class="bc-start-state">To do</span><strong>Set up your business</strong><p>Choose an industry and a goal to personalize your workspace.</p><button class="action" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Set up business</button></div>
+        <div class="bc-start-step" id="bcStartCustomer"><span class="bc-start-state">To do</span><strong>Try adding a customer</strong><p>Save a fictional customer and the service you provide.</p><button class="action" onclick="showPage('customerManager')">Try Customer Manager</button></div>
+        <div class="bc-start-step" id="bcStartFinance"><span class="bc-start-state">To do</span><strong>Try tracking your finances</strong><p>Record a fictional month's revenue and expenses.</p><button class="action" onclick="showPage('insights')">Try Business Insights</button></div>
+      </div>
+      <p class="bc-next-step" id="bcGuideNext" role="status"></p>
+    </details>
     <div class="panel bc-home-overview" data-bc-dashboard="overview" aria-labelledby="bcOverviewHeading">
       <h2 id="bcOverviewHeading">Business overview</h2>
       <p id="bcOverviewPeriod" class="bc-section-note">Financial figures use your latest saved reporting month.</p>
@@ -853,7 +880,7 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
     </div>
   </section>
 
-  <div class="bc-launch-footer"><div class="footer">BusinessCheck AI · Your business. Your tools. Your growth.</div></div>
+  <div class="bc-launch-footer"><div class="footer">BusinessCheck AI · Need help? <a href="mailto:support@businesscheckai.com">support@businesscheckai.com</a></div></div>
 </main>
 </div>
 
@@ -1973,6 +2000,19 @@ document.getElementById('insMonth').value=cmToday().slice(0,7);
 insRenderHistory();
 
 displayBusinessCustomers();
+function bcRefreshGettingStarted(){
+ let profile=false,customers=false,finance=false;
+ try{const p=JSON.parse(localStorage.getItem('bcOnboardingV1')||'null');profile=!!(p&&typeof p.name==='string'&&typeof p.industry==='string'&&typeof p.goal==='string'&&obValidate(p.name,p.industry,p.stage,p.goal));}catch{}
+ try{const records=JSON.parse(localStorage.getItem('bcCustomers')||'[]');customers=Array.isArray(records)&&records.length>0;}catch{}
+ try{const records=JSON.parse(localStorage.getItem('bcMonthlyInsightsV1')||'{}');finance=!!records&&Object.entries(records).some(([key,r])=>/^\d{4}-(0[1-9]|1[0-2])$/.test(key)&&r?.month===key&&Number.isFinite(r.revenue)&&Number.isFinite(r.expenses));}catch{}
+ const steps=[['bcStartProfile',profile,'Set up your business profile.'],['bcStartCustomer',customers,'Try adding a fictional customer.'],['bcStartFinance',finance,'Try recording a fictional reporting month.']];
+ const visible=[];
+ for(const [id,done,next] of steps){const el=document.getElementById(id);if(!el)continue;el.dataset.done=String(done);el.querySelector('.bc-start-state').textContent=done?'Saved':'To do';if(!el.hidden&&el.style.display!=='none')visible.push({done,next});}
+ const total=visible.length,completed=visible.filter(s=>s.done).length,next=visible.find(s=>!s.done);
+ document.getElementById('bcGuideProgress').textContent=' · '+completed+' of '+total;
+ document.getElementById('bcGuideNext').textContent=next?'Suggested next step: '+next.next:'You have tried the suggested setup steps. Explore Quick actions or search for another tool.';
+}
+
 function updateBusinessOverview() {
   const customers = JSON.parse(localStorage.getItem('bcCustomers') || '[]');
   const revenue = Number(localStorage.getItem('bcRevenue') || 0);
@@ -2013,6 +2053,7 @@ document.getElementById('profitMargin').textContent = revenue > 0 ? margin.toFix
 
 document.getElementById('profitBar').style.background = profit >= 0 ? '#36ad79' : '#e36b6b';
 document.getElementById('profitMargin').style.color = profit >= 0 ? '#36ad79' : '#e36b6b';
+ bcRefreshGettingStarted();
 }
 
 updateBusinessOverview();function getActivities() {
@@ -2299,13 +2340,13 @@ const wsTools={marketing:'Marketing Tools',customer:'Customer Replies',quotes:'Q
 function wsPresetValues(p){const presets={solo:['customer','quotes','customerManager','insights','marketing','jobIntelligence'],crew:['customer','quotes','customerManager','insights','marketing','jobIntelligence','academy','social'],online:['marketing','customer','quotes','planner','customerManager','insights','social'],startup:['creator','planner','marketing','quotes','customerManager']};const selected=Object.prototype.hasOwnProperty.call(presets,p)?presets[p]:Object.keys(wsTools);return Object.fromEntries(Object.keys(wsTools).map(k=>[k,selected.includes(k)]));}function wsPresetApply(){if(confirm('Replace current tool visibility preferences? No business records will be deleted.'))wsSave(wsPresetValues(slEl('wsPreset').value));}function wsNormalize(raw){return Object.fromEntries(Object.keys(wsTools).map(k=>[k,raw?.[k]!==false]));}
 let wsPrefs=wsNormalize(null);
 function bcSyncDashboardPanelGroups(){for(const group of document.querySelectorAll('#home .bc-home-panels'))group.hidden=[...group.children].every(panel=>panel.hidden||panel.style.display==='none');}
-function wsApply(){for(const b of document.querySelectorAll('.nav button,#home button')){const k=Object.keys(wsTools).find(k=>(b.getAttribute('onclick')||'').includes("'"+k+"'"));if(k){const target=b.closest('#home .card')||b;target.style.display=wsPrefs[k]?'':'none';}}for(const [id,key] of [['scDashSummary','social'],['chartRevenue','insights']]){const p=document.getElementById(id)?.closest('.panel');if(p)p.style.display=wsPrefs[key]?'':'none';}for(const [id,key] of [['overviewCustomers','customerManager'],['overviewRevenue','insights'],['overviewExpenses','insights'],['overviewProfit','insights']]){const p=document.getElementById(id)?.closest('.card');if(p)p.style.display=wsPrefs[key]?'':'none';}document.getElementById('bcOverviewPeriod').hidden=!wsPrefs.insights;document.getElementById('bcOverviewEmpty').hidden=wsPrefs.customerManager||wsPrefs.insights;bcSyncDashboardPanelGroups();}
+function wsApply(){for(const b of document.querySelectorAll('.nav button,#home button')){const k=Object.keys(wsTools).find(k=>(b.getAttribute('onclick')||'').includes("'"+k+"'"));if(k){const target=b.closest('#home .card,#home .bc-start-step')||b;target.style.display=wsPrefs[k]?'':'none';}}for(const [id,key] of [['scDashSummary','social'],['chartRevenue','insights']]){const p=document.getElementById(id)?.closest('.panel');if(p)p.style.display=wsPrefs[key]?'':'none';}for(const [id,key] of [['overviewCustomers','customerManager'],['overviewRevenue','insights'],['overviewExpenses','insights'],['overviewProfit','insights']]){const p=document.getElementById(id)?.closest('.card');if(p)p.style.display=wsPrefs[key]?'':'none';}document.getElementById('bcOverviewPeriod').hidden=!wsPrefs.insights;document.getElementById('bcOverviewEmpty').hidden=wsPrefs.customerManager||wsPrefs.insights;bcSyncDashboardPanelGroups();bcRefreshGettingStarted();}
 function wsSave(next){try{localStorage.setItem('bcWorkspaceV1',JSON.stringify(next));wsPrefs=next;wsApply();bcRefreshToolSearch();wsRender();slEl('wsStatus').textContent='Workspace preferences saved.';}catch{slEl('wsStatus').textContent='Unable to save preferences.';wsRender();}}
 function wsAll(value){wsSave(Object.fromEntries(Object.keys(wsTools).map(k=>[k,value])));}
 function wsRender(){const root=slEl('wsChoices');root.replaceChildren();for(const [k,label] of Object.entries(wsTools)){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.style.width='auto';c.checked=wsPrefs[k];c.onchange=()=>wsSave({...wsPrefs,[k]:c.checked});l.append(c,document.createTextNode(' '+label));root.appendChild(l);}}
 function wsInit(){try{wsPrefs=wsNormalize(JSON.parse(localStorage.getItem('bcWorkspaceV1')||'null'));}catch{}wsApply();wsRender();}
 function obValidate(name,industry,stage,goal){const clean=[name,industry,goal].map(x=>x.trim());return clean.every(Boolean)&&clean[0].length<=120&&clean[1].length<=120&&clean[2].length<=500&&['startup','solo','crew','online'].includes(stage)?{name:clean[0],industry:clean[1],stage,goal:clean[2]}:null;}
-function obRender(p){slEl('obWelcome').textContent=p?'Welcome, '+p.name:'Welcome to BusinessCheck AI';slEl('obSummary').textContent=p?'Your goal: '+p.goal:'Set up your business whenever you are ready.';slEl('obStart').textContent=p?'Edit business setup':'Personalize your workspace';}
+function obRender(p){slEl('obWelcome').textContent=p?'Welcome, '+p.name:'Welcome to BusinessCheck AI';slEl('obSummary').textContent=p?'Your goal: '+p.goal:'Set up your business whenever you are ready.';slEl('obStart').textContent=p?'Edit business setup':'Personalize your workspace';bcRefreshGettingStarted();}
 function obInit(){let p=null;try{const d=JSON.parse(localStorage.getItem('bcOnboardingV1')||'null');if(d)p=obValidate(d.name,d.industry,d.stage,d.goal);}catch{}if(p){slEl('obName').value=p.name;slEl('obIndustry').value=p.industry;slEl('obStage').value=p.stage;slEl('obGoal').value=p.goal;}obRender(p);}
 function obSave(){const p=obValidate(slEl('obName').value,slEl('obIndustry').value,slEl('obStage').value,slEl('obGoal').value);if(!p){slEl('obStatus').textContent='Enter your business name, industry and goal.';return;}try{localStorage.setItem('bcOnboardingV1',JSON.stringify(p));obRender(p);slEl('obStatus').textContent='Business setup saved.';if(slEl('obRecommend').checked){wsSave(wsPresetValues(p.stage));slEl('obRecommend').checked=false;}}catch{slEl('obStatus').textContent='Unable to save business setup.';}}
 const draftGroups={marketing:['marketService','marketOffer','marketAudience','marketBudget','marketType'],replies:['customerMessage','customerGoal','replyType','replyTone','replyLength'],planner:['planBusiness','planStage','planType','planBudget','planTime','planHorizon','planDate','planGoal','planAction'],advisor:['msaGoal','msaBudget','msaTime'],training:['taTopic','taQuestion'],creator:['creatorMode','creatorIdea','creatorBudget','creatorIncome','creatorHours','creatorType','creatorGoal','creatorInvolvement','creatorSkills','creatorResources'],scheduler:['spPeriod','spCount','spPlatform','spGoal'],efficiency:['jeContext']};
