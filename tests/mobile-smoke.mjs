@@ -404,7 +404,8 @@ try{
    // Read/write mocks remain in memory, never use a real account or provider.
    await page.unroute('**/api/**');
    const workspace='mobile-fixture';
-   const docs=new Map();
+   const docs=new Map([['chats',{revision:1,payload:{remember:true,messages:[{role:'user',content:'PRIVATE_FIXTURE_HISTORY'}]}}]]);
+   let advisorPosts=0;
    const jobs=[];
    const mutations=[];
    let pendingPrivacy=null,badPrivacyConfirmation=false;
@@ -416,6 +417,7 @@ try{
     const scoped=url.searchParams.get('workspace')===workspace;
     if(url.pathname==='/api/session'&&method==='GET')ok({account:{id:'owner-fixture'}});
     else if(url.pathname==='/api/workspaces'&&method==='GET')ok({workspaces:[{id:workspace,name:'Mobile fixture business',role:'owner'}]});
+    else if(url.pathname==='/api/chat'&&method==='POST'){const data=req.postDataJSON();advisorPosts++;assert.equal(data.workspace,workspace);assert.deepEqual(data.history,[]);assert.equal(data.useBusinessProfile,false);assert.equal(data.webSearch,false);assert.doesNotMatch(data.message,/PRIVATE_FIXTURE_HISTORY|Mobile fictional customer/);ok({response:'Fictional mock Advisor response'});}
     else if(url.pathname==='/api/team'&&scoped&&method==='GET')ok({members:[]});
     else if(url.pathname==='/api/documents'&&scoped){
      const key=url.searchParams.get('key'),previous=docs.get(key);
@@ -616,6 +618,14 @@ try{
    const gr=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Business Autopilot',exact:true})});
    await gr.getByRole('heading',{name:'Insufficient data',exact:true}).waitFor();
    await gr.getByRole('heading',{name:'AI Advisor',exact:true}).waitFor();
+   await gr.getByLabel('Advisor focus',{exact:true}).selectOption('customers');
+   await gr.getByRole('button',{name:'Prepare AI Advisor review',exact:true}).click();
+   assert.equal(advisorPosts,0);
+   await page.getByText(/Private Advisor draft: no conversation history/).waitFor();
+   await page.getByRole('button',{name:'Ask AI',exact:true}).click();
+   await page.getByText('Fictional mock Advisor response',{exact:true}).waitFor();
+   assert.equal(advisorPosts,1);
+   await page.getByRole('button',{name:'Return to general assistant',exact:true}).click();
    await gr.getByRole('button',{name:'Business Growth Roadmap',exact:true}).click();
    await gr.getByLabel('Monthly revenue target ($)',{exact:true}).fill('5000');
    await gr.getByLabel('Target date',{exact:true}).fill('2027-12-31');
@@ -651,6 +661,8 @@ try{
    await wb.getByText('Website draft saved privately.',{exact:true}).waitFor();
    assert.equal(docs.get('website').payload.headline,'Fictional dependable service');assert.equal(docs.get('website').payload.layout,'local');
    assert.ok(await wb.getByRole('button',{name:'Download website HTML',exact:true}).isEnabled());
+   await page.getByRole('button',{name:'Refresh saved progress',exact:true}).click();
+   await page.getByText('6 of 7 saved milestones complete.',{exact:true}).waitFor();
    await fit(page,'Authenticated growth and website '+label);
    assert.deepEqual(mutations.slice(-7),['growth','growth','growth','growth','growth','growth','website']);
    console.log('PASS: connected health, advisor, roadmap, Business Autopilot and website draft ownership workflow '+label);
