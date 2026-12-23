@@ -24,3 +24,5 @@ test('command center keeps the preview disclosure and financial reporting contex
  assert.equal(html.match(/class="bc-dashboard-brand"/g)?.length,1);
  assert.equal(html.match(/class="bc-guarantee-banner"/g)?.length,1);
 });
+
+test('the getting-started checklist derives progress from saved preview data and links to support',()=>{assert.match(html,/id="bcGuideProgress"/);assert.match(html,/id="bcGuideNext"/);for(const key of ['bcOnboardingV1','bcCustomers','bcMonthlyInsightsV1'])assert.ok(html.includes(key));assert.match(html,/mailto:support@businesscheckai\.com/);});
