@@ -2,6 +2,7 @@ import {sandboxRequestOrigin,sandboxMarkerVerified,sandboxAdminAllowed} from '..
 import {pilotEmailList,externalPilotConfiguration,pilotFeedbackAdminConfigured,pilotOptionalServiceFlags} from '../../server-preparation/pilot-admission.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {createStripeSandbox,stripeSandboxPrices} from '../../server-preparation/stripe-sandbox.js';
+import {reviewTargets} from '../../server-preparation/autopilot-review.js';
 import {launchConfiguration} from '../../server-preparation/launch-configuration.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer'}});
 const present=v=>typeof v==='string'&&v.trim().length>0;
@@ -43,7 +44,8 @@ export function stagingChecks(env,origin){
   feedbackDisabledOrAdminConfigured:!pilot.feedbackEnabled||pilot.feedbackAdminConfigured,
   optionalServicesPaused:launch.pilotOptionalServicesPaused
  };
- return {checks,pilot,pilotConfiguration,externalPilot:externalPilotConfiguration(env,origin),launch,configuredTestPlanCount:configuredPrices.length,optional:{tipTestsEnabled:env.PAYMENT_SANDBOX_TIPS==='true',adminTestsEnabled:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true'}};
+ const autopilot={explicitStageFlag:env.AUTOPILOT_STAGING_ENABLED==='true',boundedTargetsConfigured:reviewTargets(env.AUTOPILOT_STAGING_TARGETS)!==null,externalAdmissionPaused:env.CUSTOMER_EXTERNAL_PILOT_ENABLED!=='true',optionalServicesPaused:Object.values(pilot.optionalServiceFlags).every(v=>v===false)};
+ return {checks,pilot,pilotConfiguration,autopilot,externalPilot:externalPilotConfiguration(env,origin),launch,configuredTestPlanCount:configuredPrices.length,optional:{tipTestsEnabled:env.PAYMENT_SANDBOX_TIPS==='true',adminTestsEnabled:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true'}};
 }
 // Read-only diagnostics. The default never calls providers. The explicitly
 // opted-in price inspection can perform only Stripe test-price GETs, subject
