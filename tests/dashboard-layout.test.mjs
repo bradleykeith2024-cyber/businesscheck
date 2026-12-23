@@ -16,8 +16,11 @@ test('command center keeps the preview disclosure and financial reporting contex
  assert.match(home,/Revenue minus expenses/);
  assert.match(home,/aria-label="Estimate a Job"/);
  assert.match(home,/aria-label="Ask AI Assistant"/);
- assert.ok(html.indexOf('<div class="topbar">')<html.indexOf('<aside class="bc-preview-notice"'));
+ assert.ok(html.indexOf('<aside class="bc-preview-notice"')<html.indexOf('<div class="topbar">'));
  assert.ok(html.indexOf('<aside class="bc-preview-notice"')<html.indexOf('<section id="home">'));
  assert.ok(html.indexOf('<div class="bc-launch-footer">')>html.indexOf('<section id="settings"'));
  assert.ok(html.indexOf('Planned 14-Day Money-Back Guarantee')<html.indexOf('<div class="bc-dashboard-brand"'));
+ assert.ok(html.indexOf('<div class="bc-dashboard-brand"')<html.indexOf('<div class="topbar">'));
+ assert.equal(html.match(/class="bc-dashboard-brand"/g)?.length,1);
+ assert.equal(html.match(/class="bc-guarantee-banner"/g)?.length,1);
 });
