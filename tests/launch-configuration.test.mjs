@@ -158,3 +158,11 @@ test('readiness dashboard labels pilot configuration as local evidence rather th
  assert.match(js,/Pilot configuration evidence unavailable/);
  assert.match(js,/d\.pilotConfiguration/);
 });
+
+test('staging readiness describes bounded scheduling configuration without disclosing target identifiers or asserting delivery',()=>{
+ const origin='https://businesscheck-staging.pages.dev';
+ const d=stagingChecks({AUTOPILOT_STAGING_ENABLED:'true',AUTOPILOT_STAGING_TARGETS:'[{"workspace":"private-fixture-workspace","owner":"private-fixture-owner"}]',CUSTOMER_EXTERNAL_PILOT_ENABLED:'false'},origin);
+ assert.deepEqual(d.autopilot,{explicitStageFlag:true,boundedTargetsConfigured:true,externalAdmissionPaused:true,optionalServicesPaused:true});
+ assert.doesNotMatch(JSON.stringify(d),/private-fixture/);
+ assert.equal(stagingChecks({},origin).autopilot.explicitStageFlag,false);
+});
