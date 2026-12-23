@@ -177,9 +177,13 @@ try{
    assert.ok(guaranteeBox.y<brandBox.y&&brandBox.y+brandBox.height<=headerBox.y,'original header order is restored above dashboard');
    assert.ok(brandBox.width>0&&brandBox.x>=0&&brandBox.x+brandBox.width<=width+1,'branding fits viewport');
    const rects=await page.locator('#home .overview-grid>.card').evaluateAll(els=>els.map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,width:e.getBoundingClientRect().width})));
-   const surfaces=await page.locator('#home .overview-grid>.card, #home .welcome, #home .bc-dashboard-search, #home .bc-home-panels>.panel').evaluateAll(els=>els.map(e=>{const css=getComputedStyle(e);return {background:css.backgroundColor,border:css.borderTopWidth,color:css.borderTopColor};}));
+   const surfaces=await page.locator('#home .overview-grid>.card, #home .bc-dashboard-search, #home .bc-home-panels>.panel').evaluateAll(els=>els.map(e=>{const css=getComputedStyle(e);return {background:css.backgroundColor,border:css.borderTopWidth,color:css.borderTopColor};}));
    assert.ok(surfaces.length>=8,'check visible workspace card surfaces');
    assert.ok(surfaces.every(s=>s.background==='rgb(255, 255, 255)'&&s.border==='2px'&&s.color==='rgb(125, 138, 153)'),'white cards with consistent bold outlines at '+width);
+   const welcomeTheme=await page.locator('#home .welcome').evaluate(el=>{const css=getComputedStyle(el);return {background:css.backgroundColor,border:css.borderTopWidth,borderColor:css.borderTopColor,color:css.color};});
+   assert.deepEqual(welcomeTheme,{background:'rgb(15, 23, 42)',border:'2px',borderColor:'rgb(51, 65, 85)',color:'rgb(255, 255, 255)'},'navy welcome card retains a strong border and white text at '+width);
+   const sidebarTheme=await page.locator('#bcSidebar').evaluate(el=>getComputedStyle(el).backgroundColor);
+   assert.equal(sidebarTheme,'rgb(15, 23, 42)','navy navigation at '+width);
    assert.equal(rects.length,4);
    assert.ok(rects.every(r=>r.width>0),'overview cards visible');
    if(width===1280){
