@@ -22,9 +22,14 @@ export const validMonth=v=>typeof v==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(v
 const time=v=>typeof v==='string'&&v.length<=35&&Number.isFinite(Date.parse(v));
 const id=v=>text(v,96,1)&&/^[a-zA-Z0-9_-]+$/.test(v);
 const exact=(o,ks)=>obj(o)&&Object.keys(o).length===ks.length&&ks.every(k=>own(o,k));
-export const emptyGrowth=()=>({version:1,autopilot:false,goal:null,competitors:[],tasks:[]});
+export const emptyGrowth=()=>({version:1,autopilot:false,goal:null,competitors:[],tasks:[],deferred:[],reviews:[]});
+const baseKeys=['version','autopilot','goal','competitors','tasks'];
+function validExtras(s){
+ const d=s.deferred??[],r=s.reviews??[];
+ return Array.isArray(d)&&d.length<=Object.keys(growthActions).length&&new Set(d.map(x=>x?.action)).size===d.length&&d.every(x=>exact(x,['action','deferredAt','until'])&&own(growthActions,x.action)&&time(x.deferredAt)&&validDay(x.until))&&Array.isArray(r)&&r.length<=30&&new Set(r.map(x=>x?.day)).size===r.length&&r.every(x=>exact(x,['day','reviewedAt','score','coverage','pending'])&&validDay(x.day)&&time(x.reviewedAt)&&(x.score===null||Number.isInteger(x.score)&&x.score>=0&&x.score<=100)&&Number.isInteger(x.coverage)&&x.coverage>=0&&x.coverage<=100&&Number.isInteger(x.pending)&&x.pending>=0&&x.pending<=Object.keys(growthActions).length);
+}
 export function validGrowthState(s){
- return exact(s,['version','autopilot','goal','competitors','tasks'])&&s.version===1&&typeof s.autopilot==='boolean'&&
+ return obj(s)&&baseKeys.every(k=>own(s,k))&&Object.keys(s).every(k=>baseKeys.includes(k)||k==='deferred'||k==='reviews')&&(!own(s,'deferred')||Array.isArray(s.deferred))&&(!own(s,'reviews')||Array.isArray(s.reviews))&&validExtras(s)&&s.version===1&&typeof s.autopilot==='boolean'&&
  (s.goal===null||(exact(s.goal,['revenueCents','date'])&&cents(s.goal.revenueCents)&&s.goal.revenueCents>0&&validDay(s.goal.date)))&&
  Array.isArray(s.competitors)&&s.competitors.length<=12&&new Set(s.competitors.map(x=>x?.id)).size===s.competitors.length&&
  s.competitors.every(c=>exact(c,['id','name','source','service','price','strength','opportunity','date'])&&id(c.id)&&text(c.name,120,1)&&text(c.source,500)&&text(c.service,180)&&text(c.price,120)&&text(c.strength,300)&&text(c.opportunity,300)&&validDay(c.date)&&(!c.source||validPublicUrl(c.source)))&&
@@ -65,8 +70,8 @@ export function evaluateGrowth(snapshot,state,today){
  ];
  const coverage=dimensions.reduce((sum,d)=>sum+(d.score===null?0:d.weight),0);
  const score=knownFinance&&coverage>=60?Math.round(dimensions.reduce((sum,d)=>sum+(d.score===null?0:d.score*d.weight),0)/coverage):null;
- const actions=[];
- const recommend=(action,reason)=>{if(!state.tasks.some(t=>t.action===action&&t.completedAt===null))actions.push({action,title:growthActions[action][0],reason,days:growthActions[action][1],measure:growthActions[action][2],dueDate:addDays(today,growthActions[action][1])});};
+ const actions=[],deferred=(state.deferred||[]).filter(d=>d.until>today);
+ const recommend=(action,reason)=>{if(!deferred.some(d=>d.action===action)&&!state.tasks.some(t=>t.action===action&&t.completedAt===null))actions.push({action,title:growthActions[action][0],reason,days:growthActions[action][1],measure:growthActions[action][2],dueDate:addDays(today,growthActions[action][1])});};
  if(!knownFinance)recommend('finances','There is not enough recorded financial information to calculate a meaningful health score.');
  else{
   if(margin===null||margin<=5)recommend('cash','Recorded revenue minus recorded costs is '+money(p.revenue-p.expenses)+'. Review the underlying records before changing prices.');
@@ -80,10 +85,10 @@ export function evaluateGrowth(snapshot,state,today){
  else if(knownFinance&&state.goal.revenueCents>p.revenue)recommend('growth','The gap from '+p.period+' recorded revenue to your monthly target is '+money(state.goal.revenueCents-p.revenue)+'. This is a target, not a forecast.');
  recommend('website','Check that your website explains what you offer, where you serve, and how customers can reach you.');
  recommend('review','Review completed work and actual business results before choosing the next actions.');
- return {score,coverage,dimensions,actions,period:knownFinance?p.period:null,customerCount:safeInt(p.customerCount)?p.customerCount:null,goalGap:state.goal&&knownFinance?Math.max(0,state.goal.revenueCents-p.revenue):null};
+ return {score,coverage,dimensions,actions,deferred,period:knownFinance?p.period:null,customerCount:safeInt(p.customerCount)?p.customerCount:null,goalGap:state.goal&&knownFinance?Math.max(0,state.goal.revenueCents-p.revenue):null};
 }
 export function approveGrowthAction(state,recommendation,now=new Date(),today=localDay(now)){
- if(!validGrowthState(state)||!recommendation||!own(growthActions,recommendation.action)||!text(recommendation.reason,500,1)||state.tasks.length>=150||state.tasks.some(t=>t.action===recommendation.action&&t.completedAt===null))throw Error('Action is unavailable or already pending.');
+ if(!validGrowthState(state)||!recommendation||!own(growthActions,recommendation.action)||!text(recommendation.reason,500,1)||state.tasks.length>=150||(state.deferred||[]).some(d=>d.action===recommendation.action&&d.until>today)||state.tasks.some(t=>t.action===recommendation.action&&t.completedAt===null))throw Error('Action is unavailable or already pending.');
  const action=recommendation.action;
  const task={id:action+'_'+now.getTime(),action,reason:recommendation.reason,approvedAt:now.toISOString(),dueDate:addDays(today,growthActions[action][1]),completedAt:null};
  if(state.tasks.some(t=>t.id===task.id))throw Error('Action already recorded.');
@@ -95,7 +100,23 @@ export function completeGrowthTask(state,id,done,now=new Date()){
  if(!done&&state.tasks.some(t=>t.id!==id&&t.action===task.action&&t.completedAt===null))throw Error('Another task for this action is already pending.');
  return {...state,tasks:state.tasks.map(t=>t.id===id?{...t,completedAt:done?now.toISOString():null}:t)};
 }
-export function growthAiPrompt(result,state){
+export function deferGrowthAction(state,action,now=new Date(),today=localDay(now)){
+ if(!validGrowthState(state)||!own(growthActions,action)||!validDay(today)||state.tasks.some(t=>t.action===action&&t.completedAt===null))throw Error('Cannot postpone this action.');
+ return {...state,deferred:[...(state.deferred||[]).filter(d=>d.action!==action&&d.until>today),{action,deferredAt:now.toISOString(),until:addDays(today,7)}]};
+}
+export function restoreGrowthAction(state,action){
+ if(!validGrowthState(state)||!own(growthActions,action))throw Error('Invalid postponed action.');
+ return {...state,deferred:(state.deferred||[]).filter(d=>d.action!==action)};
+}
+// One explicit recorded review per local day. No provider requests or background writes.
+export function recordGrowthReview(state,result,now=new Date(),today=localDay(now)){
+ if(!validGrowthState(state)||!result||!validDay(today)||!Array.isArray(result.actions)||!(result.score===null||Number.isInteger(result.score)&&result.score>=0&&result.score<=100)||!Number.isInteger(result.coverage)||result.coverage<0||result.coverage>100||result.actions.length>Object.keys(growthActions).length)throw Error('Invalid review.');
+ const entry={day:today,reviewedAt:now.toISOString(),score:result.score,coverage:result.coverage,pending:result.actions.length};
+ return {...state,reviews:[...(state.reviews||[]).filter(r=>r.day!==today),entry].sort((a,b)=>a.day.localeCompare(b.day)).slice(-30)};
+}
+const advisorFocus=Object.freeze({general:'Prioritize the overall business opportunities.',revenue:'Focus on measurable revenue and margin improvements, without forecasting or inventing numbers.',customers:'Focus on customer follow-up and retention; propose drafts only.',marketing:'Focus on marketing, public competitor research and website conversion ideas; never invent observations.',operations:'Focus on scheduling, workflows, repeatable internal tasks and operational efficiency.'});
+export function growthAiPrompt(result,state,focus='general'){
+ if(!own(advisorFocus,focus))throw Error('Unknown advisor focus.');
  const dims=result.dimensions.map(d=>d.name+': '+d.detail).join('; ');
- return 'Review these aggregate BusinessCheck planning signals as advisory only. Health score: '+(result.score===null?'insufficient data':result.score+'/100')+'; evidence coverage '+result.coverage+'%. '+dims+'. Owner target: '+(state.goal?'$'+(state.goal.revenueCents/100).toFixed(2)+' monthly by '+state.goal.date:'not set')+'. Suggested actions: '+result.actions.map(a=>a.title).join('; ')+'. Explain uncertainties and propose a prioritized 30/60/90-day plan with measurable steps. Do not invent competitors, promise results, contact anyone, or perform actions.';
+ return 'Review these aggregate BusinessCheck planning signals as advisory only. Health score: '+(result.score===null?'insufficient data':result.score+'/100')+'; evidence coverage '+result.coverage+'%. '+dims+'. Owner target: '+(state.goal?'$'+(state.goal.revenueCents/100).toFixed(2)+' monthly by '+state.goal.date:'not set')+'. Approved internal tasks: '+state.tasks.filter(t=>!t.completedAt).length+' pending, '+state.tasks.filter(t=>!!t.completedAt).length+' completed. Suggested actions: '+result.actions.map(a=>a.title).join('; ')+'. '+advisorFocus[focus]+' Explain uncertainties and propose a prioritized 30/60/90-day plan with measurable steps. Do not invent competitors, promise results, contact anyone, or perform actions.';
 }

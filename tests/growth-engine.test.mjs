@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyGrowth,evaluateGrowth,approveGrowthAction,completeGrowthTask,validGrowthState,customerSignals,growthAiPrompt} from '../growth-engine.js';
+import {emptyGrowth,evaluateGrowth,approveGrowthAction,completeGrowthTask,validGrowthState,customerSignals,growthAiPrompt,deferGrowthAction,restoreGrowthAction,recordGrowthReview} from '../growth-engine.js';
 import {emptyWebsite,normalizeWebsite,buildWebsiteHtml,validWebsiteDraft} from '../website-builder-core.js';
 import {readDocument,updateDocument,ownerOnlyDocument} from '../server-preparation/workspace-access.js';
 const today='2026-12-22',now=new Date('2026-12-22T12:00:00Z');
@@ -34,4 +34,26 @@ test('growth and website documents use owner-only membership conditions',async()
  for(const key of ['growth','website']){assert.equal(ownerOnlyDocument(key),true);await readDocument(db,'a','w',key);await updateDocument(db,'a','w',key,{},1);}
  assert.ok(sqls.every(sql=>sql.includes("role='owner'")&&!sql.includes("'admin'")));
  sqls.length=0;await readDocument(db,'a','w','customers');assert.match(sqls[0],/role IN \('owner','admin'\)/);
+});
+
+test('postponed actions stay out of approvals for seven days and can be restored',()=>{
+ const legacy={version:1,autopilot:false,goal:null,competitors:[],tasks:[]};
+ assert.ok(validGrowthState(legacy));
+ const a=evaluateGrowth({},legacy,today).actions[0],postponed=deferGrowthAction(legacy,a.action,now,today);
+ assert.ok(validGrowthState(postponed));assert.equal(postponed.deferred[0].until,'2026-12-29');assert.equal(postponed.tasks.length,0);
+ assert.ok(!evaluateGrowth({},postponed,today).actions.some(x=>x.action===a.action));assert.throws(()=>approveGrowthAction(postponed,a,now,today));
+ assert.ok(evaluateGrowth({},postponed,'2026-12-29').actions.some(x=>x.action===a.action));
+ assert.ok(evaluateGrowth({},restoreGrowthAction(postponed,a.action),today).actions.some(x=>x.action===a.action));assert.equal(validGrowthState({...legacy,deferred:[{action:'send-email',deferredAt:now.toISOString(),until:today}]}),false);
+});
+test('review history is one snapshot per day and never retains more than thirty',()=>{
+ let state=emptyGrowth();for(let i=0;i<34;i++){const d=new Date(Date.UTC(2026,0,1+i,12)),day=d.toISOString().slice(0,10);state=recordGrowthReview(state,evaluateGrowth({},state,day),d,day);}
+ assert.equal(state.reviews.length,30);assert.ok(validGrowthState(state));
+ const last=state.reviews.at(-1);state=recordGrowthReview(state,evaluateGrowth({},state,last.day),new Date(last.day+'T14:00:00Z'),last.day);assert.equal(state.reviews.length,30);assert.equal(state.reviews.at(-1).reviewedAt,last.day+'T14:00:00.000Z');
+ assert.ok(growthAiPrompt(evaluateGrowth({},state,today),state,'customers').includes('customer follow-up and retention'));assert.throws(()=>growthAiPrompt(evaluateGrowth({},state,today),state,'unknown'));
+});
+test('website layout selection is allowlisted and existing drafts remain valid',()=>{
+ const base={...emptyWebsite(),name:'Fictional service',headline:'Service in your town',description:'A fictional example',services:['Cleaning'],email:'hello@example.com'};
+ const legacy={...base};delete legacy.layout;assert.equal(normalizeWebsite(legacy).layout,'classic');
+ for(const layout of ['classic','services','local']){assert.ok(validWebsiteDraft({...base,layout}));assert.ok(buildWebsiteHtml({...base,layout}).includes('<body class="layout-'+layout+'">'));}
+ assert.equal(validWebsiteDraft({...base,layout:'<script>'}),false);
 });

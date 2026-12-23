@@ -3,19 +3,20 @@ const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefine
 function button(label,click){const b=el('button',label,'bc-growth-btn');b.type='button';b.onclick=click;return b;}
 export function mountWebsiteBuilder(root,{load,save,profile={},example=false}){
  root.classList.add('bc-growth-tool');
- const heading=el('h2','Website Builder'),desc=el('p','Create a mobile-friendly service business website with your branding, services and direct contact buttons. Download the HTML to host it yourself; nothing is published or sent automatically.','bc-growth-note');
+ const heading=el('h2','Website Builder'),desc=el('p','Choose one of three responsive layouts, add your branding and services, then preview your public contact buttons. Download the HTML to host it yourself; nothing is published or sent automatically.','bc-growth-note');
  const form=el('form',undefined,'bc-growth-form'),fields={},preview=el('iframe'),status=el('p',undefined,'bc-growth-note'),validation=el('p',undefined,'bc-growth-note');
  preview.setAttribute('sandbox','');preview.title='Website live preview';preview.className='bc-website-preview';preview.hidden=true;status.setAttribute('role','status');validation.setAttribute('aria-live','polite');
  let ready=false,busy=false,revision,disposed=false;
  const active=()=>!disposed&&root.isConnected;
- for(const [key,label,type,max] of [['name','Business name','text',120],['headline','Main website headline','text',180],['area','Service area','text',150],['description','About your business','textarea',800],['services','Services (one per line, up to eight)','textarea',968],['phone','Public business phone','tel',60],['email','Public business email','email',254],['theme','Color theme','select',0]]){
+ for(const [key,label,type,max] of [['name','Business name','text',120],['headline','Main website headline','text',180],['area','Service area','text',150],['description','About your business','textarea',800],['services','Services (one per line, up to eight)','textarea',968],['phone','Public business phone','tel',60],['email','Public business email','email',254],['theme','Color theme','select',0],['layout','Website layout','select',0]]){
   const wrap=el('label',label),input=el(type==='textarea'?'textarea':type==='select'?'select':'input');
   if(input.tagName==='INPUT')input.type=type;if(max)input.maxLength=max;
   if(type==='textarea')input.rows=key==='services'?5:4;
-  if(type==='select')for(const [key,name] of [['blue','Professional blue'],['green','Fresh green'],['charcoal','Modern charcoal']])input.add(new Option(name,key));
+  if(type==='select')input.setAttribute('aria-label',label);
+  if(type==='select')for(const [value,name] of (key==='theme'?[['blue','Professional blue'],['green','Fresh green'],['charcoal','Modern charcoal']]:[['classic','Classic service business'],['services','Service-first'],['local','Local specialist']]))input.add(new Option(name,value));
   wrap.append(input);form.append(wrap);fields[key]=input;
  }
- function fill(d){for(const [k,input] of Object.entries(fields))input.value=k==='services'?d.services.join('\n'):d[k];render();}
+ function fill(d){const normalized=normalizeWebsite(d);for(const [k,input] of Object.entries(fields))input.value=k==='services'?normalized.services.join('\n'):normalized[k];render();}
  function values(){return {version:1,...Object.fromEntries(Object.entries(fields).map(([k,input])=>[k,k==='services'?input.value.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):input.value]))};}
  const saveButton=button('Save website draft',async()=>{
   if(!ready||busy)return;
