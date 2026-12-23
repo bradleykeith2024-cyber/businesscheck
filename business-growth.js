@@ -1,4 +1,4 @@
-import {evaluateGrowth,validGrowthState,localDay,growthActions,approveGrowthAction,completeGrowthTask,growthAiPrompt} from './growth-engine.js';
+import {evaluateGrowth,validGrowthState,localDay,growthActions,approveGrowthAction,completeGrowthTask,growthAiPrompt,deferGrowthAction,restoreGrowthAction,recordGrowthReview} from './growth-engine.js';
 const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;};
 const btn=(label,action,disabled=false)=>{const n=el('button',label,'bc-growth-btn');n.type='button';n.disabled=disabled;n.onclick=action;return n;};
 const field=(form,label,type,max,value='')=>{const wrap=el('label',label),input=el(type==='textarea'?'textarea':'input');if(type!=='textarea')input.type=type;if(max)input.maxLength=max;input.value=value;wrap.append(input);form.append(wrap);return input;};
@@ -8,7 +8,7 @@ export function mountGrowthHub(root,{load,save,snapshot,onAsk,onHealth,isVisible
  const tabs=el('div',undefined,'bc-growth-tabs'),body=el('div'),notice=el('p',undefined,'bc-growth-note');
  notice.setAttribute('role','status');
  const labels=['Health Dashboard & AI Advisor','Competitor Analysis','Business Growth Roadmap','Business Autopilot'];
- let tab=0,state=null,revision=null,data=null,result=null,busy=false,disposed=false,conflict=false,loadedAt='';
+ let tab=0,state=null,revision=null,data=null,result=null,busy=false,disposed=false,conflict=false,loadedAt='',advisorFocus='general';
  const active=()=>!disposed&&root.isConnected;
  const buttons=labels.map((label,i)=>btn(label,()=>{if(!busy){tab=i;render();}}));
  tabs.append(...buttons);root.replaceChildren(tabs,notice,body);
@@ -35,6 +35,22 @@ export function mountGrowthHub(root,{load,save,snapshot,onAsk,onHealth,isVisible
  }
  function heading(title,desc){body.append(el('h2',title),el('p',desc,'bc-growth-note'));}
  function block(title,description){const card=el('div',undefined,'bc-growth-card');card.append(el('h3',title));if(description)card.append(el('p',description));return card;}
+ function advisorControls(label,disabled){
+  const group=el('div',undefined,'bc-growth-card'),wrap=el('label','Advisor focus '),focus=el('select');
+  focus.setAttribute('aria-label','Advisor focus');
+  for(const [value,name] of [['general','Overall business'],['revenue','Revenue and margin'],['customers','Customer retention'],['marketing','Marketing and website'],['operations','Operations']])focus.add(new Option(name,value));
+  focus.value=advisorFocus;focus.disabled=disabled;focus.onchange=()=>{advisorFocus=focus.value;};wrap.append(focus);
+  group.append(wrap,btn(label,()=>onAsk(growthAiPrompt(result,state,advisorFocus)),disabled),el('p','Only aggregate health signals, goal and task counts are included. Review the draft before sending; AI is never invoked automatically.','bc-growth-note'));
+  return group;
+ }
+ function postpone(a,disabled){return btn('Postpone 7 days',()=>{try{void persist(deferGrowthAction(state,a.action),'Recommendation postponed for seven days. No external actions taken.');}catch(e){notice.textContent=e.message;}},disabled);}
+ function reviewHistory(disabled){
+  const card=block('Review history','Save a snapshot of the current review to compare health scores and evidence over time. At most one snapshot per day; up to 30 days retained.');
+  card.append(btn('Save today’s review',()=>{try{void persist(recordGrowthReview(state,result),'Review snapshot saved. No external actions taken.');}catch(e){notice.textContent=e.message;}},disabled));
+  for(const r of [...(state.reviews||[])].reverse())card.append(el('p',r.day+' · '+(r.score===null?'Insufficient data':r.score+' / 100')+' · '+r.coverage+'% evidence · '+r.pending+' recommendations'));
+  if(!(state.reviews||[]).length)card.append(el('p','No saved reviews yet.'));
+  return card;
+ }
  function render(){
   buttons.forEach((b,i)=>{b.setAttribute('aria-pressed',String(tab===i));b.disabled=busy;});
   body.replaceChildren();
@@ -49,7 +65,7 @@ export function mountGrowthHub(root,{load,save,snapshot,onAsk,onHealth,isVisible
    body.append(overview);
    const grid=el('div',undefined,'bc-growth-grid');
    for(const d of result.dimensions){const card=block(d.name,d.detail);card.append(el('strong',(d.score===null?'Not measured':Math.round(d.score)+' / 100')+' · '+d.weight+'% weight'));if(d.score!==null){const meter=el('progress');meter.max=100;meter.value=d.score;meter.setAttribute('aria-label',d.name);card.append(meter);}card.append(el('p',d.method,'bc-growth-note'));grid.append(card);}
-   body.append(grid);const advisor=block('AI Advisor','Your advisor starts with the same health signals shown above. Review the leading opportunities below, then prepare an AI review using these aggregate signals. AI is not called automatically.');advisor.classList.add('bc-growth-highlight');for(const a of result.actions.slice(0,3)){const insight=el('div',undefined,'bc-growth-card');insight.append(el('h3',a.title),el('p',a.reason),el('p',a.measure),btn('Approve & add to roadmap',()=>{try{void persist(approveGrowthAction(state,a),'Approved: internal roadmap task added. No external actions taken.');}catch(e){notice.textContent=e.message;}},disabled));advisor.append(insight);}if(onAsk)advisor.append(btn('Prepare AI Advisor review',()=>onAsk(growthAiPrompt(result,state)),disabled),el('p','The existing assistant opens with a review draft. You decide whether to submit it when AI is enabled.','bc-growth-note'));advisor.append(btn('Review all opportunities in Business Autopilot',()=>select(3),disabled),btn('Open growth roadmap',()=>select(2),disabled));body.append(advisor);
+   body.append(grid);const advisor=block('AI Advisor','Your advisor starts with the same health signals shown above. Review the leading opportunities below, then prepare an AI review using these aggregate signals. AI is not called automatically.');advisor.classList.add('bc-growth-highlight');for(const a of result.actions.slice(0,3)){const insight=el('div',undefined,'bc-growth-card');insight.append(el('h3',a.title),el('p',a.reason),el('p',a.measure),btn('Approve & add to roadmap',()=>{try{void persist(approveGrowthAction(state,a),'Approved: internal roadmap task added. No external actions taken.');}catch(e){notice.textContent=e.message;}},disabled));advisor.append(insight);}if(onAsk)advisor.append(advisorControls('Prepare AI Advisor review',disabled));advisor.append(btn('Review all opportunities in Business Autopilot',()=>select(3),disabled),btn('Open growth roadmap',()=>select(2),disabled));body.append(advisor);
   }else if(tab===1){
    heading('Competitor Analysis','Compare dated observations from public sources. BusinessCheck does not automatically search the web or verify these entries. Record only public business information.');
    const form=el('form',undefined,'bc-growth-form'),fields={};
@@ -78,10 +94,10 @@ export function mountGrowthHub(root,{load,save,snapshot,onAsk,onHealth,isVisible
    heading('Business Autopilot','Your owner-controlled business review system. The initial release uses explainable rules and can prepare a review for the existing AI assistant. It never spends money, contacts customers, publishes content, or runs actions without your approval.');
    const card=block(state.autopilot?'Monitoring enabled':'Monitoring paused','When enabled, BusinessCheck reviews saved records every minute while the Health Dashboard or Business Autopilot tab is open and visible. It does not run in the background when closed.');
    const label=el('label','');const check=el('input');check.type='checkbox';check.checked=state.autopilot;check.disabled=disabled;label.append(check,document.createTextNode(' Enable open-tool monitoring'));check.onchange=()=>persist({...state,autopilot:check.checked},check.checked?'Open-tool monitoring enabled.':'Monitoring paused.');card.append(label);body.append(card);
-   if(onAsk)body.append(btn('Prepare AI review draft',()=>onAsk(growthAiPrompt(result,state)),disabled),el('p','Draft only; revise it and submit separately if AI is available for your account. No request is sent automatically.','bc-growth-note'));
-   body.append(el('h3','Recommendations awaiting your approval'));
-   for(const a of result.actions){const card=block(a.title,a.reason);card.append(el('p',a.measure),el('p','Suggested due date: '+a.dueDate),btn('Approve & add to roadmap',()=>{try{void persist(approveGrowthAction(state,a), 'Approved: internal roadmap task added. No external actions taken.');}catch(e){notice.textContent=e.message;}},disabled));body.append(card);}
-   if(!result.actions.length)body.append(el('p','No new actions awaiting approval. Review your roadmap.'));body.append(btn('Open growth roadmap',()=>select(2),disabled));
+   if(onAsk)body.append(advisorControls('Prepare AI review draft',disabled));
+   const summary=block('Owner approval center',result.actions.length+' awaiting approval · '+result.deferred.length+' postponed · '+state.tasks.filter(t=>!t.completedAt).length+' approved tasks pending');body.append(summary,el('h3','Recommendations awaiting your approval'));
+   for(const a of result.actions){const card=block(a.title,a.reason);card.append(el('p',a.measure),el('p','Suggested due date: '+a.dueDate),btn('Approve & add to roadmap',()=>{try{void persist(approveGrowthAction(state,a), 'Approved: internal roadmap task added. No external actions taken.');}catch(e){notice.textContent=e.message;}},disabled),postpone(a,disabled));body.append(card);}
+   if(!result.actions.length)body.append(el('p','No new actions awaiting approval. Review your roadmap.'));body.append(btn('Open growth roadmap',()=>select(2),disabled),el('h3','Postponed recommendations'));for(const d of result.deferred){const card=block(growthActions[d.action][0],'Postponed until '+d.until+'.');card.append(btn('Restore to approval queue',()=>persist(restoreGrowthAction(state,d.action),'Recommendation restored to the approval queue.'),disabled));body.append(card);}if(!result.deferred.length)body.append(el('p','No postponed recommendations.'));body.append(reviewHistory(disabled));
   }
  }
  const timer=setInterval(()=>{if(active()&&isVisible()&&document.visibilityState==='visible'&&state?.autopilot&&!busy&&!conflict&&(tab===0||tab===3))void refresh({quiet:true});},60000);
