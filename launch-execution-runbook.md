@@ -49,3 +49,41 @@ BusinessCheck AI | Your business. Understood. Improved. Growing.
 ## Owner approval gates
 
 No public registration, real provider usage or live billing may be switched on by routine implementation. Never send outreach or publish a customer site based only on a recommendation. Stop when reserved spending, new third-party transmission, external business admission or irreversible actions need consent. If a workstream is blocked, continue independent safe preparation and report the blocker. Record actual test results in linked issues.
+
+
+## Isolated scheduling and staged approvals
+
+The review entry point in `workers/autopilot-staging-worker.js` is not a deployed Worker, a cron registration, or a public endpoint. Production Pages only receives the shared deterministic snapshot module.
+
+Before an isolated scheduled execution is approved, verify the physical staging D1 binding and existing `isolated_test_only` marker separately. Configure an explicitly approved, distinct staging Worker with no provider bindings, an explicit kill switch (`AUTOPILOT_STAGING_ENABLED`, off by default), exact sandbox origin, internal test-only identity settings and a JSON list of at most three controlled workspace/owner ID pairs. Never put real identifiers into repository issues or commits. Disable external admission and every optional service flag. Existing open-tool monitoring permission is not enough: the fictional owner must explicitly allow private daily reviews. A review can only write a snapshot (one UTC day, max 30); simultaneous manual review, pause or edit must win the revision race. Do not register a schedule or enable a Worker without separate owner approval. A staged trigger test is still pending, and code deployment to Pages is not evidence it ran.
+
+## Owner approval packet (separate decisions, all pending)
+
+| Decision | Evidence required before requesting approval | Default |
+|---|---|---|
+| One isolated staging scheduled review | Confirm distinct D1 identity/marker, controlled owner/workspace, explicit owner opt-in, all optional services off, test idempotence and restore kill switch | Do not install trigger |
+| Real AI connection | Mock succeeds; exact paid provider estimate, server-side budget/rate/allowances verified, no history/profile by default for Advisor | No real provider or spend |
+| Website publishing | Owner reviews exact public details and destination/privacy notice, tenant routing, consent, spam controls, unpublish and browser tests | Export locally only; lead intake off |
+| External no-charge pilot | Controlled real-account isolation and logout, feedback access, privacy/export and observed no-charge behavior; identify and approve each invitee | No external admissions or sends |
+| Test billing/provider inspection | Isolated staging role and key formats, signed mock reconciliation, explicit scope and test restoration | No actual provider call |
+| Live billing and public registration | Review commercial terms, refund/support route, test checkout/webhook, recovery and privacy, cost guardrails, release sign-off | Disabled |
+| Outreach | Review exact recipients, message, channel and follow-up permission | Drafts only |
+
+## Support, data and payment acceptance record
+
+- Support primary contact: support@businesscheckai.com. Before release verify the real mailbox receives/replies to a controlled approved test; verify Google domain/MX, SPF, DKIM and DMARC monitoring and check report destination. This run does not send mail and current delivery/DNS is not established by repository checks.
+- Review support requests with an owner-controlled queue: access issue, billing/refund question, incorrect business data, export/deletion request, bug report. Acknowledge and verify the workspace and ownership through authenticated channels; never ask for passwords, card numbers, OAuth tokens or private exports over email. Deletion requests require manual review and are not automatic deletions. No promise of a resolution SLA until it has been approved.
+- Approved preparation pricing: Free $0, Professional $15, Business $39 (5 users), Business Plus $79 (20 users), Enterprise custom. Workspace AI request/search quotas respectively 20/3, 200/30, 500/100, 1,000/200; web search uses an AI request too. No credit packs, overage purchases or mandatory tips. Actual live checkout remains off. Review applicable terms, refund and abuse policy before charging; do not treat legitimate refund requests as abuse. Manual review required before permanent restrictions.
+- The local test suite uses fictional records, synthetic sessions, SQLite and mock providers. It can prove application-level tenant/role checks, revision conflict, data export scope, manual deletion workflow, logout, disabled provider and billing gates, and publication denial. It cannot prove deployed OIDC identity, physical D1 isolation, real Stripe event delivery, DNS, actual support response or external customer consent. Track those as blocked until evidence is available.
+
+## Acquisition preparation — reusable drafts, not sent or published
+
+**Landing-page subheading draft:** Know what needs attention, choose your next improvement, and manage business growth in one place. Designed for small service businesses. The current preview includes private workspaces and planning tools; AI provider access, background scheduling and hosted customer publishing are not yet generally available.
+
+**Free channel checklist:** Owner-reviewed educational posts about follow-ups, service pricing and record quality; a fictional screenshot demo of the health dashboard; a business website checklist; appropriate local business group participation under its rules. No claimed results, fake testimonials, unsolicited bulk messaging or paid ads.
+
+**Social draft:** Your business. Understood. Improved. Growing. BusinessCheck AI is building practical tools for small service businesses: organize records, review business health, plan improvements and create a private website draft. We are preparing a controlled no-charge pilot. Contact support@businesscheckai.com to learn more; invitations are individually reviewed.
+
+**Qualification rubric:** Small service business with an owner who wants to improve record-keeping, follow-up or website clarity; willing to test with fictional data first and provide voluntary feedback. No minimum revenue claims or automatic enrollment. Ask for consent before collecting any contact information or using feedback publicly. Store only approved contact channel, stage, next action and consent status in private authorized storage; never commit names or emails to GitHub.
+
+**Pilot follow-up questions (unsent):** Which daily business task is hardest? Did the health score explain missing evidence? Was the next step understandable? Could you save and preview your website? What was confusing? Would you choose to continue? Feedback is voluntary; do not imply answers affect eligibility.
