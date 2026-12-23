@@ -22,20 +22,20 @@ export function mountWebsiteLeads(root,workspace){
  inboxPanel.append(el('p','Requests are private to this workspace. Contact leads only about their requested service unless they separately consent to marketing.'),field('Lead status',filter),dueLabel,el('p','Suggested reminders: new requests now, contacted leads after 48 hours, quoted leads after 72 hours. Timing uses the last saved status or recorded follow-up. Automatic email follow-ups are optional and require separate customer consent. Check the automation history before contacting a lead.'),refresh,inboxNotice,list);
  const emailPanel=el('div');mountLeadEmailSettings(emailPanel,workspace);
  root.replaceChildren(el('h2','Website leads'),pagePanel,emailPanel,inboxPanel);
- let revision=0,ready=false,pageBusy=false,publicEnabled=false,pageLoaded=false,inboxLoaded=false,inboxTicket=0,inboxBusy=false,dirty=false;
+ let revision=0,ready=false,pageBusy=false,publicEnabled=false,ownerMayPublish=false,pageLoaded=false,inboxLoaded=false,inboxTicket=0,inboxBusy=false,dirty=false;
  const live=()=>root.isConnected;
- function controls(){for(const input of Object.values(inputs))input.disabled=!ready||pageBusy;enabled.disabled=!ready||pageBusy||(!publicEnabled&&!enabled.checked);save.disabled=!ready||pageBusy;refreshPage.disabled=pageBusy;}
+ function controls(){for(const input of Object.values(inputs))input.disabled=!ready||pageBusy;enabled.disabled=!ready||pageBusy||((!publicEnabled||!ownerMayPublish)&&!enabled.checked);save.disabled=!ready||pageBusy;refreshPage.disabled=pageBusy;}
  function link(page){publicLink.hidden=true;publicLink.removeAttribute('href');if(publicEnabled&&page?.enabled&&/^[a-z0-9][a-z0-9-]{1,78}[a-z0-9]$/.test(page.slug)){publicLink.href='/quote/'+page.slug;publicLink.textContent='Open published quote page';publicLink.hidden=false;}}
  function pageError(error){return error.status===409?'Settings changed elsewhere or this page address is taken. Reload before editing again.':error.status===503?'Quote page service is not configured or is temporarily unavailable.':'Unable to load or save quote page settings.';}
  async function loadPage(){
   if(pageBusy)return;if(dirty&&!confirm('Discard unsaved quote page changes?'))return;
   pageBusy=true;ready=false;controls();pageNotice.textContent='Loading saved settings…';link(null);
   try{const data=await api({view:'page'});if(!live())return;
-   const p=data.page;publicEnabled=data.publicIntakeEnabled===true;revision=p?.revision??0;
+   const p=data.page;publicEnabled=data.publicIntakeEnabled===true;ownerMayPublish=data.ownerMayPublish===true;revision=p?.revision??0;
    const keys={slug:'slug',businessName:'business_name',serviceSummary:'service_summary',serviceArea:'service_area',phone:'phone',trustStatement:'trust_statement',privacyUrl:'privacy_url'};
    for(const [key,col] of Object.entries(keys))inputs[key].value=typeof p?.[col]==='string'?p[col]:'';
    enabled.checked=p?.enabled===1;inputs.privacyUrl.required=enabled.checked;ready=true;dirty=false;pageLoaded=true;link(p);
-   pageNotice.textContent=publicEnabled?'Ready. Saving does not publish unless you opt in.':'Public intake is disabled by the platform. You can save an unpublished draft.';
+   pageNotice.textContent=publicEnabled?(ownerMayPublish?'Ready. Saving does not publish unless you opt in.':'Only the workspace owner may publish. You can save an unpublished draft.'):'Public intake is disabled by the platform. You can save an unpublished draft.';
   }catch(error){if(live())pageNotice.textContent=pageError(error);}finally{pageBusy=false;if(live())controls();}
  }
  form.addEventListener('input',()=>{dirty=true;inputs.privacyUrl.required=enabled.checked;controls();});
@@ -43,7 +43,8 @@ export function mountWebsiteLeads(root,workspace){
   event.preventDefault();if(!ready||pageBusy)return;
   const body={revision,enabled:enabled.checked};for(const [key,input] of Object.entries(inputs))body[key]=input.value.trim();
   if(body.enabled&&!publicEnabled){pageNotice.textContent='Public intake is disabled. Uncheck publishing to save a draft.';return;}
-  if(body.enabled&&!confirm('Publish these details publicly and accept quote requests?'))return;
+  if(body.enabled&&!ownerMayPublish){pageNotice.textContent='Only the workspace owner may publish. Uncheck publishing to save an unpublished draft.';return;}
+  if(body.enabled){if(!confirm('Publish these details publicly and accept quote requests?'))return;body.publishConfirmation='PUBLISH QUOTE PAGE';}
   pageBusy=true;controls();pageNotice.textContent='Saving…';
   try{const result=await api({}, {method:'PUT',body});if(!live())return;revision=result.revision;dirty=false;link({slug:body.slug,enabled:body.enabled});pageNotice.textContent=body.enabled?'Saved and published. Test your public page before sharing.':'Saved as unpublished.';}
   catch(error){if(live()){pageNotice.textContent=pageError(error);if(error.status===409){ready=false;dirty=false;link(null);}}}
