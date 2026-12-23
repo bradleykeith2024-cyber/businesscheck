@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyGrowth,evaluateGrowth,approveGrowthAction,completeGrowthTask,validGrowthState,customerSignals,growthAiPrompt,deferGrowthAction,restoreGrowthAction,recordGrowthReview} from '../growth-engine.js';
+import {emptyGrowth,evaluateGrowth,approveGrowthAction,completeGrowthTask,validGrowthState,customerSignals,growthAiPrompt,deferGrowthAction,restoreGrowthAction,recordGrowthReview,growthAdvisorRequest,localAdvisorPlan} from '../growth-engine.js';
 import {emptyWebsite,normalizeWebsite,buildWebsiteHtml,validWebsiteDraft} from '../website-builder-core.js';
 import {readDocument,updateDocument,ownerOnlyDocument} from '../server-preparation/workspace-access.js';
 const today='2026-12-22',now=new Date('2026-12-22T12:00:00Z');
@@ -56,4 +56,14 @@ test('website layout selection is allowlisted and existing drafts remain valid',
  const legacy={...base};delete legacy.layout;assert.equal(normalizeWebsite(legacy).layout,'classic');
  for(const layout of ['classic','services','local']){assert.ok(validWebsiteDraft({...base,layout}));assert.ok(buildWebsiteHtml({...base,layout}).includes('<body class="layout-'+layout+'">'));}
  assert.equal(validWebsiteDraft({...base,layout:'<script>'}),false);
+});
+test('local Advisor decisions use fixed action catalog, not personal record text',()=>{
+ const state={...emptyGrowth(),competitors:[{id:'c1',name:'PRIVATE_COMPETITOR',source:'https://example.test',service:'PRIVATE_SERVICE',price:'PRIVATE_PRICE',strength:'PRIVATE_NOTE',opportunity:'PRIVATE_OPPORTUNITY',date:today}]};
+ const result=evaluateGrowth({...customerSignals([{name:'PRIVATE_CUSTOMER',email:'private@example.test',followUp:today}],today)},state,today);
+ const draft=growthAiPrompt(result,state,'customers');
+ assert.doesNotMatch(draft,/PRIVATE_|private@example/);
+ assert.equal(localAdvisorPlan(result,'customers')[0].title,'Review customer follow-ups');
+ assert.deepEqual(growthAdvisorRequest('fictional',draft),{workspace:'fictional',message:draft,history:[],useBusinessProfile:false,webSearch:false});
+ assert.throws(()=>growthAdvisorRequest('fictional',''));
+ assert.equal(validGrowthState({...state,scheduledReview:'true'}),false);
 });

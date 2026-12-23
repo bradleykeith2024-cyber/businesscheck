@@ -1,7 +1,7 @@
 import {stagingChecks} from '../functions/api/staging-readiness.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {onboardingState} from '../customer-onboarding.js';
+import {onboardingState,loadSavedMilestones} from '../customer-onboarding.js';
 import {pilotEmailList,pilotAllowsIdentity,externalPilotEmailList,externalPilotConfiguration,verifiedPilotAdmission,pilotOptionalServiceFlags} from '../server-preparation/pilot-admission.js';
 test('onboarding uses saved profile fields and does not require optional personal information',()=>{
  const profile={name:'Example Services',industry:'Landscaping',services:'Mowing'};
@@ -10,8 +10,8 @@ test('onboarding uses saved profile fields and does not require optional persona
  assert.equal(onboardingState(null,'owner').profileReady,false);
 });
 test('onboarding guidance limits management actions to owners and admins',()=>{
- assert.deepEqual(onboardingState({},'owner').steps.map(s=>s.key),['profile','jobs','customers','quotes','growth','website','assistant']);
- assert.deepEqual(onboardingState({},'admin').steps.map(s=>s.key),['profile','jobs','customers','quotes','assistant']);
+ assert.deepEqual(onboardingState({},'owner').steps.map(s=>s.key),['profile','jobs','customers','quotes','finances','growth','goal','website','assistant']);
+ assert.deepEqual(onboardingState({},'admin').steps.map(s=>s.key),['profile','jobs','customers','quotes','finances','assistant']);
  for(const role of ['member','viewer'])assert.deepEqual(onboardingState({},role).steps.map(s=>s.key),['jobs','assistant']);
  assert.equal(onboardingState({},'unknown'),null);
 });
@@ -97,4 +97,18 @@ test('external pilot sign-in fails closed if local safety prerequisites or optio
  assert.equal(JSON.stringify(d).includes('external@example.test'),false);
  assert.equal(JSON.stringify(d).includes('internal@example.test'),false);
  assert.equal(stagingChecks({...env,CUSTOMER_EXTERNAL_PILOT_EMAILS:'["a@example.test","b@example.test","c@example.test","d@example.test"]'},origin).externalPilot.admissionConfigured,false);
+});
+
+test('saved milestones verify records, not navigation or unsaved inputs',async()=>{
+ const docs={customers:{records:[{id:'fictional',name:'Example Customer'}]},drafts:{},performance:{expenses:[{id:'x',date:'2026-12-22',category:'Other',amountCents:1000,description:'Fictional',createdAt:'2026-12-22T00:00:00Z'}]},growth:{version:1,autopilot:false,goal:{revenueCents:10000,date:'2027-12-22'},competitors:[],tasks:[]},website:{version:1,name:'Example',headline:'Service',area:'Local',description:'Fictional',services:['Cleaning'],phone:'202-555-0100',email:'',theme:'blue'}};
+ const keys=[];const read=async(w,k)=>{assert.equal(w,'fictional-workspace');keys.push(k);return {payload:docs[k],revision:1};};
+ const m=await loadSavedMilestones('fictional-workspace','owner',read,'2026-12-23');
+ assert.deepEqual(m,{customers:true,quotes:false,finances:true,growth:false,goal:true,website:true});
+ assert.ok(onboardingState({},'owner',m).steps.find(s=>s.key==='website').complete);
+ keys.length=0;await loadSavedMilestones('fictional-workspace','admin',read);assert.deepEqual(keys,['customers','drafts','performance']);
+ keys.length=0;assert.deepEqual(await loadSavedMilestones('fictional-workspace','member',read),{});assert.deepEqual(keys,[]);
+ const missing=await loadSavedMilestones('fictional-workspace','owner',async()=>{throw Object.assign(Error(),{status:404});});
+ assert.ok(Object.values(missing).every(v=>v===false));
+ const failed=await loadSavedMilestones('fictional-workspace','owner',async()=>{throw Error('unavailable');});
+ assert.ok(Object.values(failed).every(v=>v===null));
 });

@@ -21,7 +21,7 @@ function payload(doc){
 export async function runStagingReviews(env,scheduledTime,now=Date.now()){
  const report={enabled:false,reviewed:0,skipped:0,conflicts:0,failed:0};
  const origin=env.PAYMENT_SANDBOX_ORIGIN,targets=reviewTargets(env.AUTOPILOT_STAGING_TARGETS),emails=pilotEmailList(env);
- if(env.AUTOPILOT_STAGING_ENABLED!=='true'||env.CUSTOMER_AUTH_ENABLED!=='true'||env.CUSTOMER_PILOT_ENABLED!=='true'||env.CUSTOMER_EXTERNAL_PILOT_ENABLED==='true'||!isSandboxOrigin(origin)||!targets||!emails||Object.values(pilotOptionalServiceFlags(env)).some(Boolean)||!Number.isSafeInteger(scheduledTime)||!Number.isSafeInteger(now)||now<scheduledTime||now-scheduledTime>=86400000)return report;
+ if(env.AUTOPILOT_STAGING_ENABLED!=='true'||env.CUSTOMER_AUTH_ENABLED!=='true'||env.CUSTOMER_PILOT_ENABLED!=='true'||env.CUSTOMER_EXTERNAL_PILOT_ENABLED==='true'||!isSandboxOrigin(origin)||!targets||!emails||Object.values(pilotOptionalServiceFlags(env)).some(Boolean)||!Number.isSafeInteger(scheduledTime)||!Number.isSafeInteger(now)||scheduledTime<0||now>8640000000000000||now<scheduledTime||now-scheduledTime>=86400000)return report;
  const day=new Date(scheduledTime).toISOString().slice(0,10);
  if(new Date(now).toISOString().slice(0,10)!==day||!await sandboxMarkerVerified(env.DB,origin))return report;
  report.enabled=true;
@@ -30,7 +30,7 @@ export async function runStagingReviews(env,scheduledTime,now=Date.now()){
    const membership=await env.DB.prepare("SELECT a.email FROM memberships m JOIN accounts a ON a.id=m.account_id WHERE m.workspace_id=? AND m.account_id=? AND m.role='owner'").bind(workspace,owner).first();
    if(!membership||!emails.includes(String(membership.email).toLowerCase())){report.skipped++;continue;}
    const growth=payload(await readDocument(env.DB,owner,workspace,'growth'));
-   if(!growth||!validGrowthState(growth.payload)||!growth.payload.autopilot||(growth.payload.reviews||[]).some(r=>r.day>=day)){report.skipped++;continue;}
+   if(!growth||!validGrowthState(growth.payload)||(!growth.payload.autopilot||growth.payload.scheduledReview!==true)||(growth.payload.reviews||[]).some(r=>r.day>=day)){report.skipped++;continue;}
    const records=await Promise.all(['customers','drafts','performance'].map(async key=>payload(await readDocument(env.DB,owner,workspace,key))));
    const result=evaluateGrowth(snapshotFromDocuments(...records,day),growth.payload,day);
    const next=recordGrowthReview(growth.payload,result,new Date(now),day);
