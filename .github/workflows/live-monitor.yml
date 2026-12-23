@@ -42,6 +42,9 @@ jobs:
               {origin,path:'/',status:200,title:'BusinessCheck AI'},
               {origin,path:'/welcome',status:200,title:'BusinessCheck AI | Your small business command center'},
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
+              {origin,path:'/membership-preview',status:200,title:'BusinessCheck AI | Planned memberships'},
+              {origin,path:'/membership-management-preview',status:200,title:'Membership management | BusinessCheck AI'},
+              {origin,path:'/pilot-feedback',status:200,title:'Pilot feedback | BusinessCheck AI'},
               {origin,path:'/api/session',status:401,json:{authenticated:false}},
               {origin,path:'/api/workspaces',status:401,json:{error:'Unauthorized.'}},
               {origin,path:'/api/chat',method:'POST',body:aiProbe,status:503,json:{error:'AI service is not enabled.'}},
@@ -145,7 +148,8 @@ jobs:
             await assert.rejects(inspect(hook,fake('{"error":"Sandbox webhook unavailable.","record":"unexpected"}',503)),/unexpected anonymous/);
           }
           assert.equal(checks.filter(c=>c.path==='/api/stripe-webhook-sandbox').length,4);
-          assert.equal(checks.length,48);
+          assert.equal(checks.length,60);
+          for(const path of ['/membership-preview','/membership-management-preview','/pilot-feedback'])assert.equal(checks.filter(check=>check.path===path&&check.status===200).length,4);
           console.log('PASS monitor failure-detection self-tests');
           if(process.env.BC_MONITOR_SELF_TEST_ONLY==='1')process.exit(0);
           const outcomes=await Promise.all(checks.map(async check=>{
