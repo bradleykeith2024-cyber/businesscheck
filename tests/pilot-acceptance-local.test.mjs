@@ -1,0 +1,64 @@
+// Controlled fictional local acceptance. Real API handlers; no identity provider,
+// real customer records, network/provider calls, staging DB or live billing.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {issueSession} from '../server-preparation/sessions.js';
+import {emptyGrowth} from '../growth-engine.js';
+import {emptyWebsite} from '../website-builder-core.js';
+import {onRequestGet as listWorkspaces} from '../functions/api/workspaces.js';
+import {onRequestGet as readDocument,onRequestPost as createDocument,onRequestPut as updateDocument} from '../functions/api/documents.js';
+import {onRequestPost as privacy} from '../functions/api/workspace-privacy.js';
+import {onRequestPost as logout} from '../functions/api/logout.js';
+import {onRequestPost as ai} from '../functions/api/chat.js';
+import {onRequestPost as billing} from '../functions/api/payment-sandbox.js';
+import {onRequestPut as leadPage} from '../functions/api/website-leads.js';
+const origin='https://businesscheck-staging.pages.dev';
+function fixture(){
+ const sql=new DatabaseSync(':memory:');
+ const folder=new URL('../database/',import.meta.url);
+ for(const file of readdirSync(folder).filter(f=>/^\d{3}_.+\.sql$/.test(f)).sort())sql.exec(readFileSync(new URL(file,folder),'utf8'));
+ sql.exec("INSERT INTO accounts(id,email) VALUES('a','a@example.test'),('b','b@example.test'),('m','member@example.test'); INSERT INTO workspaces(id,name) VALUES('wa','Fictional A'),('wb','Fictional B'); INSERT INTO memberships VALUES('wa','a','owner'),('wb','b','owner'),('wa','m','member');");
+ const DB={prepare(query){return {bind(...args){
+  const execute=()=>{const stmt=sql.prepare(query);if(/^\s*SELECT\b/i.test(query)||/\bRETURNING\b/i.test(query)){const results=stmt.all(...args);return {success:true,results,meta:{changes:results.length}};}const info=stmt.run(...args);return {success:true,results:[],meta:{changes:Number(info.changes)}};};
+  return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>execute(),run:async()=>execute(),execute};
+ }};},async batch(statements){sql.exec('BEGIN');try{const result=statements.map(s=>s.execute());sql.exec('COMMIT');return result;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+ return {sql,DB};
+}
+test('no-charge fictional owners and member: actual API isolation, revision, export, no-charge gates and logout',async t=>{
+ const {sql,DB}=fixture();t.after(()=>sql.close());
+ let external=0;
+ t.mock.method(globalThis,'fetch',async()=>{external++;throw Error('Network forbidden');});
+ const env={DB,CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',CUSTOMER_EXTERNAL_PILOT_ENABLED:'false',WORKSPACE_PRIVACY_ENABLED:'true',CUSTOMER_AI_ENABLED:'false',PROTOTYPE_AI_ENABLED:'false',PAYMENT_SANDBOX_ENABLED:'false',WEBSITE_LEADS_ENABLED:'false',PAYMENT_SANDBOX_ORIGIN:origin,AI:{run:async()=>{external++;throw Error('Provider forbidden');}}};
+ const now=Math.floor(Date.now()/1000),cookies={};for(const id of ['a','b','m'])cookies[id]=(await issueSession(DB,id,now)).cookie.split(';')[0];
+ const call=(fn,path,who,method='GET',body)=>fn({env,request:new Request(origin+path,{method,headers:{...(who?{Cookie:cookies[who]}:{}),Origin:origin,...(body!==undefined?{'Content-Type':'application/json'}:{})},body:body===undefined?undefined:JSON.stringify(body)})});
+ const doc=(w,key)=>'/api/documents?workspace='+w+'&key='+key;
+ assert.deepEqual((await (await call(listWorkspaces,'/api/workspaces','a')).json()).workspaces.map(w=>w.id),['wa']);
+ assert.deepEqual((await (await call(listWorkspaces,'/api/workspaces','b')).json()).workspaces.map(w=>w.id),['wb']);
+ assert.equal((await call(readDocument,doc('wa','growth'),null)).status,401);
+ for(const [workspace,owner] of [['wa','a'],['wb','b']]){
+  const draft={...emptyGrowth(),goal:{revenueCents:10000,date:'2027-01-01'}};
+  assert.equal((await call(createDocument,doc(workspace,'growth'),owner,'POST',{payload:draft,revision:0})).status,201);
+  assert.equal((await call(createDocument,doc(workspace,'website'),owner,'POST',{payload:{...emptyWebsite(),name:'Fictional '+owner},revision:0})).status,201);
+ }
+ assert.equal((await call(readDocument,doc('wa','growth'),'b')).status,404);
+ assert.equal((await call(readDocument,doc('wa','website'),'m')).status,404);
+ assert.equal((await call(updateDocument,doc('wa','growth'),'m','PUT',{payload:emptyGrowth(),revision:1})).status,409);
+ const good=await call(updateDocument,doc('wa','growth'),'a','PUT',{payload:{...emptyGrowth(),autopilot:true},revision:1});assert.equal(good.status,200);assert.equal((await good.json()).revision,2);
+ assert.equal((await call(updateDocument,doc('wa','growth'),'a','PUT',{payload:emptyGrowth(),revision:1})).status,409);
+ assert.equal((await (await call(readDocument,doc('wa','growth'),'a')).json()).payload.autopilot,true);
+ assert.equal((await call(privacy,'/api/workspace-privacy?workspace=wa','b','POST',{action:'export',section:'documents'})).status,404);
+ const exported=await call(privacy,'/api/workspace-privacy?workspace=wa','a','POST',{action:'export',section:'documents'});assert.equal(exported.status,200);
+ const data=await exported.json();assert.equal(data.workspace.id,'wa');assert.equal(data.data.documents.length,2);assert.doesNotMatch(JSON.stringify(data),/Fictional b|b@example.test|token_hash/);
+ const deletion=await call(privacy,'/api/workspace-privacy?workspace=wa','a','POST',{action:'request_deletion',confirmation:'REQUEST WORKSPACE DELETION'});assert.equal(deletion.status,201);
+ const pending=await deletion.json();assert.equal(pending.deletionPerformed,false);assert.equal((await call(readDocument,doc('wa','growth'),'a')).status,200);
+ assert.equal((await call(privacy,'/api/workspace-privacy?workspace=wa','a','POST',{action:'cancel_deletion',requestId:pending.pending.id})).status,200);
+ assert.equal((await call(ai,'/api/chat','a','POST',{workspace:'wa',message:'Fictional review'})).status,503);
+ assert.equal((await call(billing,'/api/payment-sandbox','a','POST',{workspace:'wa',action:'subscription'})).status,503);
+ assert.equal((await call(leadPage,'/api/website-leads?workspace=wa','a','PUT',{slug:'fictional-a',businessName:'Fictional A',enabled:true,privacyUrl:'https://example.test/privacy',revision:0,publishConfirmation:'PUBLISH QUOTE PAGE'})).status,503);
+ assert.equal(external,0);
+ const signedOut=await call(logout,'/api/logout','a','POST');assert.equal(signedOut.status,200);assert.match(signedOut.headers.get('Set-Cookie'),/Max-Age=0/);
+ assert.equal((await call(readDocument,doc('wa','growth'),'a')).status,401);assert.equal((await call(readDocument,doc('wb','growth'),'b')).status,200);
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM payment_ledger').get().n,0);
+});
