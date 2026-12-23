@@ -13,7 +13,7 @@ async function context(request,env){
  if(!validId(workspace))return {error:reply({error:'Invalid workspace.'},400)};
  const manager=await env.DB.prepare("SELECT role FROM memberships WHERE workspace_id=? AND account_id=? AND role IN ('owner','admin')").bind(workspace,account).first();
  if(!manager)return {error:reply({error:'Access denied.'},403)};
- return {db:env.DB,account,workspace,now,params};
+ return {db:env.DB,account,workspace,now,params,role:manager.role};
 }
 async function readBody(request){
  if(!/^application\/json(?:\s*;|$)/i.test(request.headers.get('Content-Type')||''))return null;
@@ -29,7 +29,7 @@ export async function onRequestGet({request,env}){
   const {db,account,workspace,params}=c;
   if(params.get('view')==='page'){
    const row=await db.prepare("SELECT "+pageFields+" FROM website_lead_pages WHERE workspace_id=? AND "+guard).bind(workspace,workspace,account).first();
-   return reply({page:row??null,publicIntakeEnabled:env.WEBSITE_LEADS_ENABLED==='true'});
+   return reply({page:row??null,publicIntakeEnabled:env.WEBSITE_LEADS_ENABLED==='true',ownerMayPublish:c.role==='owner'});
   }
   if(params.has('view')&&params.get('view')!=='inbox')return reply({error:'Invalid view.'},400);
   const status=params.get('status')??'';
@@ -51,10 +51,13 @@ export async function onRequestPut({request,env}){
   if(!data||!Number.isSafeInteger(data.revision)||data.revision<0||data.revision>=Number.MAX_SAFE_INTEGER)return reply({error:'Invalid revision.'},400);
   let page;try{page=validateLeadPage(data);}catch{return reply({error:'Invalid page settings. A published page requires an HTTPS privacy policy.'},400);}
   if(page.enabled&&env.WEBSITE_LEADS_ENABLED!=='true')return reply({error:'Public intake is not enabled yet.'},503);
+  if(page.enabled&&c.role!=='owner')return reply({error:'Only the workspace owner may publish a quote page.'},403);
+  if(page.enabled&&data.publishConfirmation!=='PUBLISH QUOTE PAGE')return reply({error:'Explicit owner publication confirmation required.'},400);
+  const writeGuard=page.enabled?"EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=? AND m.account_id=? AND m.role='owner')":guard;
   const values=[page.slug,page.businessName,page.serviceSummary,page.serviceArea,page.phone,page.trustStatement,page.privacyUrl,Number(page.enabled),now];
   const result=data.revision===0
-   ?await db.prepare("INSERT INTO website_lead_pages(workspace_id,slug,business_name,service_summary,service_area,phone,trust_statement,privacy_url,enabled,updated_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE "+guard+" ON CONFLICT DO NOTHING").bind(workspace,...values,workspace,account).run()
-   :await db.prepare("UPDATE website_lead_pages SET slug=?,business_name=?,service_summary=?,service_area=?,phone=?,trust_statement=?,privacy_url=?,enabled=?,updated_at=?,revision=revision+1 WHERE workspace_id=? AND revision=? AND "+guard+" AND NOT EXISTS(SELECT 1 FROM website_lead_pages p WHERE p.slug=? AND p.workspace_id<>?)").bind(...values,workspace,data.revision,workspace,account,page.slug,workspace).run();
+   ?await db.prepare("INSERT INTO website_lead_pages(workspace_id,slug,business_name,service_summary,service_area,phone,trust_statement,privacy_url,enabled,updated_at) SELECT ?,?,?,?,?,?,?,?,?,? WHERE "+writeGuard+" ON CONFLICT DO NOTHING").bind(workspace,...values,workspace,account).run()
+   :await db.prepare("UPDATE website_lead_pages SET slug=?,business_name=?,service_summary=?,service_area=?,phone=?,trust_statement=?,privacy_url=?,enabled=?,updated_at=?,revision=revision+1 WHERE workspace_id=? AND revision=? AND "+writeGuard+" AND NOT EXISTS(SELECT 1 FROM website_lead_pages p WHERE p.slug=? AND p.workspace_id<>?)").bind(...values,workspace,data.revision,workspace,account,page.slug,workspace).run();
   return result.meta?.changes===1?reply({revision:data.revision+1}):reply({error:'Page changed elsewhere or URL already in use.'},409);
  }catch{return reply({error:'Unable to save page.'},503);}
 }
