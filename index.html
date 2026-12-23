@@ -380,7 +380,7 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 }
 
 /* Guided first visit: only real saved preview data counts as completed. */
-#home .bc-start-guide{margin:0;padding:20px 22px;border-color:#d5e5ee;background:#fff}
+#home .bc-start-guide{margin:0;padding:16px 20px;border-color:#d5e5ee;background:#fff}
 #home .bc-start-guide summary{font-size:17px;font-weight:750;color:#243447;cursor:pointer;line-height:1.5}
 #home .bc-start-guide summary:focus-visible{outline:3px solid #3198d2;outline-offset:3px}
 #home .bc-start-guide .bc-section-note{margin:8px 0 14px}
@@ -392,7 +392,7 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 #home .bc-start-state{color:#176b9e;font-weight:700;font-size:12px}
 #home .bc-start-step[data-done="true"] .bc-start-state{color:#176447}
 #home .bc-start-step .action{margin-top:auto;align-self:start;min-height:44px;background:#176b9e;font-weight:650}
-#home .bc-start-guide .bc-next-step{color:#176447;font-weight:700;margin:12px 0 0;font-size:13px;line-height:1.5}
+#home .bc-start-guide .bc-next-step{color:#176447;font-weight:700;margin:8px 0 0;font-size:13px;line-height:1.5}
 .bc-launch-footer a{color:#176b9e;overflow-wrap:anywhere}
 @media(max-width:480px){#home .bc-start-guide{padding:16px}#home .bc-start-grid{grid-template-columns:1fr}}
 </style>
@@ -465,16 +465,6 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
         <div id="bcDashboardSearchResults" class="bc-search-results" hidden></div>
       </div>
     </div>
-    <details class="panel bc-start-guide" open>
-      <summary>Get started with your business <span id="bcGuideProgress"></span></summary>
-      <p class="bc-section-note">Try these three steps with fictional information. Your saved preview records determine the checklist status.</p>
-      <div class="bc-start-grid">
-        <div class="bc-start-step" id="bcStartProfile"><span class="bc-start-state">To do</span><strong>Set up your business</strong><p>Choose an industry and a goal to personalize your workspace.</p><button class="action" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Set up business</button></div>
-        <div class="bc-start-step" id="bcStartCustomer"><span class="bc-start-state">To do</span><strong>Try adding a customer</strong><p>Save a fictional customer and the service you provide.</p><button class="action" onclick="showPage('customerManager')">Try Customer Manager</button></div>
-        <div class="bc-start-step" id="bcStartFinance"><span class="bc-start-state">To do</span><strong>Try tracking your finances</strong><p>Record a fictional month's revenue and expenses.</p><button class="action" onclick="showPage('insights')">Try Business Insights</button></div>
-      </div>
-      <p class="bc-next-step" id="bcGuideNext" role="status"></p>
-    </details>
     <div class="panel bc-home-overview" data-bc-dashboard="overview" aria-labelledby="bcOverviewHeading">
       <h2 id="bcOverviewHeading">Business overview</h2>
       <p id="bcOverviewPeriod" class="bc-section-note">Financial figures use your latest saved reporting month.</p>
@@ -501,6 +491,18 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
           <p class="bc-metric-explanation">Revenue minus expenses</p>
         </div>
       </div>
+    </div>
+    <div class="panel bc-start-guide">
+      <details id="bcGuideDetails">
+      <summary>Get started with your business <span id="bcGuideProgress"></span></summary>
+      <p class="bc-section-note">Try these three steps with fictional information. Your saved preview records determine the checklist status.</p>
+      <div class="bc-start-grid">
+        <div class="bc-start-step" id="bcStartProfile"><span class="bc-start-state">To do</span><strong>Set up your business</strong><p>Choose an industry and a goal to personalize your workspace.</p><button class="action" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Set up business</button></div>
+        <div class="bc-start-step" id="bcStartCustomer"><span class="bc-start-state">To do</span><strong>Try adding a customer</strong><p>Save a fictional customer and the service you provide.</p><button class="action" onclick="showPage('customerManager')">Try Customer Manager</button></div>
+        <div class="bc-start-step" id="bcStartFinance"><span class="bc-start-state">To do</span><strong>Try tracking your finances</strong><p>Record a fictional month's revenue and expenses.</p><button class="action" onclick="showPage('insights')">Try Business Insights</button></div>
+      </div>
+      </details>
+      <p class="bc-next-step" id="bcGuideNext" role="status"></p>
     </div>
     <div class="bc-home-panels">
       <div class="panel" data-bc-dashboard="quick" aria-labelledby="bcQuickHeading">
