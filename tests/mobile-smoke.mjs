@@ -612,7 +612,7 @@ try{
    await fit(page,'Authenticated privacy controls '+label);
    assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job','job']);
    // Owner-only growth workspace: persisted goals and approvals, no provider calls.
-   await page.locator('summary').filter({hasText:'Business Growth & Autopilot'}).click();
+   await page.getByRole('button',{name:'Open Health Dashboard',exact:true}).click();
    const gr=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Business Autopilot',exact:true})});
    await gr.getByRole('heading',{name:'Insufficient data',exact:true}).waitFor();
    await gr.getByRole('heading',{name:'AI Advisor',exact:true}).waitFor();
@@ -629,19 +629,30 @@ try{
    assert.equal(docs.get('growth').payload.tasks.length,1);
    assert.equal(docs.get('growth').payload.autopilot,true);
    assert.equal(docs.get('growth').payload.goal.revenueCents,500000);
-   await page.locator('summary').filter({hasText:'Website Builder'}).click();
+   await gr.getByRole('heading',{name:'Owner approval center',exact:true}).waitFor();
+   await gr.getByRole('button',{name:'Postpone 7 days',exact:true}).first().click();
+   await gr.getByText('Recommendation postponed for seven days. No external actions taken.',{exact:true}).waitFor();
+   assert.equal(docs.get('growth').payload.deferred.length,1);
+   await gr.getByRole('button',{name:'Restore to approval queue',exact:true}).click();
+   await gr.getByText('Recommendation restored to the approval queue.',{exact:true}).waitFor();
+   assert.equal(docs.get('growth').payload.deferred.length,0);
+   await gr.getByRole('button',{name:'Save today’s review',exact:true}).click();
+   await gr.getByText('Review snapshot saved. No external actions taken.',{exact:true}).waitFor();
+   assert.equal(docs.get('growth').payload.reviews.length,1);
+   await page.getByRole('button',{name:'Open Website Builder',exact:true}).click();
    const wb=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Save website draft',exact:true})});
    await wb.getByText('Ready to edit. Save the draft when you want to keep your changes.',{exact:true}).waitFor();
    await wb.getByLabel('Main website headline',{exact:true}).fill('Fictional dependable service');
    await wb.getByLabel('About your business',{exact:true}).fill('Fictional service business for testing.');
    await wb.getByLabel('Services (one per line, up to eight)',{exact:true}).fill('Mowing\nSeasonal cleanup');
    await wb.getByLabel('Public business phone',{exact:true}).fill('202-555-0100');
+   await wb.getByLabel('Website layout',{exact:true}).selectOption('local');
    await wb.getByRole('button',{name:'Save website draft',exact:true}).click();
    await wb.getByText('Website draft saved privately.',{exact:true}).waitFor();
-   assert.equal(docs.get('website').payload.headline,'Fictional dependable service');
+   assert.equal(docs.get('website').payload.headline,'Fictional dependable service');assert.equal(docs.get('website').payload.layout,'local');
    assert.ok(await wb.getByRole('button',{name:'Download website HTML',exact:true}).isEnabled());
    await fit(page,'Authenticated growth and website '+label);
-   assert.deepEqual(mutations.slice(-4),['growth','growth','growth','website']);
+   assert.deepEqual(mutations.slice(-7),['growth','growth','growth','growth','growth','growth','website']);
    console.log('PASS: connected health, advisor, roadmap, Business Autopilot and website draft ownership workflow '+label);
    console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job, reload persistence and privacy response guards.');
 
