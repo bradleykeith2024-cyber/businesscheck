@@ -159,6 +159,12 @@ try{
    await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
    assert.equal(await page.locator('#bcOverviewPeriod').textContent(),'No monthly figures saved yet. Add them in Business Insights.');
    assert.equal(await page.locator('#overviewProfit').textContent(),'$0.00');
+   const brand=page.locator('.bc-dashboard-brand'),guarantee=page.locator('.bc-guarantee-banner'),header=page.locator('.topbar');
+   assert.ok(await brand.isVisible()&&await guarantee.isVisible(),'original branding and planned guarantee visible');
+   assert.match(await brand.textContent(),/BusinessCheck AI/);
+   const brandBox=await brand.boundingBox(),guaranteeBox=await guarantee.boundingBox(),headerBox=await header.boundingBox();
+   assert.ok(guaranteeBox.y<brandBox.y&&brandBox.y+brandBox.height<=headerBox.y,'original header order is restored above dashboard');
+   assert.ok(brandBox.width>0&&brandBox.x>=0&&brandBox.x+brandBox.width<=width+1,'branding fits viewport');
    const rects=await page.locator('#home .overview-grid>.card').evaluateAll(els=>els.map(e=>({x:e.getBoundingClientRect().x,y:e.getBoundingClientRect().y,width:e.getBoundingClientRect().width})));
    assert.equal(rects.length,4);
    assert.ok(rects.every(r=>r.width>0),'overview cards visible');
