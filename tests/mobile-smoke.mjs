@@ -159,6 +159,9 @@ try{
    await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
    assert.equal(await page.locator('#bcOverviewPeriod').textContent(),'No monthly figures saved yet. Add them in Business Insights.');
    assert.equal(await page.locator('#overviewProfit').textContent(),'$0.00');
+   assert.match(await page.locator('#bcGuideProgress').textContent(),/0 of 3/);
+   assert.match(await page.locator('#bcGuideNext').textContent(),/Set up your business profile/);
+   assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');
    const brand=page.locator('.bc-dashboard-brand'),guarantee=page.locator('.bc-guarantee-banner'),header=page.locator('.topbar');
    assert.ok(await brand.isVisible()&&await guarantee.isVisible(),'original branding and planned guarantee visible');
    assert.match(await brand.textContent(),/BusinessCheck AI/);
@@ -184,6 +187,12 @@ try{
    assert.equal(await page.locator('#bcFinancePeriod').textContent(),'Latest saved reporting month: January 2026.');
    assert.equal(await page.locator('#overviewRevenue').textContent(),'$2,480.00');
    assert.equal(await page.locator('#overviewProfit').textContent(),'$1,360.00');
+   assert.match(await page.locator('#bcGuideProgress').textContent(),/1 of 3/);
+   assert.equal(await page.locator('#bcStartFinance .bc-start-state').textContent(),'Saved');
+   await page.evaluate(()=>localStorage.setItem('bcOnboardingV1',JSON.stringify({name:'Fictional preview business',industry:'Cleaning',stage:'solo',goal:'Try setup'})));
+   await page.reload();
+   assert.match(await page.locator('#bcGuideProgress').textContent(),/2 of 3/);
+   assert.match(await page.locator('#bcGuideNext').textContent(),/fictional customer/);
    assert.equal(await page.locator('#profitMargin').textContent(),'54.8%');
    await fit(page,'Command center with financial values '+width);
    await page.evaluate(()=>localStorage.setItem('bcDashboardPrefsV1',JSON.stringify({quick:false,finance:false})));
@@ -419,6 +428,13 @@ try{
    });
    await page.goto(origin+'/account.html');
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
+   const finder=page.getByRole('searchbox',{name:'Search workspace tools',exact:true});
+   await finder.fill('quotes');
+   assert.ok(await page.getByRole('button',{name:'Go to Quotes & invoices',exact:true}).isVisible());
+   await finder.fill('no matching fictional term');
+   assert.ok(await page.getByText('No matching tools available in this workspace. Try another search.',{exact:true}).isVisible());
+   await finder.fill('');
+   assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');
    await page.getByRole('button',{name:'Set up profile',exact:true}).click();
    await page.getByRole('textbox',{name:'Business display name'}).fill('Mobile fixture business');
    await page.getByRole('textbox',{name:'Industry (optional)'}).fill('Lawn care');
