@@ -12,6 +12,7 @@ export function mountWebsiteBuilder(root,{load,save,profile={},example=false}){
   const wrap=el('label',label),input=el(type==='textarea'?'textarea':type==='select'?'select':'input');
   if(input.tagName==='INPUT')input.type=type;if(max)input.maxLength=max;
   if(type==='textarea')input.rows=key==='services'?5:4;
+  if(type==='select')input.setAttribute('aria-label',label);
   if(type==='select')for(const [value,name] of (key==='theme'?[['blue','Professional blue'],['green','Fresh green'],['charcoal','Modern charcoal']]:[['classic','Classic service business'],['services','Service-first'],['local','Local specialist']]))input.add(new Option(name,value));
   wrap.append(input);form.append(wrap);fields[key]=input;
  }
