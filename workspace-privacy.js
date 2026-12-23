@@ -5,7 +5,7 @@ const groups=[
  ['bookings','Bookings and contact history'],['signatures','Signature requests and signed documents'],
  ['team','Team and invitations'],['billing','Membership, payments and usage']
 ];
-const documents=['profile','preferences','drafts','customers','campaigns','performance','training','jobs','estimates','contracts','insights','content','chats'];
+const documents=['profile','preferences','drafts','customers','campaigns','performance','training','jobs','estimates','contracts','insights','content','chats','growth','website'];
 // A malformed 2xx response must never be reported as a successful privacy operation.
 const validPending=p=>p!==null&&typeof p==='object'&&!Array.isArray(p)&&
  typeof p.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(p.id)&&Number.isSafeInteger(p.requested_at)&&p.requested_at>=0;
