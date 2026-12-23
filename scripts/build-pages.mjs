@@ -37,6 +37,7 @@ export const publicFiles=Object.freeze([
  "growth-engine.js",
  "growth-preview.js",
  "growth-adapters.js",
+ "growth-snapshot.js",
  "website-builder-core.js",
  "website-builder.js",
  "customer-api.js",

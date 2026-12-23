@@ -1,5 +1,5 @@
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
-import {summarizeFinances} from './financial-summary.js';
+import {snapshotFromDocuments} from './growth-snapshot.js';
 import {emptyGrowth,validGrowthState,validMonth,previousMonth,customerSignals,localDay} from './growth-engine.js';
 import {emptyWebsite,validWebsiteDraft} from './website-builder-core.js';
 async function read(workspace,key){
@@ -23,13 +23,7 @@ function previewSnapshot(today){
 }
 async function cloudSnapshot(workspace,today){
  const [customers,financial,costs]=await Promise.all(['customers','drafts','performance'].map(k=>read(workspace,k)));
- const drafts=financial?.payload??{},performance=costs?.payload??{};
- summarizeFinances(drafts,performance);
- if(customers&&!Array.isArray(customers.payload?.records))throw Error('Invalid customer records');
- const months=[...(drafts.invoices||[]).filter(i=>i.status==='issued').flatMap(i=>(i.payments||[]).map(p=>new Date(p.recordedAt).toISOString().slice(0,7))),...(performance.expenses||[]).map(e=>e.date.slice(0,7))];
- const period=latest(months,today),previous=period?previousMonth(period):null,prior=months.includes(previous)?previous:null;
- const summary=period?summarizeFinances(drafts,performance,period):null;
- return {...customerSignals(customers?.payload.records||[],today),period,revenue:summary?.received??null,expenses:summary?.expenses??null,priorPeriod:prior,priorRevenue:prior?summarizeFinances(drafts,performance,prior).received:null};
+ return snapshotFromDocuments(customers,financial,costs,today);
 }
 export const previewGrowth=()=>({...localRecord('bcGrowthV1',emptyGrowth,validGrowthState),snapshot:async(today=localDay())=>previewSnapshot(today)});
 export const cloudGrowth=workspace=>({...cloudRecord(workspace,'growth',emptyGrowth,validGrowthState),snapshot:today=>cloudSnapshot(workspace,today)});
