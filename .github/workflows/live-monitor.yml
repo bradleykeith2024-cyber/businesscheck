@@ -40,7 +40,7 @@ jobs:
           const checks=[production,custom,www,staging].flatMap(origin=>{
             return [
               {origin,path:'/',status:200,title:'BusinessCheck AI'},
-              {origin,path:'/welcome',status:200,title:'BusinessCheck AI | Your small business command center'},
+              {origin,path:'/welcome',status:200,title:'BusinessCheck AI | Your business. Understood. Improved. Growing.'},
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
               {origin,path:'/membership-preview',status:200,title:'BusinessCheck AI | Planned memberships'},
               {origin,path:'/membership-management-preview',status:200,title:'Membership management | BusinessCheck AI'},
