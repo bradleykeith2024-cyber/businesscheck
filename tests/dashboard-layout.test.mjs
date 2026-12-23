@@ -8,3 +8,16 @@ test('static element ids are unique',()=>{const ids=[...html.matchAll(/\bid="([^
 test('all navigation targets exist',()=>{for(const m of html.matchAll(/onclick="showPage\('([^']+)',this\)"/g))assert.ok(html.includes('id="'+m[1]+'"'),m[1]);});
 test('dashboard preferences have all five panels',()=>{for(const key of ['overview','quick','finance','activity','social'])assert.equal(html.split('data-bc-dashboard="'+key+'"').length,2);});
 test('floating assistant is opt-in and uses original chat',()=>{assert.match(html,/<button type="button" id="bcFloatingAI" hidden>/);assert.match(html,/slot\.appendChild\(panel\)/);assert.match(html,/home\.appendChild\(panel\)/);assert.equal(html.split('id="question"').length,2);});
+test('command center keeps the preview disclosure and financial reporting context visible',()=>{
+ const home=html.slice(html.indexOf('<section id="home">'),html.indexOf('<section id="marketing"'));
+ assert.match(home,/id="bcOverviewHeading">Business overview/);
+ assert.match(home,/id="bcOverviewPeriod"/);
+ assert.match(home,/id="bcFinancePeriod"/);
+ assert.match(home,/Revenue minus expenses/);
+ assert.match(home,/aria-label="Estimate a Job"/);
+ assert.match(home,/aria-label="Ask AI Assistant"/);
+ assert.ok(html.indexOf('<div class="topbar">')<html.indexOf('<aside class="bc-preview-notice"'));
+ assert.ok(html.indexOf('<aside class="bc-preview-notice"')<html.indexOf('<section id="home">'));
+ assert.ok(html.indexOf('<div class="bc-launch-footer">')>html.indexOf('<section id="settings"'));
+ assert.ok(html.indexOf('Planned 14-Day Money-Back Guarantee')<html.indexOf('<div class="bc-dashboard-brand"'));
+});

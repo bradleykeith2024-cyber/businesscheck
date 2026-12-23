@@ -283,7 +283,106 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 .bc-search-results button{min-width:0;min-height:44px;text-align:left;white-space:normal;overflow-wrap:anywhere;background:#eaf5fc;color:#176b9e;border:1px solid #dce5ed;border-radius:8px;padding:10px 12px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
 .bc-search-results button:hover{background:#dceffc}
 @media screen and (min-width:901px){body.bc-nav-collapsed .sidebar .bc-tool-search{display:none}}
-</style></head>
+</style>
+<style>
+/* Command center: preserve the existing tools and preferences, improve hierarchy. */
+@media screen {
+ .main{padding-top:28px}
+ .topbar{margin-bottom:18px;gap:14px}
+ .topbar h1{font-size:26px;letter-spacing:-.45px}
+ .profile{border:1px solid #dce7ef;background:#fff;color:#496278;font-weight:600}
+ .bc-preview-notice{margin:0 0 24px;padding:14px 18px;background:#eef6fc;border-color:#d4e5f1;font-size:13px;border-radius:12px}
+ .bc-preview-notice strong{font-size:14px;color:#176b9e}
+ .bc-preview-notice p{margin:5px 0;line-height:1.5}
+ .bc-preview-notice a{margin-top:5px}
+ .bc-home-shell{display:grid;gap:26px;min-width:0}
+ #home .bc-home-intro{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start}
+ #home .welcome{margin:0;padding:22px 24px;min-width:0;background:linear-gradient(115deg,#e8f4fc,#eef8f2);border:1px solid #d6e8ef;border-radius:16px}
+ #home .welcome h2{font-size:clamp(23px,2.35vw,30px);line-height:1.2;letter-spacing:-.75px;margin:0 0 8px;overflow-wrap:anywhere}
+ #home .welcome p{font-size:14px;margin:6px 0;color:#435d73;line-height:1.55}
+ #home #obSummary{margin-top:10px;color:#50677a;font-size:13px}
+ #home #obStart{margin-top:14px;background:#fff;color:#176b9e;border:1px solid #c4dce9;font-size:13px;font-weight:650;min-height:44px}
+ #home #obStart:hover{background:#e8f3fa}
+ #home .bc-dashboard-search{margin:0;padding:19px 20px;border-radius:14px;background:#fff;border-color:#e0e7ef}
+ #home .bc-dashboard-search label{font-size:15px;font-weight:700;color:#253c51;margin-bottom:9px}
+ #home .bc-dashboard-search input{min-height:48px;font-size:14px}
+ #home .bc-search-help{margin:9px 0 0;color:#52677a;font-size:12px;line-height:1.5}
+ #home .bc-section-note{color:#52677a;font-size:13px;line-height:1.5;margin:5px 0 17px}
+ #home .bc-home-overview{background:none;border:none;box-shadow:none;padding:0;margin:0;min-width:0}
+ #home .bc-home-overview h2{font-size:19px;margin:0;line-height:1.35}
+ #home .overview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:16px}
+ #home .overview-grid .card{margin:0;background:#fff;border:1px solid #dce7ef;box-shadow:0 3px 12px #20324807;border-radius:14px;min-height:124px;padding:18px 19px;display:flex;flex-direction:column;justify-content:space-between;gap:8px;min-width:0;overflow-wrap:anywhere}
+ #home .overview-grid .card h3{font-size:13px;font-weight:650;color:#4d6479;line-height:1.4;margin:0}
+ #home .overview-grid .card .bc-metric-value{font-size:clamp(24px,2.6vw,32px);font-weight:760;letter-spacing:-.9px;line-height:1.2;margin:0;font-variant-numeric:tabular-nums}
+ #home #overviewRevenue,#home #overviewExpenses{color:#203248}
+ #home .overview-grid .card .bc-metric-explanation{color:#6a7e90;font-size:12px;margin:0;line-height:1.4}
+ #home .bc-home-panels{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(370px,100%),1fr));gap:22px;align-items:start;min-width:0}
+ #home .bc-home-panels>.panel{margin:0;padding:23px;border-color:#dce7ef;border-radius:15px;box-shadow:0 3px 12px #20324807;min-width:0}
+ #home .bc-home-panels>.panel h2{font-size:18px;line-height:1.35;margin:0}
+ #home .bc-panel-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 4px}
+ #home .bc-home-shortcut{background:none;border:0;color:#176b9e;font:650 12px system-ui;padding:7px 0;min-height:44px;cursor:pointer}
+ #home .quick-actions-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:12px}
+ #home .quick-actions-grid .action{display:flex;align-items:center;gap:11px;min-width:0;min-height:83px;padding:12px;background:#f1f7fc;color:#235773;border:1px solid #d9e8f2;border-radius:10px;font:inherit;text-align:left;white-space:normal;overflow-wrap:anywhere}
+ #home .quick-actions-grid .action:hover{background:#e3f0fa;border-color:#bcd9ed}
+ #home .quick-actions-grid .action img{width:36px;height:36px;object-fit:contain;flex:none;border-radius:6px}
+ #home .bc-action-copy{display:grid;gap:4px;min-width:0}
+ #home .bc-action-copy strong{font-size:13px;font-weight:700;line-height:1.35}
+ #home .bc-action-copy small{color:#536b7e;font-size:12px;font-weight:400;line-height:1.4}
+ #home .bc-financial-row{margin:0 0 21px}
+ #home .bc-financial-label{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin:0 0 8px;font-size:13px;color:#536b7e}
+ #home .bc-financial-label p{margin:0;font-size:15px;font-weight:750;color:#203248;text-align:right;overflow-wrap:anywhere;min-width:0;font-variant-numeric:tabular-nums}
+ #home .bc-financial-track{height:12px;background:#e7eef4;border-radius:12px;overflow:hidden}
+ #home .bc-financial-track>div{height:100%;border-radius:12px}
+ #home .bc-profit-margin{display:flex;align-items:center;justify-content:space-between;gap:15px;padding-top:16px;border-top:1px solid #e0e7ef}
+ #home .bc-profit-margin h3{font-size:13px;margin:0 0 4px;color:#496278}
+ #home .bc-profit-margin small{font-size:12px;color:#667b8d;line-height:1.4}
+ #home #profitMargin{font-size:26px;font-weight:750;margin:0;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+ #home #recentActivity{font-size:14px;color:#405970;line-height:1.6}
+ #home #scDashSummary{font-size:14px;font-weight:650;color:#405970;margin:13px 0 8px}
+ #home #scDashList{font-size:13px;line-height:1.55;color:#60758a}
+ #home .bc-social-action{margin-top:14px;font-size:13px;min-height:44px}
+ #home .bc-tool-library{margin:0;padding:19px 23px;border-radius:14px;box-shadow:0 2px 10px #20324807}
+ #home .bc-tool-library summary{font-size:16px;color:#203248;padding:5px 0}
+ #home .bc-tool-library .cards{grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr));gap:16px}
+ #home .bc-tool-library .card{padding:18px}
+ #home [hidden]{display:none!important}
+ #home button:focus-visible,#home summary:focus-visible,.topbar button:focus-visible{outline:3px solid #3198d2;outline-offset:3px}
+ .bc-launch-footer{margin-top:32px}
+ .bc-launch-footer .bc-guarantee-banner{margin:0 0 12px;padding:13px 16px}
+ .bc-launch-footer .bc-dashboard-brand{margin:8px 0!important;font-size:21px!important}
+ .bc-launch-footer .bc-dashboard-brand svg{width:28px;height:28px}
+ .bc-launch-footer .footer{text-align:center;margin-top:10px;font-size:11px}
+}
+@media screen and (min-width:901px){
+ .sidebar{width:260px;padding:24px 14px}
+ .sidebar .nav button{padding:11px 10px;min-height:48px;line-height:1.4}
+ .main{padding-left:32px;padding-right:32px}
+}
+@media screen and (max-width:900px){
+ .main{padding-top:18px}
+ .bc-preview-notice{margin-bottom:22px}
+ #home .bc-home-shell{gap:22px}
+ #home .bc-home-intro{grid-template-columns:minmax(0,1fr);gap:14px}
+ #home .welcome{padding:19px}
+ #home .overview-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+ #home .overview-grid .card{padding:15px;min-height:110px}
+ #home .overview-grid .card .bc-metric-value{font-size:clamp(21px,4.8vw,30px)}
+ #home .bc-home-panels{gap:17px}
+ #home .bc-home-panels>.panel{padding:19px}
+}
+@media screen and (max-width:480px){
+ .topbar h1{font-size:22px}
+ .bc-preview-notice{padding:12px 13px;font-size:12px}
+ #home .bc-home-panels>.panel{padding:16px}
+ #home .quick-actions-grid{grid-template-columns:1fr;gap:9px}
+ #home .quick-actions-grid .action{min-height:72px}
+ #home .bc-tool-library{padding:16px}
+ #home .overview-grid .card{padding:12px;min-height:105px}
+ #home .overview-grid .card .bc-metric-value{font-size:clamp(19px,5.4vw,24px)}
+ #home .bc-dashboard-search input{font-size:16px}
+}
+</style>
+</head>
 <body>
 <div class="layout">
 <aside class="sidebar" id="bcSidebar">
@@ -327,109 +426,119 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 </aside>
 <button type="button" id="bcMenuShade" aria-label="Close navigation" onclick="bcCloseMenu(true)"></button>
 <main class="main">
-  <aside class="bc-preview-notice" aria-label="Development preview"><strong>Development preview — fictional records only</strong><p>Preview records stay in this browser and are not synced to a customer account. Do not enter real customer details or other sensitive information. Public registration and paid checkout are not open.</p><p id="bcPreviewAIStatus" role="status">AI generation is unavailable unless an isolated prototype is explicitly enabled.</p><a href="/welcome.html">About BusinessCheck AI</a><a href="/account.html">Sign in to an invited workspace</a></aside>
-  <div class="bc-guarantee-banner" role="note"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><div><strong>Planned 14-Day Money-Back Guarantee</strong><span>Planned for initial paid subscriptions at launch. Eligibility and refund terms will apply.</span></div></div>
-  <div class="bc-dashboard-brand" style="display:flex;align-items:center;justify-content:center;gap:10px;margin:18px 0;color:#2563eb;font-size:clamp(22px,4vw,32px);font-weight:800;letter-spacing:-.7px;"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2563eb"/><path d="M10 20l7 7 13-14" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>BusinessCheck<span style="color:#16a34a"> AI</span></span></div>
   <div class="topbar">
     <div class="bc-page-heading"><button type="button" id="bcMenuToggle" aria-controls="bcSidebar" aria-expanded="false" onclick="bcToggleMenu()">☰ Menu</button><button type="button" id="bcDesktopNav" aria-controls="bcSidebar" aria-expanded="true">Hide sidebar</button><h1 id="pageTitle" tabindex="-1">Dashboard</h1></div>
     <div class="profile">Business owner</div>
   </div>
+  <aside class="bc-preview-notice" aria-label="Development preview"><strong>Development preview — fictional records only</strong><p>Preview records stay in this browser and are not synced to a customer account. Do not enter real customer details or other sensitive information. Public registration and paid checkout are not open.</p><p id="bcPreviewAIStatus" role="status">AI generation is unavailable unless an isolated prototype is explicitly enabled.</p><a href="/welcome.html">About BusinessCheck AI</a><a href="/account.html">Sign in to an invited workspace</a></aside>
 
-  <section id="home"><div class="welcome">
-      <h2 id="obWelcome">Welcome to BusinessCheck AI</h2><p id="obSummary"></p><button class="action" id="obStart" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Personalize your workspace</button>
-      <p>Your business support centre. Find tools, organize your work and take the next step towards growing your business.</p>
+  <section id="home">
+  <div class="bc-home-shell">
+    <div class="bc-home-intro">
+      <div class="welcome">
+        <h2 id="obWelcome">Welcome to BusinessCheck AI</h2>
+        <p>Review your business at a glance and open the tools you use every day.</p>
+        <p id="obSummary"></p>
+        <button class="action" id="obStart" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Personalize your workspace</button>
+      </div>
+      <div class="bc-tool-search bc-dashboard-search">
+        <label for="bcDashboardSearch">Search business tools</label>
+        <input type="search" id="bcDashboardSearch" placeholder="Try customers, quotes or insights" autocomplete="off" maxlength="100" aria-describedby="bcSearchHelp">
+        <p id="bcSearchHelp" class="bc-search-help">Find any enabled tool by its name or what it helps you do.</p>
+        <p id="bcDashboardSearchStatus" class="bc-search-status" role="status"></p>
+        <div id="bcDashboardSearchResults" class="bc-search-results" hidden></div>
+      </div>
     </div>
-<div class="bc-tool-search bc-dashboard-search">
-  <label for="bcDashboardSearch">Search business tools</label>
-  <input type="search" id="bcDashboardSearch" placeholder="Try customers, quotes or insights" autocomplete="off" maxlength="100">
-  <p id="bcDashboardSearchStatus" class="bc-search-status" role="status"></p>
-  <div id="bcDashboardSearchResults" class="bc-search-results" hidden></div>
-</div>
-<div class="panel" data-bc-dashboard="overview">
-  <h2><img src="bc-insights.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Business Overview</h2>
-  <div class="cards overview-grid">
-    <div class="card">
-      <h3>Total Customers</h3>
-      <p id="overviewCustomers">0</p>
+    <div class="panel bc-home-overview" data-bc-dashboard="overview" aria-labelledby="bcOverviewHeading">
+      <h2 id="bcOverviewHeading">Business overview</h2>
+      <p id="bcOverviewPeriod" class="bc-section-note">Financial figures use your latest saved reporting month.</p>
+      <p id="bcOverviewEmpty" class="bc-section-note" hidden>Enable Customer Manager or Business Insights in Settings to see your overview.</p>
+      <div class="cards overview-grid">
+        <div class="card">
+          <h3>Total customers</h3>
+          <p class="bc-metric-value" id="overviewCustomers">0</p>
+          <p class="bc-metric-explanation">Saved customer records</p>
+        </div>
+        <div class="card">
+          <h3>Monthly revenue</h3>
+          <p class="bc-metric-value" id="overviewRevenue">$0.00</p>
+          <p class="bc-metric-explanation">Recorded money earned</p>
+        </div>
+        <div class="card">
+          <h3>Monthly expenses</h3>
+          <p class="bc-metric-value" id="overviewExpenses">$0.00</p>
+          <p class="bc-metric-explanation">Recorded business costs</p>
+        </div>
+        <div class="card">
+          <h3>Estimated profit</h3>
+          <p class="bc-metric-value" id="overviewProfit">$0.00</p>
+          <p class="bc-metric-explanation">Revenue minus expenses</p>
+        </div>
+      </div>
     </div>
-    <div class="card">
-      <h3>Monthly Revenue</h3>
-      <p id="overviewRevenue">$0.00</p>
+    <div class="bc-home-panels">
+      <div class="panel" data-bc-dashboard="quick" aria-labelledby="bcQuickHeading">
+        <div class="bc-panel-heading"><h2 id="bcQuickHeading">Quick actions</h2><button class="bc-home-shortcut" type="button" onclick="showPage('planner')">Set Business Goal</button></div>
+        <p class="bc-section-note">Start an everyday business task.</p>
+        <div class="quick-actions-grid">
+          <button class="action" type="button" onclick="showPage('customerManager')" aria-label="Add Customer" aria-describedby="bcAddCustomerHelp">
+            <img src="bc-customer-manager.webp" alt="" width="36" height="36">
+            <span class="bc-action-copy"><strong>Add Customer</strong><small id="bcAddCustomerHelp">Save a customer and service details.</small></span>
+          </button>
+          <button class="action" type="button" onclick="showPage('quotes')" aria-label="Create Quote / Invoice" aria-describedby="bcQuoteHelp">
+            <img src="bc-quotes.webp" alt="" width="36" height="36">
+            <span class="bc-action-copy"><strong>Create Quote / Invoice</strong><small id="bcQuoteHelp">Prepare service estimates and invoices.</small></span>
+          </button>
+          <button class="action" type="button" onclick="showPage('jobIntelligence')" aria-label="Estimate a Job" aria-describedby="bcEstimateHelp">
+            <img src="bc-job-intelligence.webp" alt="" width="36" height="36">
+            <span class="bc-action-copy"><strong>Estimate a Job</strong><small id="bcEstimateHelp">Calculate materials, labor and costs.</small></span>
+          </button>
+          <button class="action" type="button" onclick="showPage('marketing')" aria-label="Create Marketing" aria-describedby="bcMarketingHelp">
+            <img src="bc-marketing.webp" alt="" width="36" height="36">
+            <span class="bc-action-copy"><strong>Create Marketing</strong><small id="bcMarketingHelp">Plan promotions and outreach.</small></span>
+          </button>
+          <button class="action" type="button" onclick="showPage('assistant')" aria-label="Ask AI Assistant" aria-describedby="bcAssistantHelp">
+            <img src="bc-assistant.webp" alt="" width="36" height="36">
+            <span class="bc-action-copy"><strong>Ask AI Assistant</strong><small id="bcAssistantHelp">Open the assistant and check AI availability.</small></span>
+          </button>
+          <button class="action" type="button" onclick="showPage('insights')" aria-label="Update Finances" aria-describedby="bcFinanceHelp">
+            <img src="bc-insights.webp" alt="" width="36" height="36">
+            <span class="bc-action-copy"><strong>Update Finances</strong><small id="bcFinanceHelp">Record revenue and expenses.</small></span>
+          </button>
+        </div>
+      </div>
+      <div class="panel" data-bc-dashboard="finance" aria-labelledby="bcFinanceHeading">
+        <h2 id="bcFinanceHeading">Financial performance</h2>
+        <p id="bcFinancePeriod" class="bc-section-note">Financial figures use your latest saved reporting month.</p>
+        <div class="bc-financial-row">
+          <div class="bc-financial-label"><span>Monthly revenue</span><p id="chartRevenue">$0.00</p></div>
+          <div class="bc-financial-track" aria-hidden="true"><div id="revenueBar" style="background:#3198d2;width:0%"></div></div>
+        </div>
+        <div class="bc-financial-row">
+          <div class="bc-financial-label"><span>Monthly expenses</span><p id="chartExpenses">$0.00</p></div>
+          <div class="bc-financial-track" aria-hidden="true"><div id="expensesBar" style="background:#98a9ba;width:0%"></div></div>
+        </div>
+        <div class="bc-financial-row">
+          <div class="bc-financial-label"><span>Estimated profit / loss</span><p id="chartProfit">$0.00</p></div>
+          <div class="bc-financial-track" aria-hidden="true"><div id="profitBar" style="background:#36ad79;width:0%"></div></div>
+        </div>
+        <div class="bc-profit-margin"><div><h3>Estimated profit margin</h3><small>Estimated profit as a percentage of revenue.</small></div><p id="profitMargin">N/A</p></div>
+        <p class="bc-section-note" style="margin:15px 0 0">Based on recorded figures only, not net profit or verified accounting records.</p>
+      </div>
     </div>
-    <div class="card">
-      <h3>Monthly Expenses</h3>
-      <p id="overviewExpenses">$0.00</p>
+    <div class="bc-home-panels">
+      <div class="panel" data-bc-dashboard="activity" aria-labelledby="bcActivityHeading">
+        <h2 id="bcActivityHeading">Recent activity</h2>
+        <p class="bc-section-note">Your latest saved business actions.</p>
+        <div id="recentActivity"><p>No recent activity yet.</p></div>
+      </div>
+      <div class="panel" data-bc-dashboard="social" aria-labelledby="bcSocialHeading">
+        <h2 id="bcSocialHeading">Social media reminders</h2>
+        <p class="bc-section-note">Your upcoming or overdue content plans. Posts are not published automatically.</p>
+        <p id="scDashSummary"></p><div id="scDashList"></div>
+        <button class="action bc-social-action" type="button" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button>
+      </div>
     </div>
-    <div class="card">
-  <h3>Estimated Profit</h3>
-  <p id="overviewProfit">$0.00</p>
-</div>
-  </div>
-  <p class="footer">Your figures will update from the information saved in BusinessCheck.</p>
-</div>
-    <div class="panel" data-bc-dashboard="quick">
-  <h2><img src="bc-dashboard.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Quick Actions</h2>
-  <div class="quick-actions-grid">
-
-    <button class="action" onclick="showPage('customerManager')">
-      <img src="bc-customer-manager.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Add Customer
-    </button>
-
-    <button class="action" onclick="showPage('quotes')">
-      <img src="bc-quotes.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Create Quote / Invoice
-    </button>
-
-    <button class="action" onclick="showPage('marketing')">
-      <img src="bc-marketing.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Create Marketing
-    </button>
-
-    <button class="action" onclick="showPage('assistant')">
-      <img src="bc-assistant.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Ask AI Assistant
-    </button>
-
-    <button class="action" onclick="showPage('planner')">
-      <img src="bc-planner.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Set Business Goal
-    </button>
-
-    <button class="action" onclick="showPage('insights')">
-      <img src="bc-insights.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Update Finances
-    </button>
-
-  </div>
-</div>
-<div class="panel" data-bc-dashboard="finance">
-  <h2><img src="bc-insights.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Financial Performance</h2>
-
-  <label>Monthly Revenue</label>
-  <p id="chartRevenue">$0.00</p>
-  <div style="background:#e6edf3;border-radius:8px;overflow:hidden;">
-    <div id="revenueBar" style="background:#3198d2;height:22px;width:0%;"></div>
-  </div>
-
-  <label>Monthly Expenses</label>
-  <p id="chartExpenses">$0.00</p>
-  <div style="background:#e6edf3;border-radius:8px;overflow:hidden;">
-    <div id="expensesBar" style="background:#e36b6b;height:22px;width:0%;"></div>
-  </div>
-
-  <label>Estimated Profit</label>
-  <p id="chartProfit">$0.00</p>
-  <div style="background:#e6edf3;border-radius:8px;overflow:hidden;">
-    <div id="profitBar" style="background:#36ad79;height:22px;width:0%;"></div>
-  </div>
-
-  <hr style="border:0;border-top:1px solid #e6edf3;margin:25px 0;">
-
-  <h3>Profit Margin</h3>
-  <p id="profitMargin" style="font-size:32px;font-weight:800;color:#36ad79;">0%</p>
-</div>
-    <div class="panel" data-bc-dashboard="activity">
-  <h2><img src="bc-dashboard.webp" alt="" width="36" height="36" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;"> Recent Activity</h2>
-  <div id="recentActivity">
-    <p>No recent activity yet.</p>
-  </div>
-  <p class="footer">Your latest business activities will appear here.</p>
-</div><div class="panel" data-bc-dashboard="social"><h2>Social media reminders</h2><p id="scDashSummary"></p><div id="scDashList"></div><button class="action" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button></div>
     <details class="bc-tool-library"><summary>Your business tools</summary>
     <div class="cards">
       
@@ -448,6 +557,7 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 
     </div>
   </details>
+  </div>
 </section>
 
 
@@ -744,7 +854,11 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
     </div>
   </section>
 
+  <div class="bc-launch-footer">
+  <div class="bc-guarantee-banner" role="note"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><div><strong>Planned 14-Day Money-Back Guarantee</strong><span>Planned for initial paid subscriptions at launch. Eligibility and refund terms will apply.</span></div></div>
+  <div class="bc-dashboard-brand" style="display:flex;align-items:center;justify-content:center;gap:10px;margin:18px 0;color:#2563eb;font-size:clamp(22px,4vw,32px);font-weight:800;letter-spacing:-.7px;"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2563eb"/><path d="M10 20l7 7 13-14" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>BusinessCheck<span style="color:#16a34a"> AI</span></span></div>
   <div class="footer">BusinessCheck AI · Your business. Your tools. Your growth.</div>
+  </div>
 </main>
 </div>
 
@@ -1869,17 +1983,32 @@ function updateBusinessOverview() {
   const revenue = Number(localStorage.getItem('bcRevenue') || 0);
   const expenses = Number(localStorage.getItem('bcExpenses') || 0);
 
-  document.getElementById('overviewCustomers').textContent = customers.length;
-  document.getElementById('overviewRevenue').textContent = '$' + revenue.toFixed(2);
-  document.getElementById('overviewExpenses').textContent = '$' + expenses.toFixed(2);
-  document.getElementById('overviewProfit').textContent = '$' + (revenue - expenses).toFixed(2);
+  // The dashboard mirrors the latest saved reporting totals, not necessarily the current calendar month.
+  let period='No monthly figures saved yet. Add them in Business Insights.';
+  if(localStorage.getItem('bcRevenue')!==null||localStorage.getItem('bcExpenses')!==null){
+    period='Saved monthly totals — reporting month not confirmed.';
+    try{
+      const records=insRecords(),key=Object.keys(records).sort().pop(),record=records[key];
+      if(/^\d{4}-(0[1-9]|1[0-2])$/.test(key||'')&&record?.month===key&&record.revenue/100===revenue&&record.expenses/100===expenses){
+        const date=new Date(key+'-01T00:00:00Z');
+        period='Latest saved reporting month: '+new Intl.DateTimeFormat('en-US',{month:'long',year:'numeric',timeZone:'UTC'}).format(date)+'.';
+      }
+    }catch{} 
+  }
+  for(const id of ['bcOverviewPeriod','bcFinancePeriod'])document.getElementById(id).textContent=period;
+  const money=value=>Number.isFinite(value)?value.toLocaleString('en-US',{style:'currency',currency:'USD'}):'Unavailable';
+  document.getElementById('overviewCustomers').textContent = customers.length.toLocaleString('en-US');
+  document.getElementById('overviewRevenue').textContent = money(revenue);
+  document.getElementById('overviewExpenses').textContent = money(expenses);
+  document.getElementById('overviewProfit').textContent = money(revenue-expenses);
  const profit = revenue - expenses;
+ document.getElementById('overviewProfit').style.color=profit<0?'#b42318':'#23855f';
 const margin = revenue > 0 ? (profit / revenue) * 100 : 0;
 const maximum = Math.max(revenue, expenses, Math.abs(profit), 1);
 
-document.getElementById('chartRevenue').textContent = '$' + revenue.toFixed(2);
-document.getElementById('chartExpenses').textContent = '$' + expenses.toFixed(2);
-document.getElementById('chartProfit').textContent = '$' + profit.toFixed(2);
+document.getElementById('chartRevenue').textContent = money(revenue);
+document.getElementById('chartExpenses').textContent = money(expenses);
+document.getElementById('chartProfit').textContent = money(profit);
 
 document.getElementById('revenueBar').style.width = (revenue / maximum * 100) + '%';
 document.getElementById('expensesBar').style.width = (expenses / maximum * 100) + '%';
@@ -2174,7 +2303,8 @@ displayRecentActivity();
 const wsTools={marketing:'Marketing Tools',customer:'Customer Replies',quotes:'Quotes & Invoices',planner:'Business Planner',customerManager:'Customer Manager',insights:'Business Insights',creator:'Business Creator',jobIntelligence:'Job Intelligence',social:'Social Media Manager',academy:'Training Academy'};
 function wsPresetValues(p){const presets={solo:['customer','quotes','customerManager','insights','marketing','jobIntelligence'],crew:['customer','quotes','customerManager','insights','marketing','jobIntelligence','academy','social'],online:['marketing','customer','quotes','planner','customerManager','insights','social'],startup:['creator','planner','marketing','quotes','customerManager']};const selected=Object.prototype.hasOwnProperty.call(presets,p)?presets[p]:Object.keys(wsTools);return Object.fromEntries(Object.keys(wsTools).map(k=>[k,selected.includes(k)]));}function wsPresetApply(){if(confirm('Replace current tool visibility preferences? No business records will be deleted.'))wsSave(wsPresetValues(slEl('wsPreset').value));}function wsNormalize(raw){return Object.fromEntries(Object.keys(wsTools).map(k=>[k,raw?.[k]!==false]));}
 let wsPrefs=wsNormalize(null);
-function wsApply(){for(const b of document.querySelectorAll('.nav button,#home button')){const k=Object.keys(wsTools).find(k=>(b.getAttribute('onclick')||'').includes("'"+k+"'"));if(k){const target=b.closest('#home .card')||b;target.style.display=wsPrefs[k]?'':'none';}}for(const [id,key] of [['scDashSummary','social'],['chartRevenue','insights']]){const p=document.getElementById(id)?.closest('.panel');if(p)p.style.display=wsPrefs[key]?'':'none';}for(const [id,key] of [['overviewCustomers','customerManager'],['overviewRevenue','insights'],['overviewExpenses','insights'],['overviewProfit','insights']]){const p=document.getElementById(id)?.closest('.card');if(p)p.style.display=wsPrefs[key]?'':'none';}}
+function bcSyncDashboardPanelGroups(){for(const group of document.querySelectorAll('#home .bc-home-panels'))group.hidden=[...group.children].every(panel=>panel.hidden||panel.style.display==='none');}
+function wsApply(){for(const b of document.querySelectorAll('.nav button,#home button')){const k=Object.keys(wsTools).find(k=>(b.getAttribute('onclick')||'').includes("'"+k+"'"));if(k){const target=b.closest('#home .card')||b;target.style.display=wsPrefs[k]?'':'none';}}for(const [id,key] of [['scDashSummary','social'],['chartRevenue','insights']]){const p=document.getElementById(id)?.closest('.panel');if(p)p.style.display=wsPrefs[key]?'':'none';}for(const [id,key] of [['overviewCustomers','customerManager'],['overviewRevenue','insights'],['overviewExpenses','insights'],['overviewProfit','insights']]){const p=document.getElementById(id)?.closest('.card');if(p)p.style.display=wsPrefs[key]?'':'none';}document.getElementById('bcOverviewPeriod').hidden=!wsPrefs.insights;document.getElementById('bcOverviewEmpty').hidden=wsPrefs.customerManager||wsPrefs.insights;bcSyncDashboardPanelGroups();}
 function wsSave(next){try{localStorage.setItem('bcWorkspaceV1',JSON.stringify(next));wsPrefs=next;wsApply();bcRefreshToolSearch();wsRender();slEl('wsStatus').textContent='Workspace preferences saved.';}catch{slEl('wsStatus').textContent='Unable to save preferences.';wsRender();}}
 function wsAll(value){wsSave(Object.fromEntries(Object.keys(wsTools).map(k=>[k,value])));}
 function wsRender(){const root=slEl('wsChoices');root.replaceChildren();for(const [k,label] of Object.entries(wsTools)){const l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.style.width='auto';c.checked=wsPrefs[k];c.onchange=()=>wsSave({...wsPrefs,[k]:c.checked});l.append(c,document.createTextNode(' '+label));root.appendChild(l);}}
@@ -2194,6 +2324,6 @@ bcInitChats();wsInit();obInit();draftInit();bcInitToolSearch();
 (()=>{const toggle=document.getElementById('bcDesktopNav');let collapsed=false;try{collapsed=localStorage.getItem('bcNavCollapsed')==='true';}catch{}for(const button of document.querySelectorAll('#bcSidebar .nav button')){const label=button.textContent.trim();button.setAttribute('aria-label',label);button.title=label;}function apply(){document.body.classList.toggle('bc-nav-collapsed',collapsed);toggle.textContent=collapsed?'Show sidebar':'Hide sidebar';toggle.setAttribute('aria-expanded',String(!collapsed));}toggle.addEventListener('click',()=>{collapsed=!collapsed;bcResetToolSearch();apply();try{localStorage.setItem('bcNavCollapsed',String(collapsed));}catch{}});apply();})();
 </script>
 <script>
-(()=>{const groups=[["overview","Business overview"],["quick","Quick actions"],["finance","Financial performance"],["activity","Recent activity"],["social","Social media reminders"]];const root=document.getElementById('bcDashboardChoices'),status=document.getElementById('bcDashboardStatus');let prefs={};try{prefs=JSON.parse(localStorage.getItem('bcDashboardPrefsV1')||'{}')||{};}catch{}function apply(){for(const [key] of groups){const panel=document.querySelector('[data-bc-dashboard="'+key+'"]');if(panel)panel.hidden=prefs[key]===false;}}function save(){apply();try{localStorage.setItem('bcDashboardPrefsV1',JSON.stringify(prefs));status.textContent='Dashboard preferences saved on this device.';}catch{status.textContent='Preferences apply until reload.';}}function render(){root.replaceChildren();for(const [key,name] of groups){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.style.width='auto';check.checked=prefs[key]!==false;check.onchange=()=>{prefs[key]=check.checked;save();};label.append(check,document.createTextNode(' '+name));root.appendChild(label);}}document.getElementById('bcDashboardReset').onclick=()=>{prefs={};render();save();};render();apply();})();
+(()=>{const groups=[["overview","Business overview"],["quick","Quick actions"],["finance","Financial performance"],["activity","Recent activity"],["social","Social media reminders"]];const root=document.getElementById('bcDashboardChoices'),status=document.getElementById('bcDashboardStatus');let prefs={};try{prefs=JSON.parse(localStorage.getItem('bcDashboardPrefsV1')||'{}')||{};}catch{}function apply(){for(const [key] of groups){const panel=document.querySelector('[data-bc-dashboard="'+key+'"]');if(panel)panel.hidden=prefs[key]===false;}bcSyncDashboardPanelGroups();}function save(){apply();try{localStorage.setItem('bcDashboardPrefsV1',JSON.stringify(prefs));status.textContent='Dashboard preferences saved on this device.';}catch{status.textContent='Preferences apply until reload.';}}function render(){root.replaceChildren();for(const [key,name] of groups){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.style.width='auto';check.checked=prefs[key]!==false;check.onchange=()=>{prefs[key]=check.checked;save();};label.append(check,document.createTextNode(' '+name));root.appendChild(label);}}document.getElementById('bcDashboardReset').onclick=()=>{prefs={};render();save();};render();apply();})();
 </script></body>
 </html>
