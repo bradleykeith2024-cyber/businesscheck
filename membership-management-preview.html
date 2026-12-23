@@ -2,8 +2,9 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Membership management | BusinessCheck AI</title>
 <style>
 *{box-sizing:border-box}body{font:16px/1.5 system-ui,sans-serif;background:#f4f7fb;color:#17334b;margin:0}main{max-width:960px;margin:auto;padding:clamp(16px,4vw,40px)}header{margin:24px 0}h1{font-size:clamp(26px,4vw,36px);margin-bottom:4px}h2{font-size:20px;margin-top:0}p{margin:8px 0}section{background:#fff;border:1px solid #dce6ef;border-radius:14px;padding:22px;margin:16px 0}a{color:#1766a0}label{font-weight:600}select,button{font:inherit;padding:9px 12px;border:1px solid #bbcbd9;border-radius:8px;background:#fff;color:inherit}select{max-width:100%;min-width:0}button{min-height:44px;max-width:100%;white-space:normal}section{overflow-wrap:anywhere}button:disabled{opacity:.55}button:not(:disabled){cursor:pointer}.line{display:flex;gap:12px;align-items:center;flex-wrap:wrap}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:18px}dt{color:#536779;font-size:14px}dd{margin:4px 0 0;font-weight:650;overflow-wrap:anywhere}.muted{color:#536779}.good{color:#16734e}.notice{padding:12px 16px;border-left:3px solid #64748b;background:#eaf0f6;border-radius:6px}[hidden]{display:none!important}progress{width:100%;accent-color:#16845d;height:12px}a:focus-visible,button:focus-visible,select:focus-visible{outline:3px solid #257fc5;outline-offset:2px}
+ .membership-help{overflow-wrap:anywhere;margin:16px 0;color:#536779}
 </style></head><body><main>
-<a href="index.html">← Return to BusinessCheck</a>
+<a href="/account.html">← Return to customer workspace</a>
 <header><h1>Membership management</h1><p class="muted">Review your business membership, monthly usage and billing access.</p></header>
 <section><div class="line"><label for="workspace">Business</label><select id="workspace" disabled><option>Loading businesses…</option></select><button id="refresh" type="button" disabled>Refresh</button></div><p id="status" role="status" aria-live="polite">Connecting to your account…</p></section>
 <div id="details" hidden>
@@ -12,4 +13,4 @@
 <section><h2>Billing and subscription</h2><p>Payment methods, invoices and cancellations will be managed through a secure billing portal once connected.</p><div class="line"><button disabled>Manage subscription</button><button disabled>View invoices</button></div><p class="muted">Payment processing is not available yet.</p></section>
 <section><h2>Optional support</h2><p>Tips are completely optional and never affect your plan, AI allowance or service priority.</p><button disabled>Leave a one-time tip</button><p class="muted">Tipping is not available yet.</p></section>
 </div><noscript>JavaScript is required to retrieve your verified membership information.</noscript>
-</main><script type="module" src="membership-management.js"></script></body></html>
+<p class="membership-help">Need account or membership help? Contact <a href="mailto:support@businesscheckai.com">support@businesscheckai.com</a>. Do not send passwords or payment details by email.</p></main><script type="module" src="membership-management.js"></script></body></html>
