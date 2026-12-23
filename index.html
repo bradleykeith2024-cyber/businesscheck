@@ -348,9 +348,6 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
  #home [hidden]{display:none!important}
  #home button:focus-visible,#home summary:focus-visible,.topbar button:focus-visible{outline:3px solid #3198d2;outline-offset:3px}
  .bc-launch-footer{margin-top:32px}
- .bc-launch-footer .bc-guarantee-banner{margin:0 0 12px;padding:13px 16px}
- .bc-launch-footer .bc-dashboard-brand{margin:8px 0!important;font-size:21px!important}
- .bc-launch-footer .bc-dashboard-brand svg{width:28px;height:28px}
  .bc-launch-footer .footer{text-align:center;margin-top:10px;font-size:11px}
 }
 @media screen and (min-width:901px){
@@ -426,11 +423,13 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 </aside>
 <button type="button" id="bcMenuShade" aria-label="Close navigation" onclick="bcCloseMenu(true)"></button>
 <main class="main">
+  <aside class="bc-preview-notice" aria-label="Development preview"><strong>Development preview — fictional records only</strong><p>Preview records stay in this browser and are not synced to a customer account. Do not enter real customer details or other sensitive information. Public registration and paid checkout are not open.</p><p id="bcPreviewAIStatus" role="status">AI generation is unavailable unless an isolated prototype is explicitly enabled.</p><a href="/welcome.html">About BusinessCheck AI</a><a href="/account.html">Sign in to an invited workspace</a></aside>
+  <div class="bc-guarantee-banner" role="note"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><div><strong>Planned 14-Day Money-Back Guarantee</strong><span>Planned for initial paid subscriptions at launch. Eligibility and refund terms will apply.</span></div></div>
+  <div class="bc-dashboard-brand" style="display:flex;align-items:center;justify-content:center;gap:10px;margin:18px 0;color:#2563eb;font-size:clamp(22px,4vw,32px);font-weight:800;letter-spacing:-.7px;"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2563eb"/><path d="M10 20l7 7 13-14" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>BusinessCheck<span style="color:#16a34a"> AI</span></span></div>
   <div class="topbar">
     <div class="bc-page-heading"><button type="button" id="bcMenuToggle" aria-controls="bcSidebar" aria-expanded="false" onclick="bcToggleMenu()">☰ Menu</button><button type="button" id="bcDesktopNav" aria-controls="bcSidebar" aria-expanded="true">Hide sidebar</button><h1 id="pageTitle" tabindex="-1">Dashboard</h1></div>
     <div class="profile">Business owner</div>
   </div>
-  <aside class="bc-preview-notice" aria-label="Development preview"><strong>Development preview — fictional records only</strong><p>Preview records stay in this browser and are not synced to a customer account. Do not enter real customer details or other sensitive information. Public registration and paid checkout are not open.</p><p id="bcPreviewAIStatus" role="status">AI generation is unavailable unless an isolated prototype is explicitly enabled.</p><a href="/welcome.html">About BusinessCheck AI</a><a href="/account.html">Sign in to an invited workspace</a></aside>
 
   <section id="home">
   <div class="bc-home-shell">
@@ -854,11 +853,7 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
     </div>
   </section>
 
-  <div class="bc-launch-footer">
-  <div class="bc-guarantee-banner" role="note"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11Z"/><path d="m9 12 2 2 4-4"/></svg><div><strong>Planned 14-Day Money-Back Guarantee</strong><span>Planned for initial paid subscriptions at launch. Eligibility and refund terms will apply.</span></div></div>
-  <div class="bc-dashboard-brand" style="display:flex;align-items:center;justify-content:center;gap:10px;margin:18px 0;color:#2563eb;font-size:clamp(22px,4vw,32px);font-weight:800;letter-spacing:-.7px;"><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2563eb"/><path d="M10 20l7 7 13-14" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>BusinessCheck<span style="color:#16a34a"> AI</span></span></div>
-  <div class="footer">BusinessCheck AI · Your business. Your tools. Your growth.</div>
-  </div>
+  <div class="bc-launch-footer"><div class="footer">BusinessCheck AI · Your business. Your tools. Your growth.</div></div>
 </main>
 </div>
 
