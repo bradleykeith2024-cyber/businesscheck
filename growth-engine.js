@@ -1,0 +1,101 @@
+// Deterministic business-growth foundation. No network, AI calls, or external actions.
+export const growthActions=Object.freeze({
+ finances:['Record your monthly finances',7,'Measure: save a reporting month with revenue and expenses.'],
+ cash:['Review recorded costs and pricing',7,'Measure: identify the three largest controllable costs and review one service price.'],
+ trend:['Review revenue momentum',14,'Measure: compare two completed months and identify one change to test.'],
+ followup:['Review customer follow-ups',3,'Measure: review due records and decide which customers to contact. No messages are sent.'],
+ followupdates:['Schedule customer follow-ups',7,'Measure: add appropriate follow-up dates to customer records.'],
+ competitors:['Research three competitors',14,'Measure: collect three dated, public observations; do not guess prices or reviews.'],
+ offer:['Refine a service offer',30,'Measure: choose one verified differentiator and draft an offer for review.'],
+ goal:['Set a measurable revenue goal',14,'Measure: save a monthly revenue target and target date.'],
+ growth:['Plan the next revenue milestone',60,'Measure: break the gap into weekly targets, then review progress.'],
+ website:['Review your website conversion path',30,'Measure: confirm services, service area, contact buttons, and a clear next action.'],
+ review:['Review results and adjust the roadmap',90,'Measure: review recorded results and complete or revise the next tasks.']
+});
+const own=(o,k)=>Object.hasOwn(o,k);
+const obj=o=>!!o&&typeof o==='object'&&!Array.isArray(o);
+const text=(v,max,min=0)=>typeof v==='string'&&v.length>=min&&v.length<=max;
+const safeInt=v=>Number.isSafeInteger(v)&&v>=0;
+const cents=v=>safeInt(v)&&v<=100000000000;
+export const validDay=v=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().slice(0,10)===v;
+export const validMonth=v=>typeof v==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+const time=v=>typeof v==='string'&&v.length<=35&&Number.isFinite(Date.parse(v));
+const id=v=>text(v,96,1)&&/^[a-zA-Z0-9_-]+$/.test(v);
+const exact=(o,ks)=>obj(o)&&Object.keys(o).length===ks.length&&ks.every(k=>own(o,k));
+export const emptyGrowth=()=>({version:1,autopilot:false,goal:null,competitors:[],tasks:[]});
+export function validGrowthState(s){
+ return exact(s,['version','autopilot','goal','competitors','tasks'])&&s.version===1&&typeof s.autopilot==='boolean'&&
+ (s.goal===null||(exact(s.goal,['revenueCents','date'])&&cents(s.goal.revenueCents)&&s.goal.revenueCents>0&&validDay(s.goal.date)))&&
+ Array.isArray(s.competitors)&&s.competitors.length<=12&&new Set(s.competitors.map(x=>x?.id)).size===s.competitors.length&&
+ s.competitors.every(c=>exact(c,['id','name','source','service','price','strength','opportunity','date'])&&id(c.id)&&text(c.name,120,1)&&text(c.source,500)&&text(c.service,180)&&text(c.price,120)&&text(c.strength,300)&&text(c.opportunity,300)&&validDay(c.date)&&(!c.source||validPublicUrl(c.source)))&&
+ Array.isArray(s.tasks)&&s.tasks.length<=150&&new Set(s.tasks.map(t=>t?.id)).size===s.tasks.length&&
+ s.tasks.every(t=>exact(t,['id','action','reason','approvedAt','dueDate','completedAt'])&&id(t.id)&&own(growthActions,t.action)&&text(t.reason,500,1)&&time(t.approvedAt)&&validDay(t.dueDate)&&(t.completedAt===null||time(t.completedAt)));
+}
+export function validPublicUrl(raw){
+ try{const u=new URL(raw);return (u.protocol==='https:'||u.protocol==='http:')&&!u.username&&!u.password&&u.hostname.length>0;}catch{return false;}
+}
+export function localDay(now=new Date()){return [now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');}
+function addDays(date,days){if(!validDay(date))throw Error('Invalid date');const d=new Date(date+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+days);return d.toISOString().slice(0,10);}
+export function previousMonth(month){
+ if(!validMonth(month))return null;
+ const d=new Date(month+'-01T12:00:00Z');d.setUTCMonth(d.getUTCMonth()-1);return d.toISOString().slice(0,7);
+}
+export function customerSignals(records,today){
+ if(!Array.isArray(records)||!validDay(today))return {customerCount:null,tracked:null,due:null};
+ const tracked=records.map(r=>r?.followUp??r?.follow??'').filter(validDay);
+ return {customerCount:records.length,tracked:tracked.length,due:tracked.filter(d=>d<=today).length};
+}
+const clamp=(v,min=0,max=100)=>Math.max(min,Math.min(max,v));
+export function evaluateGrowth(snapshot,state,today){
+ if(!validGrowthState(state)||!validDay(today))throw Error('Invalid growth data.');
+ const p=snapshot||{},knownFinance=validMonth(p.period)&&p.period<=today.slice(0,7)&&cents(p.revenue)&&cents(p.expenses)&&(p.revenue>0||p.expenses>0),knownTrend=knownFinance&&p.period<today.slice(0,7)&&cents(p.priorRevenue)&&p.priorRevenue>0&&p.priorPeriod===previousMonth(p.period);
+ const cash=knownFinance?(p.revenue===0?0:clamp(50+250*(p.revenue-p.expenses)/p.revenue)):null;
+ const trend=knownTrend?clamp(50+250*(p.revenue-p.priorRevenue)/p.priorRevenue):null;
+ const hasFollowup=safeInt(p.tracked)&&p.tracked>0&&safeInt(p.due)&&p.due<=p.tracked;
+ const follow=hasFollowup?100*(1-p.due/p.tracked):null;
+ const plans=(state.goal?50:0)+(state.competitors.length>=3?50:Math.min(state.competitors.length,3)*50/3);
+ const money=v=>'$'+(v/100).toLocaleString('en-US',{maximumFractionDigits:2,minimumFractionDigits:2});
+ const margin=knownFinance&&p.revenue>0?100*(p.revenue-p.expenses)/p.revenue:null;
+ const growth=knownTrend?100*(p.revenue-p.priorRevenue)/p.priorRevenue:null;
+ const dimensions=[
+  {key:'cash',name:'Recorded financial position',weight:40,score:cash,detail:knownFinance?(margin===null?'Recorded costs without revenue':margin.toFixed(1)+'% recorded margin')+' · '+p.period:'No usable recorded financial month',method:'Break-even scores 50; +20% recorded margin scores 100; −20% scores 0. A cost-only month scores 0.'},
+  {key:'trend',name:'Revenue momentum',weight:20,score:trend,detail:knownTrend?(growth>=0?'+':'')+growth.toFixed(1)+'% vs '+p.priorPeriod:'Two consecutive completed reporting months are needed',method:'Flat revenue scores 50; growth of 20% scores 100; a decline of 20% scores 0.'},
+  {key:'follow',name:'Customer follow-up',weight:25,score:follow,detail:hasFollowup?p.due+' of '+p.tracked+' tracked follow-ups due':p.customerCount===null?'Customer data unavailable':'No recorded follow-up dates',method:'Percentage of dated follow-ups not yet due. Undated customers are excluded.'},
+  {key:'plan',name:'Growth planning',weight:15,score:plans,detail:(state.goal?'Revenue goal saved':'No goal saved')+' · '+state.competitors.length+' competitor observations',method:'Half credit for a saved revenue target; up to half credit for three competitor observations.'}
+ ];
+ const coverage=dimensions.reduce((sum,d)=>sum+(d.score===null?0:d.weight),0);
+ const score=knownFinance&&coverage>=60?Math.round(dimensions.reduce((sum,d)=>sum+(d.score===null?0:d.score*d.weight),0)/coverage):null;
+ const actions=[];
+ const recommend=(action,reason)=>{if(!state.tasks.some(t=>t.action===action&&t.completedAt===null))actions.push({action,title:growthActions[action][0],reason,days:growthActions[action][1],measure:growthActions[action][2],dueDate:addDays(today,growthActions[action][1])});};
+ if(!knownFinance)recommend('finances','There is not enough recorded financial information to calculate a meaningful health score.');
+ else{
+  if(margin===null||margin<=5)recommend('cash','Recorded revenue minus recorded costs is '+money(p.revenue-p.expenses)+'. Review the underlying records before changing prices.');
+  if(knownTrend&&growth<0)recommend('trend','Recorded revenue fell '+Math.abs(growth).toFixed(1)+'% compared with '+p.priorPeriod+'. Timing and seasonality may contribute.');
+ }
+ if(safeInt(p.due)&&p.due>0)recommend('followup',p.due+' recorded customer follow-up'+(p.due===1?' is':'s are')+' due. Review each before contacting anyone.');
+ else if(safeInt(p.customerCount)&&p.customerCount>0&&p.tracked===0)recommend('followupdates','Customer records exist, but no valid follow-up dates are recorded.');
+ if(state.competitors.length<3)recommend('competitors','You have '+state.competitors.length+' of three suggested competitor observations.');
+ else recommend('offer','Three or more competitor observations are available. Check their accuracy and choose a real differentiator.');
+ if(!state.goal)recommend('goal','A measurable target helps turn opportunities into a roadmap.');
+ else if(knownFinance&&state.goal.revenueCents>p.revenue)recommend('growth','The gap from '+p.period+' recorded revenue to your monthly target is '+money(state.goal.revenueCents-p.revenue)+'. This is a target, not a forecast.');
+ recommend('website','Check that your website explains what you offer, where you serve, and how customers can reach you.');
+ recommend('review','Review completed work and actual business results before choosing the next actions.');
+ return {score,coverage,dimensions,actions,period:knownFinance?p.period:null,customerCount:safeInt(p.customerCount)?p.customerCount:null,goalGap:state.goal&&knownFinance?Math.max(0,state.goal.revenueCents-p.revenue):null};
+}
+export function approveGrowthAction(state,recommendation,now=new Date(),today=localDay(now)){
+ if(!validGrowthState(state)||!recommendation||!own(growthActions,recommendation.action)||!text(recommendation.reason,500,1)||state.tasks.length>=150||state.tasks.some(t=>t.action===recommendation.action&&t.completedAt===null))throw Error('Action is unavailable or already pending.');
+ const action=recommendation.action;
+ const task={id:action+'_'+now.getTime(),action,reason:recommendation.reason,approvedAt:now.toISOString(),dueDate:addDays(today,growthActions[action][1]),completedAt:null};
+ if(state.tasks.some(t=>t.id===task.id))throw Error('Action already recorded.');
+ return {...state,tasks:[...state.tasks,task]};
+}
+export function completeGrowthTask(state,id,done,now=new Date()){
+ if(!validGrowthState(state)||!state.tasks.some(t=>t.id===id)||typeof done!=='boolean')throw Error('Unknown task.');
+ const task=state.tasks.find(t=>t.id===id);
+ if(!done&&state.tasks.some(t=>t.id!==id&&t.action===task.action&&t.completedAt===null))throw Error('Another task for this action is already pending.');
+ return {...state,tasks:state.tasks.map(t=>t.id===id?{...t,completedAt:done?now.toISOString():null}:t)};
+}
+export function growthAiPrompt(result,state){
+ const dims=result.dimensions.map(d=>d.name+': '+d.detail).join('; ');
+ return 'Review these aggregate BusinessCheck planning signals as advisory only. Health score: '+(result.score===null?'insufficient data':result.score+'/100')+'; evidence coverage '+result.coverage+'%. '+dims+'. Owner target: '+(state.goal?'$'+(state.goal.revenueCents/100).toFixed(2)+' monthly by '+state.goal.date:'not set')+'. Suggested actions: '+result.actions.map(a=>a.title).join('; ')+'. Explain uncertainties and propose a prioritized 30/60/90-day plan with measurable steps. Do not invent competitors, promise results, contact anyone, or perform actions.';
+}
