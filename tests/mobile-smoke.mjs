@@ -161,6 +161,14 @@ try{
    assert.equal(await page.locator('#overviewProfit').textContent(),'$0.00');
    assert.match(await page.locator('#bcGuideProgress').textContent(),/0 of 3/);
    assert.match(await page.locator('#bcGuideNext').textContent(),/Set up your business profile/);
+   const guide=page.locator('#bcGuideDetails');
+   assert.equal(await guide.evaluate(el=>el.open),false,'checklist should be compact on first view');
+   assert.ok(await page.locator('#bcGuideNext').isVisible(),'recommendation visible before expanding');
+   const overviewBox=await page.locator('.bc-home-overview').boundingBox(),guideBox=await page.locator('.bc-start-guide').boundingBox();
+   assert.ok(overviewBox.y+overviewBox.height<=guideBox.y,'business overview precedes checklist');
+   assert.ok(guideBox.height<=150,'compact guide leaves room for dashboard');
+   await guide.locator('summary').click();assert.ok(await page.getByRole('button',{name:'Try Customer Manager',exact:true}).isVisible());
+   await guide.locator('summary').click();assert.equal(await guide.evaluate(el=>el.open),false);
    assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');
    const brand=page.locator('.bc-dashboard-brand'),guarantee=page.locator('.bc-guarantee-banner'),header=page.locator('.topbar');
    assert.ok(await brand.isVisible()&&await guarantee.isVisible(),'original branding and planned guarantee visible');
@@ -225,6 +233,17 @@ try{
    await page.getByText('Sign in to BusinessCheck to view your membership.').waitFor();
    assert.equal(await page.locator('#details').isVisible(),false);
    await fit(page,'Keyboard membership '+label);
+   assert.equal(await page.getByRole('link',{name:'← Return to customer workspace',exact:true}).getAttribute('href'),'/account.html');
+   assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');
+   await page.goto(origin+'/membership-preview.html');
+   await page.getByRole('heading',{name:'Build your business. Not your credit balance.'}).waitFor();
+   assert.equal(await page.getByRole('link',{name:'Return to BusinessCheck AI',exact:true}).getAttribute('href'),'/welcome.html');
+   assert.equal(await page.getByRole('link',{name:'Customer sign-in',exact:true}).getAttribute('href'),'/account.html');
+   assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');
+   await fit(page,'Keyboard planned memberships '+label);
+   await page.goto(origin+'/pilot-feedback.html');
+   assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');
+   await fit(page,'Keyboard pilot feedback '+label);
    console.log('PASS: keyboard navigation and reflow '+label+' — welcome, sign-in and gated membership.');
   }finally{await context.close();}
  }
