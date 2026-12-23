@@ -362,7 +362,7 @@ try{
      if(method==='GET')ok({jobs:jobs.filter(job=>job.scheduled_date.startsWith(url.searchParams.get('month')+'-'))});
      else if(method==='POST'){
       const data=req.postDataJSON();assert.ok(!data.assigned_account_id);
-      const job={...data,id:'job-fixture',status:'scheduled',revision:1};jobs.push(job);mutations.push('job');ok(job);
+      const job={...data,id:'job-fixture-'+(jobs.length+1),status:'scheduled',revision:1};jobs.push(job);mutations.push('job');ok(job);
      }
     }
     // Any unrecognized write is a failure, not a real request.
@@ -461,9 +461,35 @@ try{
    await page.getByLabel('Job location',{exact:true}).fill('Fictional site');
    await page.getByRole('button',{name:'Schedule job',exact:true}).click();
    await page.getByRole('heading',{name:'Mobile fictional job',exact:true}).waitFor();
-   await page.getByRole('button',{name:date+', 1 jobs',exact:true}).click();
-   await page.getByText('1 job(s) shown.',{exact:true}).waitFor();
-   await fit(page,'Authenticated calendar '+label);
+   const secondDate=month+'-21';
+   await page.getByLabel('Job title',{exact:true}).fill('Fictional exterior repair');
+   await page.getByLabel('Scheduled date',{exact:true}).fill(secondDate);
+   await page.getByLabel('Job location',{exact:true}).fill('Sample west site');
+   await page.getByRole('button',{name:'Schedule job',exact:true}).click();
+   const firstJob=page.getByRole('heading',{name:'Mobile fictional job',exact:true}),secondJob=page.getByRole('heading',{name:'Fictional exterior repair',exact:true});
+   await secondJob.waitFor();
+   await page.getByText('2 job(s) shown.',{exact:true}).waitFor();
+   const jobSearch=page.getByRole('searchbox',{name:'Search jobs',exact:true}),statusFilter=page.getByLabel('Filter jobs by status',{exact:true});
+   const dayButton=page.getByRole('button',{name:date+', 1 jobs',exact:true});
+   await jobSearch.fill('  EXTERIOR   west  ');
+   await secondJob.waitFor();
+   assert.equal(await firstJob.isVisible(),false);
+   await dayButton.waitFor(); // calendar counts remain the unfiltered schedule
+   await dayButton.click();
+   await page.getByText('No jobs match your search or status filter.',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'Clear job filters',exact:true}).click();
+   await firstJob.waitFor();
+   assert.equal(await secondJob.isVisible(),false); // clear search does not clear the selected day
+   await page.getByRole('button',{name:'Show entire month',exact:true}).click();
+   await secondJob.waitFor();
+   await statusFilter.selectOption('completed');
+   await page.getByText('No jobs match your search or status filter.',{exact:true}).waitFor();
+   assert.equal(await firstJob.isVisible(),false);
+   await statusFilter.selectOption('scheduled');
+   await page.getByText('2 job(s) shown.',{exact:true}).waitFor();
+   await page.getByRole('button',{name:'Clear job filters',exact:true}).click();
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job','job']);
+   await fit(page,'Authenticated calendar and job filters '+label);
    await page.reload();
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
@@ -477,6 +503,8 @@ try{
    await page.getByText(/^INV-[A-Z0-9-]+ · Mobile fictional customer · \$90\.00/).waitFor();
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    await page.getByRole('heading',{name:'Mobile fictional job',exact:true}).waitFor();
+   await page.getByRole('heading',{name:'Fictional exterior repair',exact:true}).waitFor();
+   assert.equal(await page.getByRole('searchbox',{name:'Search jobs',exact:true}).inputValue(),'');
    await fit(page,'Authenticated restored workspace '+label);
    await page.getByText('Workspace data & privacy',{exact:true}).click();
    await page.getByText('Data controls ready.',{exact:true}).waitFor();
@@ -496,7 +524,7 @@ try{
    assert.equal(await page.getByRole('button',{name:'Download JSON',exact:true}).isEnabled(),false);
    assert.deepEqual(privacyActions,['request_deletion','cancel_deletion','request_deletion']);
    await fit(page,'Authenticated privacy controls '+label);
-   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job']);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job','job']);
    console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job, reload persistence and privacy response guards.');
 
   }finally{await context.close();}
