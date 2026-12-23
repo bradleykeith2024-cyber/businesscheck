@@ -396,7 +396,10 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 .bc-launch-footer a{color:#176b9e;overflow-wrap:anywhere}
 @media(max-width:480px){#home .bc-start-guide{padding:16px}#home .bc-start-grid{grid-template-columns:1fr}}
 </style>
-</head>
+<style>
+.bc-growth-tool{color:#203248;min-width:0;overflow-wrap:anywhere}.bc-growth-tool h2{margin:16px 0 8px;font-size:22px}.bc-growth-tool h3{margin:18px 0 8px;font-size:18px}.bc-growth-note{color:#536779;font-size:14px;line-height:1.6}.bc-growth-tabs,.bc-growth-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:12px 0}.bc-growth-btn{background:#176b9e;color:white;border:1px solid #176b9e;border-radius:8px;padding:11px 14px;font:inherit;font-weight:650;min-height:44px;cursor:pointer;white-space:normal;max-width:100%;margin:4px 0}.bc-growth-tabs .bc-growth-btn{background:white;color:#176b9e;border-color:#b9c9d8;flex:1 1 150px}.bc-growth-tabs .bc-growth-btn[aria-pressed=true]{background:#176b9e;color:white;border-color:#176b9e}.bc-growth-btn:disabled{opacity:.55;cursor:not-allowed}.bc-growth-card{border:1px solid #dce5ed;background:#fff;border-radius:12px;padding:18px;margin:10px 0;min-width:0}.bc-growth-card h3{margin:0 0 8px}.bc-growth-card p{margin:8px 0}.bc-growth-highlight{background:#e8f7ef;border-color:#cce8d9}.bc-growth-highlight h3{font-size:30px;color:#176447}.bc-growth-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px;margin:12px 0}.bc-growth-grid .bc-growth-card{margin:0}.bc-growth-tool progress{display:block;width:100%;accent-color:#16845b;margin-top:10px}.bc-growth-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr));gap:12px;padding:16px;border:1px solid #dce5ed;border-radius:12px;margin:16px 0;background:#f8fafc}.bc-growth-form label{display:block;margin:0;color:#203248;font-size:14px;font-weight:650;min-width:0}.bc-growth-form :is(input,textarea,select){display:block;width:100%;font:inherit;padding:10px;border:1px solid #b9c9d8;border-radius:8px;margin:5px 0 0;background:white;color:#203248}.bc-growth-form .bc-growth-actions{grid-column:1/-1}.bc-growth-tool input[type=checkbox]{width:auto;margin:0 8px 0 0}.bc-website-preview{display:block;width:100%;height:630px;border:1px solid #b9c9d8;border-radius:12px;background:white}.bc-website-preview[hidden]{display:none}.bc-growth-summary{margin:18px 0!important;border-left:4px solid #16845b!important}.bc-promise{font-size:clamp(21px,4vw,32px);font-weight:800;color:#176b9e;line-height:1.2;margin:12px 0!important}
+@media(max-width:540px){.bc-growth-card,.bc-growth-form{padding:12px}.bc-growth-tabs .bc-growth-btn{flex-basis:100%}.bc-website-preview{height:540px}}
+</style></head>
 <body>
 <div class="layout">
 <aside class="sidebar" id="bcSidebar">
@@ -427,6 +430,8 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 <button onclick="showPage('social',this)"><img src="bc-social-media.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Social Media Manager</button>
 <button onclick="showPage('planner',this)"><img src="bc-planner.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Planner</button>
 <button onclick="showPage('creator',this)"><img src="bc-business-creator.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Creator</button>
+<button onclick="showPage('growth',this)"><img src="bc-insights.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Business Growth &amp; Autopilot</button>
+<button onclick="showPage('websiteBuilder',this)"><img src="bc-marketing.webp" alt="" width="30" height="30" style="object-fit:contain;vertical-align:middle;margin-right:8px;border-radius:6px;">Website Builder</button>
   </nav>
   <div class="nav-label">OPERATIONS & FINANCE</div>
   <nav class="nav">
@@ -452,7 +457,7 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
   <div class="bc-home-shell">
     <div class="bc-home-intro">
       <div class="welcome">
-        <h2 id="obWelcome">Welcome to BusinessCheck AI</h2>
+        <h2 id="obWelcome">Welcome to BusinessCheck AI</h2><p class="bc-promise">Your business. Understood. Improved. Growing.</p>
         <p>Review your business at a glance and open the tools you use every day.</p>
         <p id="obSummary"></p>
         <button class="action" id="obStart" onclick="showPage('settings');document.getElementById('obName').scrollIntoView({block:'center'})">Personalize your workspace</button>
@@ -567,9 +572,12 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
         <button class="action bc-social-action" type="button" onclick="showPage('social',document.querySelector('.nav button[onclick*=social]'))">Open Social Media Manager</button>
       </div>
     </div>
-    <details class="bc-tool-library"><summary>Your business tools</summary>
+    <div class="card bc-growth-summary"><h3>Business Health Score</h3><p id="bcGrowthSummary">Review saved records to understand business health, identify opportunities and plan your next steps.</p><button class="action" onclick="showPage('growth')">Open growth center</button></div>
+<details class="bc-tool-library"><summary>Your business tools</summary>
     <div class="cards">
       
+<div class="card"><div class="card-icon"><img src="bc-insights.webp" alt="" width="48" height="48"></div><h3>Business Growth &amp; Autopilot</h3><p>Business health dashboard, AI Advisor, competitor analysis, growth roadmap and owner-approved recommendations.</p><button onclick="showPage('growth')">Open tool</button></div>
+<div class="card"><div class="card-icon"><img src="bc-marketing.webp" alt="" width="48" height="48"></div><h3>Website Builder</h3><p>Create and preview a service-business website with call, text and email buttons; export HTML.</p><button onclick="showPage('websiteBuilder')">Open tool</button></div>
 <div class="card"><div class="card-icon"><img src="bc-assistant.webp" alt="" style="width:48px;height:48px;border-radius:6px;object-fit:contain;"></div><h3>AI Assistant</h3><p>Your central place for business questions, ideas and planning.</p><button onclick="showPage('assistant')">Open assistant</button></div>
 
 <div class="card"><div class="card-icon"><img src="bc-marketing.webp" alt="" style="width:48px;height:48px;border-radius:6px;object-fit:contain;"></div><h3>Marketing Tools</h3><p>Create promotional messages and social media ideas.</p><button onclick="showPage('marketing')">Open tool</button></div>
@@ -871,6 +879,8 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 <button id="creatorCopy" class="action hidden" onclick="creatorCopy()">Copy result</button>
 <p class="footer">AI-generated suggestions are estimates, not guarantees. Verify costs, demand, licenses and legal requirements before spending money. Optional research provides limited evidence, not proof of demand. This tool does not automatically create a business. Inputs are sent to AI; avoid private information.</p>
 </div></section>
+<section id="growth" class="hidden"><div class="panel"><p class="bc-promise">Your business. Understood. Improved. Growing.</p><p>Use fictional records in this browser-only preview. The growth center does not send messages or spend money.</p><div id="bcGrowthRoot"></div></div></section>
+<section id="websiteBuilder" class="hidden"><div class="panel"><p>Use fictional business information in this browser-only preview.</p><div id="bcWebsiteBuilderRoot"></div></div></section>
 <section id="settings" class="hidden">
     <div class="panel">
       <h2><img src="bc-settings.webp" alt="" style="width:32px;height:32px;vertical-align:middle;margin-right:8px;">Platform Settings</h2>
@@ -888,7 +898,7 @@ body.bc-menu-open #bcFloatingAI,body.bc-menu-open #bcAIWindow{visibility:hidden}
 
 <script>
 
-const bcBackupKeys=['bcSavedChatsV1','bcCustomers','bcMonthlyInsightsV1','bcRevenue','bcExpenses','bcActivities','bcJobMeasurementsV1','bcJobMaterialsV1','bcJobLaborV1','bcJobCostingV1','bcJobActualV1','bcSocialBrandV1','bcSocialLibraryV1','bcCampaignsV1','bcCampaignDraftV1','bcSocialPerformanceV1','bcTrainingV1','bcWorkspaceV1','bcOnboardingV1',...['marketing','replies','planner','advisor','training','creator','scheduler','efficiency'].map(k=>'bcDraftV1:'+k)];
+const bcBackupKeys=['bcGrowthV1','bcWebsiteBuilderV1','bcSavedChatsV1','bcCustomers','bcMonthlyInsightsV1','bcRevenue','bcExpenses','bcActivities','bcJobMeasurementsV1','bcJobMaterialsV1','bcJobLaborV1','bcJobCostingV1','bcJobActualV1','bcSocialBrandV1','bcSocialLibraryV1','bcCampaignsV1','bcCampaignDraftV1','bcSocialPerformanceV1','bcTrainingV1','bcWorkspaceV1','bcOnboardingV1',...['marketing','replies','planner','advisor','training','creator','scheduler','efficiency'].map(k=>'bcDraftV1:'+k)];
 function bcBackupSnapshot(storage,now){
  const records=Object.create(null);
  for(const key of bcBackupKeys){const value=storage.getItem(key);if(value!==null)records[key]=value;}
@@ -1219,7 +1229,7 @@ function showPage(page,button) {
     page==='quotes'?'Quotes & Invoices':
     page==='planner'?'Business Planner':
 page==='customerManager'?'Customer Manager':
-page==='insights'?'Business Insights':page==='creator'?'Business Creator':page==='jobIntelligence'?'Job Intelligence':page==='social'?'Social Media Manager':page==='academy'?'Training Academy':'Settings';
+page==='insights'?'Business Insights':page==='growth'?'Business Growth & Autopilot':page==='websiteBuilder'?'Website Builder':page==='creator'?'Business Creator':page==='jobIntelligence'?'Job Intelligence':page==='social'?'Social Media Manager':page==='academy'?'Training Academy':'Settings';
   document.querySelectorAll('.nav button').forEach(b=>b.classList.remove('active'));
   if(button) button.classList.add('active');
   else document.querySelectorAll('.nav button').forEach(b=>{
@@ -1230,6 +1240,7 @@ page==='insights'?'Business Insights':page==='creator'?'Business Creator':page==
   bcCloseMenu();
   if(menuWasOpen)document.getElementById("pageTitle").focus({preventScroll:true});
   bcScrollToTop();
+  document.dispatchEvent(new CustomEvent('bc:page-changed',{detail:{page}}));
 }
 function creatorModeChanged(){
  const launch=document.getElementById('creatorMode').value==='launch';
@@ -2338,8 +2349,8 @@ function taRender(){taProgress();const root=slEl('taLibrary'),select=slEl('taMod
 smLoad();slInit();campInit();perfInit();pubRefresh();taInit();for(const opt of slEl('smPlatform').options)slEl('spPlatform').appendChild(opt.cloneNode(true));scRefresh();window.addEventListener('focus',scRender);setInterval(scRender,60000);
 jiFields();jiRender();jmSources();jmRender();jlSources();jlRender();jcSources();jcRender();jaRender();
 displayRecentActivity();
-const wsTools={marketing:'Marketing Tools',customer:'Customer Replies',quotes:'Quotes & Invoices',planner:'Business Planner',customerManager:'Customer Manager',insights:'Business Insights',creator:'Business Creator',jobIntelligence:'Job Intelligence',social:'Social Media Manager',academy:'Training Academy'};
-function wsPresetValues(p){const presets={solo:['customer','quotes','customerManager','insights','marketing','jobIntelligence'],crew:['customer','quotes','customerManager','insights','marketing','jobIntelligence','academy','social'],online:['marketing','customer','quotes','planner','customerManager','insights','social'],startup:['creator','planner','marketing','quotes','customerManager']};const selected=Object.prototype.hasOwnProperty.call(presets,p)?presets[p]:Object.keys(wsTools);return Object.fromEntries(Object.keys(wsTools).map(k=>[k,selected.includes(k)]));}function wsPresetApply(){if(confirm('Replace current tool visibility preferences? No business records will be deleted.'))wsSave(wsPresetValues(slEl('wsPreset').value));}function wsNormalize(raw){return Object.fromEntries(Object.keys(wsTools).map(k=>[k,raw?.[k]!==false]));}
+const wsTools={growth:'Business Growth & Autopilot',websiteBuilder:'Website Builder',marketing:'Marketing Tools',customer:'Customer Replies',quotes:'Quotes & Invoices',planner:'Business Planner',customerManager:'Customer Manager',insights:'Business Insights',creator:'Business Creator',jobIntelligence:'Job Intelligence',social:'Social Media Manager',academy:'Training Academy'};
+function wsPresetValues(p){const presets={solo:['customer','quotes','customerManager','insights','marketing','jobIntelligence'],crew:['customer','quotes','customerManager','insights','marketing','jobIntelligence','academy','social'],online:['marketing','customer','quotes','planner','customerManager','insights','social'],startup:['creator','planner','marketing','quotes','customerManager']};const selected=Object.prototype.hasOwnProperty.call(presets,p)?presets[p]:Object.keys(wsTools);return Object.fromEntries(Object.keys(wsTools).map(k=>[k,(selected.includes(k)||k==='growth'||k==='websiteBuilder')]));}function wsPresetApply(){if(confirm('Replace current tool visibility preferences? No business records will be deleted.'))wsSave(wsPresetValues(slEl('wsPreset').value));}function wsNormalize(raw){return Object.fromEntries(Object.keys(wsTools).map(k=>[k,raw?.[k]!==false]));}
 let wsPrefs=wsNormalize(null);
 function bcSyncDashboardPanelGroups(){for(const group of document.querySelectorAll('#home .bc-home-panels'))group.hidden=[...group.children].every(panel=>panel.hidden||panel.style.display==='none');}
 function wsApply(){for(const b of document.querySelectorAll('.nav button,#home button')){const k=Object.keys(wsTools).find(k=>(b.getAttribute('onclick')||'').includes("'"+k+"'"));if(k){const target=b.closest('#home .card,#home .bc-start-step')||b;target.style.display=wsPrefs[k]?'':'none';}}for(const [id,key] of [['scDashSummary','social'],['chartRevenue','insights']]){const p=document.getElementById(id)?.closest('.panel');if(p)p.style.display=wsPrefs[key]?'':'none';}for(const [id,key] of [['overviewCustomers','customerManager'],['overviewRevenue','insights'],['overviewExpenses','insights'],['overviewProfit','insights']]){const p=document.getElementById(id)?.closest('.card');if(p)p.style.display=wsPrefs[key]?'':'none';}document.getElementById('bcOverviewPeriod').hidden=!wsPrefs.insights;document.getElementById('bcOverviewEmpty').hidden=wsPrefs.customerManager||wsPrefs.insights;bcSyncDashboardPanelGroups();bcRefreshGettingStarted();}
@@ -2363,5 +2374,5 @@ bcInitChats();wsInit();obInit();draftInit();bcInitToolSearch();
 </script>
 <script>
 (()=>{const groups=[["overview","Business overview"],["quick","Quick actions"],["finance","Financial performance"],["activity","Recent activity"],["social","Social media reminders"]];const root=document.getElementById('bcDashboardChoices'),status=document.getElementById('bcDashboardStatus');let prefs={};try{prefs=JSON.parse(localStorage.getItem('bcDashboardPrefsV1')||'{}')||{};}catch{}function apply(){for(const [key] of groups){const panel=document.querySelector('[data-bc-dashboard="'+key+'"]');if(panel)panel.hidden=prefs[key]===false;}bcSyncDashboardPanelGroups();}function save(){apply();try{localStorage.setItem('bcDashboardPrefsV1',JSON.stringify(prefs));status.textContent='Dashboard preferences saved on this device.';}catch{status.textContent='Preferences apply until reload.';}}function render(){root.replaceChildren();for(const [key,name] of groups){const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.style.width='auto';check.checked=prefs[key]!==false;check.onchange=()=>{prefs[key]=check.checked;save();};label.append(check,document.createTextNode(' '+name));root.appendChild(label);}}document.getElementById('bcDashboardReset').onclick=()=>{prefs={};render();save();};render();apply();})();
-</script></body>
+</script><script type="module" src="./growth-preview.js"></script></body>
 </html>

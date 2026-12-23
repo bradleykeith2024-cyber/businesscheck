@@ -1,8 +1,10 @@
+import {validGrowthState} from '../../growth-engine.js';
+import {validWebsiteDraft} from '../../website-builder-core.js';
 import {validContractPayload} from '../../server-preparation/contract-validation.js';
 import {validEstimatePayload} from '../../server-preparation/estimate-validation.js';
 import {validFinancialPayload,validExpensePayload} from '../../server-preparation/financial-validation.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
-import {readDocument,validDocumentKey,updateDocument} from '../../server-preparation/workspace-access.js';
+import {readDocument,validDocumentKey,updateDocument,ownerOnlyDocument} from '../../server-preparation/workspace-access.js';
 function reply(body,status=200){
  return Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 }
@@ -44,8 +46,10 @@ async function writeDocument({request,env},create){
   if(key==='estimates'&&!validEstimatePayload(data.payload))return reply({error:'Invalid job estimates.'},400);
   if(key==='drafts'&&!validFinancialPayload(data.payload))return reply({error:'Invalid financial records.'},400);
   if(key==='performance'&&!validExpensePayload(data.payload))return reply({error:'Invalid expense records.'},400);
+  if(key==='growth'&&!validGrowthState(data.payload))return reply({error:'Invalid growth planning records.'},400);
+  if(key==='website'&&!validWebsiteDraft(data.payload))return reply({error:'Invalid website draft.'},400);
   if(create){
-   const result=await env.DB.prepare("INSERT INTO workspace_documents(workspace_id,document_key,payload) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role IN ('owner','admin')) ON CONFLICT(workspace_id,document_key) DO NOTHING").bind(workspace,key,JSON.stringify(data.payload),workspace,account).run();
+   const result=await env.DB.prepare(ownerOnlyDocument(key)?"INSERT INTO workspace_documents(workspace_id,document_key,payload) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role='owner') ON CONFLICT(workspace_id,document_key) DO NOTHING":"INSERT INTO workspace_documents(workspace_id,document_key,payload) SELECT ?,?,? WHERE EXISTS (SELECT 1 FROM memberships WHERE workspace_id=? AND account_id=? AND role IN ('owner','admin')) ON CONFLICT(workspace_id,document_key) DO NOTHING").bind(workspace,key,JSON.stringify(data.payload),workspace,account).run();
    if(result.meta?.changes!==1)return reply({error:'Document unavailable or already exists.'},409);
    return reply({revision:1},201);
   }

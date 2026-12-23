@@ -221,7 +221,7 @@ try{
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
    const page=await context.newPage(),label=viewport.width+'x'+viewport.height;
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Run your business with more clarity and less busywork.'}).waitFor();
+   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
    await fit(page,'Keyboard welcome '+label);
    await keyboardReach(page,page.getByRole('link',{name:'Customer sign-in',exact:true}),'Welcome sign-in '+label);
    await page.keyboard.press('Enter');
@@ -343,7 +343,7 @@ try{
    await page.unroute('**/api/chat');
    console.log('PASS: disabled preview AI '+label+' — honest availability, no password prompt, no chat request, draft preserved.');
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Run your business with more clarity and less busywork.'}).waitFor();
+   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
    assert.ok(await page.getByText(/Early development preview/).isVisible());
    await page.locator('#demo-hours').fill('4');
    await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='$15.00');
@@ -417,7 +417,7 @@ try{
     else if(url.pathname==='/api/documents'&&scoped){
      const key=url.searchParams.get('key'),previous=docs.get(key);
      if(method==='GET'){if(previous)ok(previous);}
-     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts'].includes(key)){
+     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts','growth','website'].includes(key)){
       const data=req.postDataJSON();
       if(data.revision!==(previous?.revision??0)||method!==(previous?'PUT':'POST')){status=409;body={error:'Revision conflict'};}
       else {const saved={payload:data.payload,revision:data.revision+1};docs.set(key,saved);mutations.push(key);ok(saved);}
@@ -608,6 +608,38 @@ try{
    assert.deepEqual(privacyActions,['request_deletion','cancel_deletion','request_deletion']);
    await fit(page,'Authenticated privacy controls '+label);
    assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job','job']);
+   // Owner-only growth workspace: persisted goals and approvals, no provider calls.
+   await page.locator('summary').filter({hasText:'Business Growth & Autopilot'}).click();
+   const gr=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Business Autopilot',exact:true})});
+   await gr.getByRole('heading',{name:'Insufficient data',exact:true}).waitFor();
+   await gr.getByRole('heading',{name:'AI Advisor',exact:true}).waitFor();
+   await gr.getByRole('button',{name:'Business Growth Roadmap',exact:true}).click();
+   await gr.getByLabel('Monthly revenue target ($)',{exact:true}).fill('5000');
+   await gr.getByLabel('Target date',{exact:true}).fill('2027-12-31');
+   await gr.getByRole('button',{name:'Save growth goal',exact:true}).click();
+   await gr.getByText('Growth goal saved.',{exact:true}).waitFor();
+   await gr.getByRole('button',{name:'Business Autopilot',exact:true}).click();
+   await gr.getByLabel('Enable open-tool monitoring',{exact:true}).check();
+   await gr.getByText('Open-tool monitoring enabled.',{exact:true}).waitFor();
+   await gr.getByRole('button',{name:'Approve & add to roadmap',exact:true}).first().click();
+   await gr.getByText('Approved: internal roadmap task added. No external actions taken.',{exact:true}).waitFor();
+   assert.equal(docs.get('growth').payload.tasks.length,1);
+   assert.equal(docs.get('growth').payload.autopilot,true);
+   assert.equal(docs.get('growth').payload.goal.revenueCents,500000);
+   await page.locator('summary').filter({hasText:'Website Builder'}).click();
+   const wb=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Save website draft',exact:true})});
+   await wb.getByText('Ready to edit. Save the draft when you want to keep your changes.',{exact:true}).waitFor();
+   await wb.getByLabel('Main website headline',{exact:true}).fill('Fictional dependable service');
+   await wb.getByLabel('About your business',{exact:true}).fill('Fictional service business for testing.');
+   await wb.getByLabel('Services (one per line, up to eight)',{exact:true}).fill('Mowing\nSeasonal cleanup');
+   await wb.getByLabel('Public business phone',{exact:true}).fill('202-555-0100');
+   await wb.getByRole('button',{name:'Save website draft',exact:true}).click();
+   await wb.getByText('Website draft saved privately.',{exact:true}).waitFor();
+   assert.equal(docs.get('website').payload.headline,'Fictional dependable service');
+   assert.ok(await wb.getByRole('button',{name:'Download website HTML',exact:true}).isEnabled());
+   await fit(page,'Authenticated growth and website '+label);
+   assert.deepEqual(mutations.slice(-4),['growth','growth','growth','website']);
+   console.log('PASS: connected health, advisor, roadmap, Business Autopilot and website draft ownership workflow '+label);
    console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job, reload persistence and privacy response guards.');
 
   }finally{await context.close();}
