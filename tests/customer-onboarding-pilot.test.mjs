@@ -10,7 +10,8 @@ test('onboarding uses saved profile fields and does not require optional persona
  assert.equal(onboardingState(null,'owner').profileReady,false);
 });
 test('onboarding guidance limits management actions to owners and admins',()=>{
- for(const role of ['owner','admin'])assert.deepEqual(onboardingState({},role).steps.map(s=>s.key),['profile','jobs','customers','quotes','assistant']);
+ assert.deepEqual(onboardingState({},'owner').steps.map(s=>s.key),['profile','jobs','customers','quotes','growth','website','assistant']);
+ assert.deepEqual(onboardingState({},'admin').steps.map(s=>s.key),['profile','jobs','customers','quotes','assistant']);
  for(const role of ['member','viewer'])assert.deepEqual(onboardingState({},role).steps.map(s=>s.key),['jobs','assistant']);
  assert.equal(onboardingState({},'unknown'),null);
 });
