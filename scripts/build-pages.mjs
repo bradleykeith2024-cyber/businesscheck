@@ -44,6 +44,7 @@ export const publicFiles=Object.freeze([
  "customer-dashboard.js",
  "customer-manager.js",
  "customer-onboarding.js",
+ "customer-tour.js",
  "document-ai.js",
  "document-customer-fields.js",
  "document-print.js",
