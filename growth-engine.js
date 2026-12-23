@@ -22,14 +22,14 @@ export const validMonth=v=>typeof v==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(v
 const time=v=>typeof v==='string'&&v.length<=35&&Number.isFinite(Date.parse(v));
 const id=v=>text(v,96,1)&&/^[a-zA-Z0-9_-]+$/.test(v);
 const exact=(o,ks)=>obj(o)&&Object.keys(o).length===ks.length&&ks.every(k=>own(o,k));
-export const emptyGrowth=()=>({version:1,autopilot:false,goal:null,competitors:[],tasks:[],deferred:[],reviews:[]});
+export const emptyGrowth=()=>({version:1,autopilot:false,scheduledReview:false,goal:null,competitors:[],tasks:[],deferred:[],reviews:[]});
 const baseKeys=['version','autopilot','goal','competitors','tasks'];
 function validExtras(s){
  const d=s.deferred??[],r=s.reviews??[];
  return Array.isArray(d)&&d.length<=Object.keys(growthActions).length&&new Set(d.map(x=>x?.action)).size===d.length&&d.every(x=>exact(x,['action','deferredAt','until'])&&own(growthActions,x.action)&&time(x.deferredAt)&&validDay(x.until))&&Array.isArray(r)&&r.length<=30&&new Set(r.map(x=>x?.day)).size===r.length&&r.every(x=>exact(x,['day','reviewedAt','score','coverage','pending'])&&validDay(x.day)&&time(x.reviewedAt)&&(x.score===null||Number.isInteger(x.score)&&x.score>=0&&x.score<=100)&&Number.isInteger(x.coverage)&&x.coverage>=0&&x.coverage<=100&&Number.isInteger(x.pending)&&x.pending>=0&&x.pending<=Object.keys(growthActions).length);
 }
 export function validGrowthState(s){
- return obj(s)&&baseKeys.every(k=>own(s,k))&&Object.keys(s).every(k=>baseKeys.includes(k)||k==='deferred'||k==='reviews')&&(!own(s,'deferred')||Array.isArray(s.deferred))&&(!own(s,'reviews')||Array.isArray(s.reviews))&&validExtras(s)&&s.version===1&&typeof s.autopilot==='boolean'&&
+ return obj(s)&&baseKeys.every(k=>own(s,k))&&Object.keys(s).every(k=>baseKeys.includes(k)||k==='deferred'||k==='reviews'||k==='scheduledReview')&&(!own(s,'deferred')||Array.isArray(s.deferred))&&(!own(s,'reviews')||Array.isArray(s.reviews))&&(!own(s,'scheduledReview')||typeof s.scheduledReview==='boolean')&&validExtras(s)&&s.version===1&&typeof s.autopilot==='boolean'&&
  (s.goal===null||(exact(s.goal,['revenueCents','date'])&&cents(s.goal.revenueCents)&&s.goal.revenueCents>0&&validDay(s.goal.date)))&&
  Array.isArray(s.competitors)&&s.competitors.length<=12&&new Set(s.competitors.map(x=>x?.id)).size===s.competitors.length&&
  s.competitors.every(c=>exact(c,['id','name','source','service','price','strength','opportunity','date'])&&id(c.id)&&text(c.name,120,1)&&text(c.source,500)&&text(c.service,180)&&text(c.price,120)&&text(c.strength,300)&&text(c.opportunity,300)&&validDay(c.date)&&(!c.source||validPublicUrl(c.source)))&&
@@ -119,4 +119,17 @@ export function growthAiPrompt(result,state,focus='general'){
  if(!own(advisorFocus,focus))throw Error('Unknown advisor focus.');
  const dims=result.dimensions.map(d=>d.name+': '+d.detail).join('; ');
  return 'Review these aggregate BusinessCheck planning signals as advisory only. Health score: '+(result.score===null?'insufficient data':result.score+'/100')+'; evidence coverage '+result.coverage+'%. '+dims+'. Owner target: '+(state.goal?'$'+(state.goal.revenueCents/100).toFixed(2)+' monthly by '+state.goal.date:'not set')+'. Approved internal tasks: '+state.tasks.filter(t=>!t.completedAt).length+' pending, '+state.tasks.filter(t=>!!t.completedAt).length+' completed. Suggested actions: '+result.actions.map(a=>a.title).join('; ')+'. '+advisorFocus[focus]+' Explain uncertainties and propose a prioritized 30/60/90-day plan with measurable steps. Do not invent competitors, promise results, contact anyone, or perform actions.';
+}
+
+// Only explicit submission via the existing guarded endpoint. Advisor mode
+// excludes prior conversations, personalization and web lookup by construction.
+export function growthAdvisorRequest(workspace,message){
+ if(typeof workspace!=='string'||!workspace||workspace.length>128||typeof message!=='string'||!message.trim()||message.length>4000)throw Error('Invalid advisor draft.');
+ return {workspace,message,history:[],useBusinessProfile:false,webSearch:false};
+}
+export function localAdvisorPlan(result,focus='general'){
+ if(!own(advisorFocus,focus)||!Array.isArray(result?.actions))throw Error('Invalid advisor review.');
+ const priority={general:[],revenue:['finances','cash','trend','goal','growth'],customers:['followup','followupdates'],marketing:['competitors','offer','website'],operations:['review','followup','finances']}[focus];
+ const actions=result.actions.filter(a=>own(growthActions,a.action)).map(a=>a.action);
+ return [...new Set(actions)].sort((a,b)=>(priority.includes(a)?priority.indexOf(a):100)-(priority.includes(b)?priority.indexOf(b):100)).slice(0,3).map(action=>({title:growthActions[action][0],measure:growthActions[action][2],days:growthActions[action][1]}));
 }
