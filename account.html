@@ -27,6 +27,25 @@ header,main{max-width:1120px}header{display:flex;align-items:center;gap:12px;fon
 #customerRoot .bc-tour-controls button:disabled{opacity:.55;cursor:not-allowed}
 #customerRoot .bc-tour-target{outline:3px solid #16845b;outline-offset:3px;scroll-margin-top:16px;border-radius:5px}
 @media(max-width:540px){#customerRoot .bc-tour-panel{padding:14px}#customerRoot .bc-tour-controls button{flex:1 1 auto}}
+</style><style>
+/* Premium Executive theme; preserve workspace access and role-based controls. */
+@media screen{
+ body{background:#f1f5f9;color:#0f172a}
+ header{background:#0f172a;color:#fff;border-radius:0 0 16px 16px;padding-bottom:24px}
+ header span{color:#5eead4}
+ header svg rect{fill:#334155}
+ .bc-promise,#customerRoot>details>summary,a{color:#0f766e}
+ button,a.cta,.bc-growth-btn{background:#0f766e;color:white}
+ button:not(:disabled):hover,a.cta:hover,.bc-growth-btn:not(:disabled):hover{background:#115e59;color:#fff}
+ .bc-growth-tabs .bc-growth-btn,#customerRoot .bc-tour-secondary{background:#fff;color:#0f766e;border-color:#64748b}
+ .bc-growth-tabs .bc-growth-btn[aria-pressed=true]{background:#0f766e;color:white;border-color:#0f766e}
+ #customerRoot>.onboarding,#customerRoot>.workspace-finder{background:#fff}
+ #customerRoot .bc-tour-title,.bc-growth-tool{color:#0f172a}
+ #customerRoot .next-recommendation{background:#f0fdfa;color:#115e59;border-color:#99f6e4}
+ :is(button,a,select,input,textarea,summary):focus-visible,#customerRoot :is(input,textarea,summary):focus-visible{outline:3px solid #0f766e;outline-offset:3px}
+ input,textarea,select{accent-color:#0f766e}
+}
+@media screen and (max-width:540px){header{border-radius:0 0 12px 12px;padding-bottom:12px}}
 </style></head><body><header><svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true"><rect width="40" height="40" rx="10" fill="#2563eb"/><path d="M10 20l7 7 13-14" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><div>BusinessCheck <span>AI</span></div></header><main><section><h1>Customer workspace</h1><p class="bc-promise">Your business. Understood. Improved. Growing.</p><p>Sign in to your invited business workspace to organize customers, jobs, quotes and business finances.</p><div id="customerRoot" aria-live="polite"><p>Checking account availability…</p></div><p><a href="/welcome.html">Return to BusinessCheck AI</a> · <a href="/membership-management-preview.html">Membership and usage</a> · <a href="/pilot-feedback.html">Optional pilot feedback</a></p><p class="account-support">Need help? Contact <a href="mailto:support@businesscheckai.com">support@businesscheckai.com</a>. Never send passwords or sensitive customer information by email.</p></section></main><script type="module">
 import {customerSession} from './customer-api.js';
 import {mountCustomerDashboard} from './customer-dashboard.js';
