@@ -3,6 +3,7 @@ import {confirmedBillingWrite} from '../../server-preparation/billing-write-conf
 import {sandboxConfig} from './payment-sandbox.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {approveSatisfactionRefund} from '../../server-preparation/satisfaction-refunds.js';
+import {refundReserveReport} from '../../server-preparation/refund-reserve.js';
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
 const valid=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,200}$/.test(v);
 const admin=(env,account)=>sandboxAdminAllowed(env,account,{requireAdminEnabled:true});
@@ -24,6 +25,11 @@ export async function onRequestGet({request,env}){
   const p=new URL(request.url).searchParams;
   if(p.get('admin')==='true'){
    if(!admin(env,c.account))return reply({error:'Forbidden.'},403);
+   if(p.get('reserve')==='true'){
+    if(env.REFUND_RESERVE_SANDBOX_ENABLED!=='true')return reply({error:'Refund reserve preview unavailable.'},503);
+    const reserve=await refundReserveReport(c.db,c.now);
+    return reply({testMode:true,reserve});
+   }
    const r=await c.db.prepare("SELECT q.review_id,q.workspace_id,q.category,q.requested_at,r.status,p.gross_minor,p.currency FROM customer_refund_requests q JOIN refund_reviews r ON r.id=q.review_id JOIN payment_ledger p ON p.provider_payment_id=q.payment_id WHERE r.status IN ('pending','approved') ORDER BY q.requested_at LIMIT 100").bind().all();
    if(!r.success||!Array.isArray(r.results))throw Error('Query failed');
    return reply({testMode:true,reviews:r.results});
