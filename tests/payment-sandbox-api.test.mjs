@@ -927,3 +927,29 @@ test('read-only renewal clock diagnostic verifies exact test associations withou
  changeState=true;const race=await read();assert.equal(race.assessment,'local_state_changed');assert.equal(race.testClockValidationPassed,false);
  assert.equal(count('subscription_renewals'),before.renewals);assert.equal(count('payment_ledger'),before.ledger);assert.equal(count('billing_events'),before.events);
 });
+
+test('refund reserve is a separately enabled admin-only read of isolated sandbox totals',async t=>{
+ const {sql,now,adminCall}=await fixture(t);
+ const args={kind:'refund',query:'?admin=true&reserve=true'};
+ const flags={REFUND_RESERVE_SANDBOX_ENABLED:'true'};
+ assert.equal((await adminCall(args)).status,503);
+ assert.equal((await adminCall({...args,account:'a',override:flags})).status,403);
+ assert.equal((await adminCall({...args,account:null,override:flags})).status,401);
+ assert.equal((await adminCall({...args,override:{...flags,PAYMENT_SANDBOX_ADMIN_ENABLED:'false'}})).status,403);
+ assert.equal((await adminCall({...args,override:{...flags,PAYMENT_SANDBOX_ENABLED:'false'}})).status,503);
+ const paid=new Date((now-10)*1000).toISOString().replace('.000Z','Z');
+ sql.prepare("INSERT INTO payment_ledger(provider_payment_id,workspace_id,purpose,currency,gross_minor,status,received_at) VALUES('pi_reserve','w1','subscription','USD',1500,'succeeded',?)").run(paid);
+ const before=sql.prepare('SELECT total_changes() AS count').get().count;
+ const res=await adminCall({...args,override:flags});
+ assert.equal(res.status,200);
+ assert.equal(res.headers.get('cache-control'),'no-store');
+ const data=await res.json();
+ assert.equal(data.testMode,true);
+ assert.equal(data.reserve.bankingVerified,false);
+ assert.equal(data.reserve.fundsMoved,false);
+ assert.deepEqual(data.reserve.groups,[{currency:'USD',receiptCount:1,outstandingMinor:1500,windowMinor:1500,reviewMinor:0,unverifiedMinor:0,heldMinor:1500,awaitingSettlementMinor:0,spendableMinor:null}]);
+ assert.ok(!JSON.stringify(data).includes('pi_reserve'));
+ assert.equal(sql.prepare('SELECT total_changes() AS count').get().count,before);
+ sql.exec('DELETE FROM payment_sandbox_environment');
+ assert.equal((await adminCall({...args,override:flags})).status,503);
+});

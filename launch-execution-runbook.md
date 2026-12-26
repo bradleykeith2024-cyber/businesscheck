@@ -2,7 +2,7 @@
 
 **Your business. Understood. Improved. Growing.**
 
-This is an internal execution checklist, not a claim of production readiness or an instruction to enable paid services. Tracking issue: #64; workstreams #57–#63.
+This is an internal execution checklist, not a claim of production readiness or an instruction to enable paid services. Tracking issue: #64; workstreams #57–#63. The [December 26 owner roadmap and customer-protection checkpoint](server-preparation/ROADMAP-2026-12-26.md) extends these launch gates; it does not authorize activation.
 
 ## Release order and acceptance
 

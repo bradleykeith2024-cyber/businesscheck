@@ -2,11 +2,32 @@ import {customerRequest} from './customer-api.js';
 const $=id=>document.getElementById(id);
 const categories={satisfaction:'Satisfaction guarantee',billing_error:'Billing error',legal:'Legal request',other:'Individual review'};
 const states={pending:'Pending review',approved:'Approved — awaiting verified refund',completed:'Completed',declined:'Declined'};
-let busy=false,allowed=false,workspaces=[],purchases=[],reviews=[];
+let busy=false,allowed=false,workspaces=[],purchases=[],reviews=[],reserve=null;
 const status=s=>{$('status').textContent=s;};
 const money=(n,c='USD')=>Number.isSafeInteger(n)&&c==='USD'?new Intl.NumberFormat('en-US',{style:'currency',currency:c}).format(n/100):'Amount unavailable';
 const date=n=>Number.isSafeInteger(n)&&n>=0?new Date(n*1000).toLocaleString():'Date unavailable';
 function el(tag,value){const e=document.createElement(tag);e.textContent=value;return e;}
+function renderReserve(){
+ const root=$('reserve');root.replaceChildren();
+ if(!reserve){root.append(el('p','Reserve estimate unavailable or not enabled.'));return;}
+ if(!reserve.groups.length){root.append(el('p','No outstanding confirmed test subscription receipts.'));return;}
+ for(const group of reserve.groups){
+  const card=document.createElement('article');
+  // The current sandbox ledger uses USD. Unknown currency minor units are
+  // displayed literally instead of assuming every currency has two decimals.
+  const amount=n=>group.currency==='USD'?money(n):String(n)+' '+group.currency+' minor units';
+  card.append(el('strong',group.currency+' · '+group.receiptCount+' outstanding receipts'),
+   el('p','Outstanding subscription principal: '+amount(group.outstandingMinor)),
+   el('p','Required policy hold (not a verified bank balance): '+amount(group.heldMinor)),
+   el('p','Within guarantee window: '+amount(group.windowMinor)),
+   el('p','Refund or dispute review / reconciliation: '+amount(group.reviewMinor)),
+   el('p','Unverified receipt timing: '+amount(group.unverifiedMinor)),
+   el('p','Window expired — still awaiting settlement and bank reconciliation: '+amount(group.awaitingSettlementMinor)),
+   el('p','Spendable cash: Not verified. No funds moved.'));
+  root.append(card);
+ }
+ root.append(el('p','Snapshot: '+date(reserve.asOf)));
+}
 function render(){
  $('history').replaceChildren();$('purchase').replaceChildren();$('reviews').replaceChildren();
  for(const p of purchases){
@@ -27,6 +48,8 @@ function render(){
   $('reviews').append(a);
  }
  if(!reviews.length)$('reviews').append(el('p','No pending or approved requests.'));
+ renderReserve();
+ $('optional-feedback').hidden=!purchases.some(p=>p.reviewId);
  for(const e of document.querySelectorAll('button,select'))e.disabled=busy;
 }
 async function loadPurchases(){
@@ -35,8 +58,13 @@ async function loadPurchases(){
  if(workspace){const d=await customerRequest('refund-sandbox?'+new URLSearchParams({workspace}));if(d.testMode!==true||!Array.isArray(d.purchases))throw Error('Invalid response');purchases=d.purchases;}
 }
 async function loadAdmin(){
- reviews=[];$('admin').hidden=true;
- try{const d=await customerRequest('refund-sandbox?admin=true');if(d.testMode!==true||!Array.isArray(d.reviews))throw Error('Invalid response');reviews=d.reviews;$('admin').hidden=false;}
+ reviews=[];reserve=null;$('admin').hidden=true;
+ try{const d=await customerRequest('refund-sandbox?admin=true');if(d.testMode!==true||!Array.isArray(d.reviews))throw Error('Invalid response');reviews=d.reviews;$('admin').hidden=false;
+  try{
+   const r=await customerRequest('refund-sandbox?admin=true&reserve=true');
+   if(r.testMode===true&&r.reserve?.bankingVerified===false&&r.reserve?.fundsMoved===false&&Array.isArray(r.reserve.groups))reserve=r.reserve;
+  }catch{/* Read-only reserve is an independently gated optional diagnostic. */}
+ }
  catch(e){if(e.status!==403)throw e;}
 }
 async function refresh(message){
@@ -49,7 +77,7 @@ async function refresh(message){
   if(workspaces.some(w=>w.id===prior))$('workspace').value=prior;
   await loadPurchases();await loadAdmin();$('customer').hidden=!workspaces.length;$('refresh').hidden=false;
   status(message??'Test refund records updated.');
- }catch(e){allowed=false;purchases=[];reviews=[];$('customer').hidden=true;$('admin').hidden=true;$('refresh').hidden=true;status(e.status===401?'Sign in using a staging account.':'Refund sandbox unavailable.');}
+ }catch(e){allowed=false;purchases=[];reviews=[];reserve=null;$('customer').hidden=true;$('admin').hidden=true;$('refresh').hidden=true;status(e.status===401?'Sign in using a staging account.':'Refund sandbox unavailable.');}
  finally{busy=false;render();}
 }
 async function submit(body,message){
