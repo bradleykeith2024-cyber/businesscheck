@@ -551,7 +551,10 @@ try{
    await page.getByText('Saved invoices',{exact:true}).click();
    await page.getByText('No saved invoices yet.',{exact:true}).waitFor();
    const quoteForm=page.locator('form').filter({has:page.getByRole('textbox',{name:'Service description',exact:true})});
-   await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Mobile fictional customer');
+   await quoteForm.getByRole('button',{name:'Refresh saved customers',exact:true}).click();
+   const customerId=docs.get('customers').payload.records[0].id;
+   await quoteForm.getByLabel('Saved customer (optional)',{exact:true}).selectOption(customerId);
+   assert.equal(await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).inputValue(),'Mobile fictional customer');
    await quoteForm.getByRole('textbox',{name:'Service description',exact:true}).fill('Fictional mowing');
    await quoteForm.getByRole('spinbutton',{name:'Quantity',exact:true}).fill('2');
    await quoteForm.getByRole('spinbutton',{name:'Unit price ($)',exact:true}).fill('45');
@@ -561,6 +564,7 @@ try{
    await page.getByRole('button',{name:'Save current quote',exact:true}).click();
    await page.getByText('Quote saved.',{exact:true}).waitFor();
    assert.equal(docs.get('drafts').payload.quotes[0].total,9000);
+   assert.equal(docs.get('drafts').payload.quotes[0].customerId,customerId);
    assert.equal(await page.getByText('No saved quotes yet.',{exact:true}).isVisible(),false);
    assert.ok(await page.getByText('No saved invoices yet.',{exact:true}).isVisible());
    const quoteSearch=page.getByRole('searchbox',{name:'Search saved quotes',exact:true});
@@ -588,6 +592,9 @@ try{
    await savedQuote.waitFor();
    await page.getByRole('button',{name:'Create invoice draft',exact:true}).click();
    await page.getByText('Invoice draft created. No payment requested or message sent.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.invoices[0].customerId,customerId);
+   assert.ok(await page.getByRole('button',{name:'Create invoice draft',exact:true}).isDisabled());
+   assert.ok(await page.getByRole('button',{name:'Record status',exact:true}).isDisabled());
    const invoiceSearch=page.getByRole('searchbox',{name:'Search saved invoices',exact:true});
    const invoiceStatus=page.getByLabel('Filter invoices by status',{exact:true});
    const invoiceView=page.getByRole('button',{name:'View invoice',exact:true});
@@ -610,6 +617,27 @@ try{
    assert.equal(advisorPosts,0);
    assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts']);
    await fit(page,'Local briefing '+label);
+   // Existing manual payment flow, entirely intercepted: no provider or actual charge.
+   await page.getByLabel('Invoice payment due date',{exact:true}).fill('2020-01-01');
+   page.once('dialog',dialog=>dialog.accept());
+   await page.getByRole('button',{name:'Record invoice as issued',exact:true}).click();
+   await page.getByText('Invoice details saved. No message sent.',{exact:true}).waitFor();
+   await invoiceStatus.selectOption('issued');
+   await page.getByLabel('Payment amount in dollars',{exact:true}).fill('30');
+   page.once('dialog',dialog=>dialog.accept());
+   await page.getByRole('button',{name:'Record payment',exact:true}).click();
+   await page.getByText('Payment recorded.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.invoices[0].paidCents,3000);
+   assert.equal(docs.get('drafts').payload.invoices[0].payments.length,1);
+   const reportSection=page.locator('details').filter({has:page.getByText('Financial reports',{exact:true})}).first();
+   await reportSection.locator('summary').first().click();
+   await reportSection.getByRole('button',{name:'Refresh report',exact:true}).click();
+   await reportSection.locator('dt').filter({hasText:'Recorded payments'}).locator('xpath=following-sibling::dd[1]').filter({hasText:'$30.00'}).waitFor();
+   await reportSection.locator('dt').filter({hasText:'Outstanding invoices'}).locator('xpath=following-sibling::dd[1]').filter({hasText:'$60.00'}).waitFor();
+   await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
+   await page.getByText(/^0 accepted quotes without an invoice; 1 issued invoices with balances, 1 past a recorded due date. Outstanding: \$60\.00/).waitFor();
+   assert.equal(advisorPosts,0);
+
    await fit(page,'Authenticated quote and invoice filters '+label);
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    const month=await page.getByLabel('Schedule month',{exact:true}).inputValue();
@@ -646,7 +674,7 @@ try{
    await statusFilter.selectOption('scheduled');
    await page.getByText('2 job(s) shown.',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Clear job filters',exact:true}).click();
-   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job','job']);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','drafts','drafts','job','job']);
    await fit(page,'Authenticated calendar and job filters '+label);
    await page.reload();
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
@@ -686,7 +714,7 @@ try{
    assert.equal(await page.getByRole('button',{name:'Download JSON',exact:true}).isEnabled(),false);
    assert.deepEqual(privacyActions,['request_deletion','cancel_deletion','request_deletion']);
    await fit(page,'Authenticated privacy controls '+label);
-   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job','job']);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','drafts','drafts','job','job']);
    // Owner-only growth workspace: persisted goals and approvals, no provider calls.
    await page.getByRole('button',{name:'Open Health Dashboard',exact:true}).click();
    const gr=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Business Autopilot',exact:true})});
@@ -736,7 +764,7 @@ try{
    assert.equal(docs.get('website').payload.headline,'Fictional dependable service');assert.equal(docs.get('website').payload.layout,'local');
    assert.ok(await wb.getByRole('button',{name:'Download website HTML',exact:true}).isEnabled());
    await page.getByRole('button',{name:'Refresh saved progress',exact:true}).click();
-   await page.getByText('6 of 7 saved milestones complete.',{exact:true}).waitFor();
+   await page.getByText('7 of 7 saved milestones complete.',{exact:true}).waitFor();
    await fit(page,'Authenticated growth and website '+label);
    assert.deepEqual(mutations.slice(-7),['growth','growth','growth','growth','growth','growth','website']);
    console.log('PASS: connected health, advisor, roadmap, Business Autopilot and website draft ownership workflow '+label);

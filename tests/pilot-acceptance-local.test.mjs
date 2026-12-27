@@ -62,3 +62,48 @@ test('no-charge fictional owners and member: actual API isolation, revision, exp
  assert.equal((await call(readDocument,doc('wa','growth'),'a')).status,401);assert.equal((await call(readDocument,doc('wb','growth'),'b')).status,200);
  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM payment_ledger').get().n,0);
 });
+
+test('linked customer to recorded payment: real handlers, conflict and tenant protection, reload and read-only reporting',async t=>{
+ const {sql,DB}=fixture();t.after(()=>sql.close());let external=0;
+ t.mock.method(globalThis,'fetch',async()=>{external++;throw Error('Network forbidden');});
+ const env={DB,CUSTOMER_AUTH_ENABLED:'true',CUSTOMER_AI_ENABLED:'false',PAYMENT_SANDBOX_ENABLED:'false'};
+ const cookies={};for(const id of ['a','b','m'])cookies[id]=(await issueSession(DB,id,Math.floor(Date.now()/1000))).cookie.split(';')[0];
+ const call=(fn,key,who,method='GET',body,workspace='wa')=>fn({env,request:new Request(origin+'/api/documents?'+new URLSearchParams({workspace,key}),{method,headers:{Cookie:cookies[who],Origin:origin,'Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)})});
+ const post=(key,payload,who='a',workspace='wa')=>call(createDocument,key,who,'POST',{payload,revision:0},workspace);
+ const put=(key,payload,revision,who='a')=>call(updateDocument,key,who,'PUT',{payload,revision});
+ const get=(key,who='a')=>call(readDocument,key,who);
+ const customer={id:'customer-a',name:'Fictional customer A',status:'active',followUp:'2026-12-26'};
+ assert.equal((await post('customers',{records:[customer]})).status,201);
+ assert.equal((await post('customers',{records:[{id:'customer-b',name:'Fictional customer B'}]},'b','wb')).status,201);
+ const quote={id:'q1',customerId:customer.id,customer:customer.name,status:'draft',createdAt:'2026-12-26T10:00:00Z',items:[{description:'Fictional service',quantity:2,price:4500}],subtotal:9000,taxCents:0,total:9000};
+ assert.equal((await post('drafts',{quotes:[{...quote,customerId:'customer-b',customer:'Fictional customer B'}]})).status,409);
+ assert.equal((await post('drafts',{quotes:[quote]},'m')).status,409);
+ assert.equal((await post('drafts',{quotes:[quote]})).status,201);
+ const accepted={quotes:[{...quote,status:'accepted'}]};
+ assert.equal((await put('drafts',accepted,1,'b')).status,409);
+ assert.equal((await get('drafts','b')).status,404);
+ assert.equal((await put('drafts',accepted,1)).status,200);
+ assert.equal((await put('drafts',accepted,1)).status,409);
+ const invoice={...quote,id:'i1',quoteId:quote.id,status:'draft',paidCents:0};
+ const draft={...accepted,invoices:[invoice]};
+ assert.equal((await put('drafts',draft,2)).status,200);
+ assert.equal((await put('drafts',{...draft,invoices:[invoice,{...invoice,id:'i2'}]},3)).status,400);
+ const issued={...accepted,invoices:[{...invoice,status:'issued',dueDate:'2026-12-25'}]};
+ const paid={...accepted,invoices:[{...issued.invoices[0],paidCents:3000,payments:[{id:'p1',amountCents:3000,recordedAt:quote.createdAt}]}]};
+ assert.equal((await put('drafts',paid,3)).status,400);
+ assert.equal((await put('drafts',issued,3)).status,200);
+ assert.equal((await put('drafts',paid,4)).status,200);
+ assert.equal((await put('drafts',paid,4)).status,409);
+ assert.equal((await put('drafts',issued,5)).status,400); // no deletion or rewriting a payment
+ const reloaded=await(await get('drafts')).json();
+ assert.deepEqual(reloaded,{revision:5,payload:paid});
+ const {summarizeFinances}=await import('../financial-summary.js');
+ const report=summarizeFinances(reloaded.payload,{},'2026-12');
+ assert.equal(report.received,3000);assert.equal(report.outstanding,6000);
+ const {businessBriefing}=await import('../business-briefing.js');
+ const briefing=businessBriefing({customers:{records:[customer]},drafts:reloaded.payload,performance:{}},'owner','2026-12-26');
+ assert.match(JSON.stringify(briefing),/\$60\.00/);assert.ok(briefing.drafts.some(d=>d.title==='Invoice follow-up draft'));
+ assert.doesNotMatch(JSON.stringify(briefing),/Fictional customer A|customer-a/);
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM payment_ledger').get().n,0);
+ assert.equal(external,0);
+});

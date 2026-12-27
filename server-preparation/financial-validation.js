@@ -1,6 +1,51 @@
-export function validFinancialRecord(q){return !!q&&typeof q.id==='string'&&q.id.length>0&&typeof q.customer==='string'&&typeof q.createdAt==='string'&&Number.isFinite(Date.parse(q.createdAt))&&Array.isArray(q.items)&&q.items.length>0&&q.items.length<=50&&q.items.every(i=>i&&typeof i.description==='string'&&Number.isFinite(i.quantity)&&i.quantity>0&&Number.isSafeInteger(i.price)&&i.price>=0)&&['subtotal','taxCents','total'].every(k=>Number.isSafeInteger(q[k])&&q[k]>=0)&&q.subtotal===q.items.reduce((sum,i)=>sum+Math.round(i.quantity*i.price),0)&&q.total===q.subtotal+q.taxCents&&(q.paidCents===undefined||(Number.isSafeInteger(q.paidCents)&&q.paidCents>=0&&q.paidCents<=q.total))&&(q.payments===undefined||(Array.isArray(q.payments)&&q.payments.every(p=>p&&Number.isSafeInteger(p.amountCents)&&p.amountCents>0&&typeof p.recordedAt==='string')));}
-export function validFinancialPayload(payload){if(!payload||typeof payload!=='object'||Array.isArray(payload))return false;for(const key of ['quotes','invoices']){if(!Object.hasOwn(payload,key))continue;const records=payload[key];if(!Array.isArray(records)||records.length>100||!records.every(validFinancialRecord)||new Set(records.map(q=>q.id)).size!==records.length)return false;}const invoices=payload.invoices||[];return invoices.every(i=>typeof i.quoteId==='string'&&['draft','issued'].includes(i.status)&&Number.isSafeInteger(i.paidCents)&&(!i.payments||i.payments.length<=200)&& (i.payments||[]).reduce((sum,p)=>sum+p.amountCents,0)===i.paidCents)&&new Set(invoices.map(i=>i.quoteId)).size===invoices.length;}
+export const validCustomerLinkId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(id);
+export function validFinancialRecord(q){return !!q&&typeof q.id==='string'&&q.id.length>0&&typeof q.customer==='string'&&(!Object.hasOwn(q,'customerId')||validCustomerLinkId(q.customerId))&&typeof q.createdAt==='string'&&Number.isFinite(Date.parse(q.createdAt))&&Array.isArray(q.items)&&q.items.length>0&&q.items.length<=50&&q.items.every(i=>i&&typeof i.description==='string'&&Number.isFinite(i.quantity)&&i.quantity>0&&Number.isSafeInteger(i.price)&&i.price>=0)&&['subtotal','taxCents','total'].every(k=>Number.isSafeInteger(q[k])&&q[k]>=0)&&q.subtotal===q.items.reduce((sum,i)=>sum+Math.round(i.quantity*i.price),0)&&q.total===q.subtotal+q.taxCents&&(q.paidCents===undefined||(Number.isSafeInteger(q.paidCents)&&q.paidCents>=0&&q.paidCents<=q.total))&&(q.payments===undefined||(Array.isArray(q.payments)&&q.payments.every(p=>p&&Number.isSafeInteger(p.amountCents)&&p.amountCents>0&&typeof p.recordedAt==='string')));}
+export function validFinancialPayload(payload){if(!payload||typeof payload!=='object'||Array.isArray(payload))return false;for(const key of ['quotes','invoices']){if(!Object.hasOwn(payload,key))continue;const records=payload[key];if(!Array.isArray(records)||records.length>100||!records.every(validFinancialRecord)||new Set(records.map(q=>q.id)).size!==records.length)return false;}const invoices=payload.invoices||[],quotes=new Map((payload.quotes||[]).map(q=>[q.id,q]));return invoices.every(i=>typeof i.quoteId==='string'&&['draft','issued'].includes(i.status)&&Number.isSafeInteger(i.paidCents)&&(!i.payments||i.payments.length<=200)&& (i.payments||[]).reduce((sum,p)=>sum+p.amountCents,0)===i.paidCents)&&new Set(invoices.map(i=>i.quoteId)).size===invoices.length&&invoices.every(i=>{const quote=quotes.get(i.quoteId);return !i.customerId&&!quote?.customerId||!!quote&&quote.status==='accepted'&&i.customerId===quote.customerId&&sameSnapshot(i,quote)&&linkedPaymentsValid(i);});}
 
 const expenseCategories=new Set(['Fuel and transportation','Materials and supplies','Employee labor','Equipment and maintenance','Advertising and marketing','Insurance','Utilities','Other']);
 function validDate(s){return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;}
 export function validExpensePayload(p){if(!p||typeof p!=='object'||Array.isArray(p))return false;if(!Object.hasOwn(p,'expenses'))return true;const a=p.expenses;return Array.isArray(a)&&a.length<=500&&a.every(r=>r&&typeof r.id==='string'&&r.id.length>0&&r.id.length<=128&&validDate(r.date)&&expenseCategories.has(r.category)&&Number.isSafeInteger(r.amountCents)&&r.amountCents>0&&r.amountCents<=100000000&&typeof r.description==='string'&&r.description.length<=250&&typeof r.createdAt==='string'&&Number.isFinite(Date.parse(r.createdAt)))&&new Set(a.map(r=>r.id)).size===a.length;}
+
+
+// Linked records are a new opt-in path. They are private historical snapshots, not live charges.
+// A link can only be created for a new draft quote; existing linked records are not silently
+// relinked, removed, rewritten after acceptance, or paid before issuance.
+function linkedPaymentsValid(invoice){
+ const entries=invoice.payments||[];
+ return (invoice.status==='issued'||entries.length===0)&&entries.every(p=>validCustomerLinkId(p.id)&&Number.isFinite(Date.parse(p.recordedAt)))&&new Set(entries.map(p=>p.id)).size===entries.length;
+}
+function sameSnapshot(a,b){
+ return a.customer===b.customer&&a.subtotal===b.subtotal&&a.taxCents===b.taxCents&&a.total===b.total&&Array.isArray(a.items)&&Array.isArray(b.items)&&a.items.length===b.items.length&&a.items.every((item,i)=>item.description===b.items[i].description&&item.quantity===b.items[i].quantity&&item.price===b.items[i].price);
+}
+export function linkedFinancialChange(previous,next){
+ if(!validFinancialPayload(next))return null;
+ const oldQuotes=new Map((Array.isArray(previous?.quotes)?previous.quotes:[]).filter(q=>q?.id).map(q=>[q.id,q]));
+ const oldInvoices=new Map((Array.isArray(previous?.invoices)?previous.invoices:[]).filter(i=>i?.id).map(i=>[i.id,i]));
+ const quotes=new Map((next.quotes||[]).map(q=>[q.id,q])),invoices=new Map((next.invoices||[]).map(i=>[i.id,i]));
+ for(const q of oldQuotes.values())if(q.customerId){
+  const updated=quotes.get(q.id);
+  if(!updated||updated.customerId!==q.customerId||!sameSnapshot(updated,q))return null;
+ }
+ for(const i of oldInvoices.values())if(i.customerId){
+  const updated=invoices.get(i.id),payments=i.payments||[];
+  if(!updated||updated.customerId!==i.customerId||updated.quoteId!==i.quoteId||!sameSnapshot(updated,i)||i.status==='issued'&&updated.status!=='issued')return null;
+  const entries=updated.payments||[];
+  if(entries.length<payments.length||payments.some((p,index)=>JSON.stringify(p)!==JSON.stringify(entries[index]))||entries.length>payments.length&&i.status!=='issued')return null;
+ }
+ const added=[];
+ for(const q of quotes.values())if(q.customerId){
+  const previousQuote=oldQuotes.get(q.id);
+  if(!previousQuote){if(q.status!=='draft')return null;added.push({id:q.customerId,name:q.customer});}
+  else if(previousQuote.customerId!==q.customerId)return null;
+ }
+ for(const i of invoices.values())if(i.customerId){
+  const previousInvoice=oldInvoices.get(i.id);
+  if(previousInvoice){if(previousInvoice.customerId!==i.customerId)return null;}
+  else if(oldQuotes.get(i.quoteId)?.status!=='accepted'||i.status!=='draft'||i.paidCents!==0)return null;
+ }
+ return added;
+}
+export function linkedCustomersExist(links,payload){
+ if(!Array.isArray(links)||!Array.isArray(payload?.records)||payload.records.length>500)return false;
+ return links.every(link=>{const matches=payload.records.filter(r=>r?.id===link.id);return matches.length===1&&typeof matches[0].name==='string'&&matches[0].name.trim()===link.name;});
+}
