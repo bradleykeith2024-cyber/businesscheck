@@ -14,6 +14,9 @@ header,main{max-width:1120px}header{display:flex;align-items:center;gap:12px;fon
  .bc-growth-highlight{border-left-color:#16845b}
 }
 </style><style>
+/* The opt-in launcher only navigates to the existing assistant. */
+#customerRoot .bc-floating-assistant{position:fixed;bottom:max(12px,env(safe-area-inset-bottom));left:max(12px,env(safe-area-inset-left));z-index:20;width:auto;max-width:calc(100vw - 24px);min-height:44px;border:2px solid #fff;box-shadow:0 4px 16px #0f172a40;border-radius:999px;padding:10px 18px;margin:0}
+#customerRoot .bc-floating-assistant[hidden]{display:none}
 /* The tour is an optional navigation aid, separate from saved onboarding milestones. */
 #customerRoot .bc-tour-launcher{margin:14px 0 4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #customerRoot .bc-tour-invitation{flex:1 1 240px;margin:0;color:#536779;font-weight:650}

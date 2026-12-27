@@ -429,7 +429,7 @@ try{
     else if(url.pathname==='/api/documents'&&scoped){
      const key=url.searchParams.get('key'),previous=docs.get(key);
      if(method==='GET'){if(previous)ok(previous);}
-     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts','growth','website'].includes(key)){
+     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts','growth','website','preferences'].includes(key)){
       const data=req.postDataJSON();
       if(data.revision!==(previous?.revision??0)||method!==(previous?'PUT':'POST')){status=409;body={error:'Revision conflict'};}
       else {const saved={payload:data.payload,revision:data.revision+1};docs.set(key,saved);mutations.push(key);ok(saved);}
@@ -770,6 +770,24 @@ try{
    await page.getByText('7 of 7 saved milestones complete.',{exact:true}).waitFor();
    await fit(page,'Authenticated growth and website '+label);
    assert.deepEqual(mutations.slice(-7),['growth','growth','growth','growth','growth','growth','website']);
+   const floating=page.getByRole('button',{name:'Open BusinessCheck AI assistant',exact:true});
+   assert.equal(await floating.isVisible(),false);
+   await page.getByLabel('Floating AI assistant',{exact:true}).check();
+   await page.getByRole('button',{name:'Save workspace preferences',exact:true}).click();
+   await floating.waitFor();
+   assert.equal(docs.get('preferences').payload.floatingAI,true);
+   const previousAdvisorPosts=advisorPosts;
+   await floating.click();
+   assert.equal(await page.getByRole('textbox',{name:'Question for BusinessCheck AI'}).evaluate(el=>el===document.activeElement),true);
+   assert.equal(advisorPosts,previousAdvisorPosts);
+   await fit(page,'Opt-in floating assistant '+label);
+   await page.reload();
+   await floating.waitFor();
+   await page.getByLabel('Floating AI assistant',{exact:true}).uncheck();
+   await page.getByRole('button',{name:'Save workspace preferences',exact:true}).click();
+   await floating.waitFor({state:'hidden'});
+   assert.equal(docs.get('preferences').payload.floatingAI,false);
+   assert.equal(advisorPosts,previousAdvisorPosts);
    console.log('PASS: connected health, advisor, roadmap, Business Autopilot and website draft ownership workflow '+label);
    console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job, reload persistence and privacy response guards.');
 
