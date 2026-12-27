@@ -641,6 +641,34 @@ try{
    await page.getByText(/^0 accepted quotes without an invoice; 1 issued invoices with balances, 1 past a recorded due date. Outstanding: \$60\.00/).waitFor();
    assert.equal(advisorPosts,0);
 
+   // Confirm/cancel clerical correction without deleting the original manual payment.
+   const originalPayment=structuredClone(docs.get('drafts').payload.invoices[0].payments[0]);
+   await page.getByText('Payment history (1)',{exact:true}).click();
+   const correct=page.getByRole('button',{name:'Correct mistaken payment',exact:true});
+   page.once('dialog',dialog=>dialog.dismiss());
+   await correct.click();
+   assert.equal(docs.get('drafts').payload.invoices[0].paidCents,3000);
+   page.once('dialog',dialog=>dialog.accept());
+   await correct.click();
+   await page.getByText('Mistaken payment corrected in the records. No money moved.',{exact:true}).waitFor();
+   assert.deepEqual(docs.get('drafts').payload.invoices[0].payments,[originalPayment]);
+   assert.equal(docs.get('drafts').payload.invoices[0].paymentCorrections[0].paymentId,originalPayment.id);
+   assert.equal(docs.get('drafts').payload.invoices[0].paidCents,0);
+   await page.getByText('Payment history (1)',{exact:true}).click();
+   await page.getByText(/^Clerical correction: -\$30\.00/).waitFor();
+   assert.equal(await correct.count(),0);
+   await reportSection.getByRole('button',{name:'Refresh report',exact:true}).click();
+   await reportSection.locator('dt').filter({hasText:'Recorded payments'}).locator('xpath=following-sibling::dd[1]').filter({hasText:'$0.00'}).waitFor();
+   await reportSection.locator('dt').filter({hasText:'Outstanding invoices'}).locator('xpath=following-sibling::dd[1]').filter({hasText:'$90.00'}).waitFor();
+   // A separate correct receipt leaves the original correction visible after reload.
+   await page.getByLabel('Payment amount in dollars',{exact:true}).fill('30');
+   page.once('dialog',dialog=>dialog.accept());
+   await page.getByRole('button',{name:'Record payment',exact:true}).click();
+   await page.getByText('Payment recorded.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.invoices[0].paidCents,3000);
+   assert.equal(docs.get('drafts').payload.invoices[0].payments.length,2);
+   assert.equal(docs.get('drafts').payload.invoices[0].paymentCorrections.length,1);
+   assert.equal(advisorPosts,0);
    await fit(page,'Authenticated quote and invoice filters '+label);
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    const month=await page.getByLabel('Schedule month',{exact:true}).inputValue();
@@ -677,7 +705,7 @@ try{
    await statusFilter.selectOption('scheduled');
    await page.getByText('2 job(s) shown.',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Clear job filters',exact:true}).click();
-   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','drafts','drafts','job','job']);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','drafts','drafts','drafts','drafts','job','job']);
    await fit(page,'Authenticated calendar and job filters '+label);
    await page.reload();
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
@@ -694,6 +722,8 @@ try{
    await page.getByText(/^Q-[A-Z0-9-]+ · Mobile fictional customer · \$90\.00/).waitFor();
    await page.getByText('Saved invoices',{exact:true}).click();
    await page.getByText(/^INV-[A-Z0-9-]+ · Mobile fictional customer · \$90\.00/).waitFor();
+   await page.getByText('Payment history (2)',{exact:true}).click();
+   await page.getByText(/^Clerical correction: -\$30\.00/).waitFor();
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    await page.getByRole('heading',{name:'Mobile fictional job',exact:true}).waitFor();
    await page.getByRole('heading',{name:'Fictional exterior repair',exact:true}).waitFor();
@@ -717,7 +747,7 @@ try{
    assert.equal(await page.getByRole('button',{name:'Download JSON',exact:true}).isEnabled(),false);
    assert.deepEqual(privacyActions,['request_deletion','cancel_deletion','request_deletion']);
    await fit(page,'Authenticated privacy controls '+label);
-   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','drafts','drafts','job','job']);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','drafts','drafts','drafts','drafts','job','job']);
    // Owner-only growth workspace: persisted goals and approvals, no provider calls.
    await page.getByRole('button',{name:'Open Health Dashboard',exact:true}).click();
    const gr=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Business Autopilot',exact:true})});
