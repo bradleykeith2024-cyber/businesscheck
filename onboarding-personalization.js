@@ -49,8 +49,9 @@ const existingToolNames=Object.freeze({quotes:'Quotes & invoices',jobs:'Jobs & s
 function matchIndustry(profile,role){
  if(!['owner','admin'].includes(role)||typeof profile?.industry!=='string')return null;
  const industry=profile.industry.trim().toLowerCase().replace(/\s+/g,' ');
- return servicePresets.find(p=>p.match.test(industry))||null;
+ return servicePresets.find(p=>p.name.toLowerCase()===industry||p.match.test(industry))||null;
 }
+export function industryGuideOptions(){return servicePresets.map(p=>p.name);}
 export function industryStarterTools(profile,role,available){
  const preset=matchIndustry(profile,role);
  if(!preset)return null;
