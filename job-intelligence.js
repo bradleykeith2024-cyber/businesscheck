@@ -181,3 +181,18 @@ export function completedJobsCSV(reports){
  }
  return rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
 }
+
+
+// Quote preparation transfers only the calculated proposed price, never costs,
+// customer details, internal labels, or a saved record. Quote entry has a $1m cap.
+export function validEstimateQuoteDraft(draft){
+ return !!draft&&typeof draft==='object'&&!Array.isArray(draft)&&Object.keys(draft).length===1&&Object.hasOwn(draft,'priceCents')&&Number.isSafeInteger(draft.priceCents)&&draft.priceCents>0&&draft.priceCents<=100000000;
+}
+export function quoteDraftFromEstimate(input){
+ try{
+  const estimate=estimateJob(input);
+  if(!estimate.measurements.sections.length&&((input.laborBasis??'area')!=='fixed'||(input.materials??[]).some(m=>m.basis!=='fixed')))return null;
+  const draft={priceCents:estimate.revenueCents};
+  return validEstimateQuoteDraft(draft)?draft:null;
+ }catch{return null;}
+}

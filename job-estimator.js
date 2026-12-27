@@ -1,9 +1,9 @@
-import {completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
+import {quoteDraftFromEstimate,completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
 import {industryEstimateStarter} from './onboarding-personalization.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 
-export function mountJobEstimator(root,workspace){
+export function mountJobEstimator(root,workspace,{onPrepareQuote}={}){
  const el=(tag,label)=>{const n=document.createElement(tag);if(label!==undefined)n.textContent=label;return n;};
  const field=(label,input)=>{const wrapper=el('label',label+' ');wrapper.style.display='block';wrapper.append(input);return wrapper;};
  function numeric(value,min=0,max=1e9,step='any'){const n=el('input');n.type='number';n.min=String(min);n.max=String(max);n.step=step;n.required=true;n.value=String(value);return n;}
@@ -54,6 +54,17 @@ export function mountJobEstimator(root,workspace){
    line(summary,'Estimated margin',estimate.marginPercent===null?'Not applicable':fmt.format(estimate.marginPercent)+'%');
    const items=el('ul');for(const m of estimate.materials)items.append(el('li',m.name+': '+fmt.format(m.requiredQuantity)+' '+m.unit+' required; buy '+fmt.format(m.purchasedQuantity)+' ('+fmt.format(m.packages)+' packages), '+currency.format(m.costCents/100)));
    result.append(el('h3','Estimate results'),summary,el('h3','Material purchase list'),items,el('p','Crew productivity assumes work can be divided across workers. Include overhead, travel and other relevant expenses in your inputs.'));
+   if(typeof onPrepareQuote==='function'){
+    const draft=quoteDraftFromEstimate(input),prepare=el('button','Prepare quote from estimate');
+    prepare.type='button';prepare.disabled=!draft;
+    result.append(prepare,el('p',draft?'Copy only the proposed price before tax into an unsaved quote. Choose the customer, service and tax separately.':'Enter a positive proposed customer price up to $1,000,000 to prepare a quote.'));
+    prepare.onclick=()=>{
+     if(!draft||calculated!==input||busy||!root.isConnected)return;
+     const status=onPrepareQuote(draft);
+     if(status==='prepared')notice.textContent='Price copied into an unsaved quote. No quote saved or sent.';
+     else if(status==='unavailable')notice.textContent='Quote preparation unavailable. Refresh the workspace and retry.';
+    };
+   }
    result.append(scenarioPanel(input,estimate),completedPanel(input));
    calculated=input;saveRecord.disabled=!ready||busy;notice.textContent='Estimate calculated.';
   }catch(error){notice.textContent=error instanceof Error?error.message:'Unable to calculate estimate.';}

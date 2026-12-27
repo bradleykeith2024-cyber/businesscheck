@@ -532,6 +532,23 @@ try{
     await job.getByLabel('Loaded labor cost per worker-hour').fill('30');
     await job.getByLabel('Proposed customer price').fill('200');
     await job.getByRole('button',{name:'Calculate estimate',exact:true}).click();
+    const prepareQuote=job.getByRole('button',{name:'Prepare quote from estimate',exact:true});
+    await page.getByText('Saved financial records loaded.',{exact:true}).waitFor({state:'attached'});
+    await prepareQuote.click();
+    const quoteEntry=page.locator('summary').filter({hasText:/^Quotes & invoices$/}).locator('..');
+    assert.equal(await quoteEntry.getByLabel('Unit price ($)',{exact:true}).inputValue(),'200.00');
+    assert.equal(await quoteEntry.getByLabel('Tax rate (%)',{exact:true}).inputValue(),'');
+    assert.equal(await quoteEntry.getByLabel('Customer name',{exact:true}).inputValue(),'');
+    assert.equal(await quoteEntry.getByLabel('Service description',{exact:true}).inputValue(),'');
+    await quoteEntry.getByLabel('Service description',{exact:true}).fill('Keep this unsaved entry');
+    page.once('dialog',dialog=>dialog.dismiss());
+    await prepareQuote.click();
+    assert.equal(await quoteEntry.getByLabel('Service description',{exact:true}).inputValue(),'Keep this unsaved entry');
+    page.once('dialog',dialog=>dialog.accept());
+    await prepareQuote.click();
+    assert.equal(await quoteEntry.getByLabel('Service description',{exact:true}).inputValue(),'');
+    assert.equal(await quoteEntry.getByLabel('Tax rate (%)',{exact:true}).evaluate(el=>el.checkValidity()),false);
+    assert.deepEqual(mutations,[]);
     await job.getByText('Compare a completed job with this estimate',{exact:true}).click();
     for(const [key,value] of [['Actual revenue','200'],['Actual loaded labor','150'],['Actual materials','10'],['Other costs including overhead','0'],['Actual paid worker-hours','5']])
      await job.getByLabel(key).fill(value);

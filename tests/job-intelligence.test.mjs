@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
+import {quoteDraftFromEstimate,validEstimateQuoteDraft,completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
 import {validEstimatePayload} from '../server-preparation/estimate-validation.js';
 const base={sections:[{length:20,width:30}],crewSize:2,productivity:100,hourlyLaborCost:25,setupHours:0.5,price:500,otherCosts:20};
 test('rectangular sections return combined area and sum of individual perimeters',()=>{
@@ -171,4 +171,16 @@ test('zero scope or zero actual paid hours cannot manufacture an observed rate',
  const rows=[{...completed('a',1,actual),input:{...base,sections:[],materials:[]}},completed('b',2,{...actual,hours:0})];
  assert.deepEqual(summarizeCompletedJobs(rows).productivity,[{basis:'area',count:0,excluded:2,scope:0,plannedHours:0,actualHours:0,plannedRate:null,actualRate:null}]);
  assert.deepEqual(summarizeCompletedJobs([]).productivity,[]);
+});
+
+
+test('estimate-to-quote preparation transfers only a positive, supported proposed price',()=>{
+ const input={...base,price:250.25,privateNotes:'PRIVATE',materials:[{name:'PRIVATE_COST',unit:'bag',basis:'fixed',quantityPerUnit:1,packageCost:5}]};
+ const before=structuredClone(input);
+ assert.deepEqual(quoteDraftFromEstimate(input),{priceCents:25025});
+ assert.deepEqual(input,before);
+ assert.deepEqual(quoteDraftFromEstimate({...base,price:1000000}),{priceCents:100000000});
+ for(const patch of [{price:0},{price:1000000.01},{crewSize:0},{sections:[],laborBasis:'area'},{price:NaN}])assert.equal(quoteDraftFromEstimate({...base,...patch}),null);
+ for(const bad of [null,{},[],{priceCents:0},{priceCents:1.5},{priceCents:100000001},{priceCents:100,customer:'PRIVATE'},{priceCents:'100'}])assert.equal(validEstimateQuoteDraft(bad),false);
+ assert.equal(validEstimateQuoteDraft({priceCents:1}),true);
 });
