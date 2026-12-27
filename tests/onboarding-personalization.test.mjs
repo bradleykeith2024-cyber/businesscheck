@@ -40,3 +40,28 @@ test('service industry starters use existing role-visible tools, with honest gen
  for(const role of ['member','viewer','unknown'])assert.equal(industryStarterTools({industry:'Cleaning'},role,tools),null);
  assert.equal(industryStarterTools({industry:'HVAC'},'owner',[]),null);
 });
+
+test('industry playbooks contain actionable instructions only for available service tools',async()=>{
+ const {industryStarterGuide,industryEstimateStarter}=await import('../onboarding-personalization.js');
+ const all=['quotes','jobs','customers','estimate','contracts','campaigns','reports'];
+ for(const [industry,basis] of [['Cleaning','area'],['Lawn care','area'],['Contractor','area'],['Mobile detailing','fixed'],['HVAC','fixed'],['Hair salon','fixed'],['Freelancer','fixed'],['Plumbing','fixed'],['Electrician','fixed'],['Painting','area'],['Pressure washing','area'],['Roofing','area'],['Pest control','fixed'],['Pool cleaning','fixed'],['Pet grooming','fixed']]){
+  const guide=industryStarterGuide({industry},'owner',all);
+  assert.ok(guide.tools.length>=3);
+  assert.ok(guide.tools.every(t=>all.includes(t.key)&&t.description.length>20));
+  const hint=industryEstimateStarter({industry},'admin');
+  assert.equal(hint.basis,basis);
+  assert.deepEqual(Object.keys(hint),['name','basis','description']);
+  assert.ok(!Object.hasOwn(hint,'productivity'));
+ }
+ const filtered=industryStarterGuide({industry:'Lawn care'},'admin',['quotes']);
+ assert.deepEqual(filtered.tools.map(t=>t.key),['quotes']);
+ for(const role of ['member','viewer','unknown']){
+  assert.equal(industryStarterGuide({industry:'Painting'},role,all),null);
+  assert.equal(industryEstimateStarter({industry:'Painting'},role),null);
+ }
+ for(const industry of ['Retail','Restaurant','Ecommerce','Other']){
+  assert.equal(industryStarterGuide({industry},'owner',all),null);
+  assert.equal(industryEstimateStarter({industry},'owner'),null);
+ }
+ assert.equal(industryStarterGuide({industry:'HVAC'},'owner',[]),null);
+});
