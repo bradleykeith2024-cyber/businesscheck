@@ -506,6 +506,30 @@ try{
    assert.ok(await restartTour.isVisible());
    console.log('PASS: optional owner tour '+label+' — skip/reload, highlight, keyboard exit, finish/restart, no mutations or AI calls.');
    const finder=page.getByRole('searchbox',{name:'Search workspace tools',exact:true});
+   {
+    const toggle=page.locator('summary').filter({hasText:/^Job Intelligence$/});
+    await toggle.click();
+    const job=toggle.locator('..');
+    await job.getByLabel('Productivity basis').selectOption('fixed');
+    await job.getByLabel('Basis units per worker-hour').fill('0.25');
+    await job.getByLabel('Loaded labor cost per worker-hour').fill('30');
+    await job.getByLabel('Proposed customer price').fill('200');
+    await job.getByRole('button',{name:'Calculate estimate',exact:true}).click();
+    await job.getByText('Compare a completed job with this estimate',{exact:true}).click();
+    for(const [key,value] of [['Actual revenue','200'],['Actual loaded labor','150'],['Actual materials','10'],['Other costs including overhead','0'],['Actual paid worker-hours','5']])
+     await job.getByLabel(key).fill(value);
+    await job.getByRole('button',{name:'Compare actual results'}).click();
+    await job.getByText('-$40.00',{exact:true}).waitFor();
+    await job.getByText('1 over',{exact:true}).waitFor();
+    await fit(page,'Completed job comparison '+label);
+    await job.getByLabel('Actual revenue').fill('210');
+    assert.equal(await job.getByText('-$40.00',{exact:true}).count(),0);
+    await job.getByLabel('Proposed customer price').fill('220');
+    assert.equal(await job.getByLabel('Actual revenue').count(),0);
+    assert.deepEqual(mutations,[]);
+    assert.equal(advisorPosts,0);
+    await toggle.click();
+   }
    await finder.fill('quotes');
    assert.ok(await page.getByRole('button',{name:'Go to Quotes & invoices',exact:true}).isVisible());
    await finder.fill('no matching fictional term');
