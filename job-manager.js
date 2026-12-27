@@ -22,7 +22,7 @@ export function mountJobManager(root,workspace,role){
  assignee.add(new Option('Unassigned',''));
  form.append(field('Job title',title),field('Scheduled date',date),field('Job location',location),field('Employee instructions',instructions));
  if(owner)form.append(field('Assign to',assignee));
- const cancelEdit=el('button','Cancel edit');cancelEdit.type='button';cancelEdit.hidden=true;form.append(save,cancelEdit);
+ const cancelEdit=el('button','Cancel edit'),draftNotice=el('p');cancelEdit.type='button';cancelEdit.hidden=true;draftNotice.hidden=true;draftNotice.setAttribute('role','status');form.prepend(draftNotice);form.append(save,cancelEdit);
  const calendar=el('section'),filters=el('div'),search=el('input'),jobStatus=el('select'),clearFilters=el('button','Clear job filters');
  search.type='search';search.maxLength=120;search.autocomplete='off';search.placeholder='Job title or location';
  search.style.cssText='display:block;width:100%;min-height:44px;padding:10px;border:1px solid #b8c9d9;border-radius:8px';
@@ -73,8 +73,8 @@ export function mountJobManager(root,workspace,role){
   }
   loaded=true;render();
  }
- function resetEdit(){editing=null;form.reset();save.textContent='Schedule job';cancelEdit.hidden=true;}
- function beginEdit(job){if(busy)return;editing=job;title.value=job.title;date.value=job.scheduled_date;location.value=job.location||'';instructions.value=job.instructions||'';if(owner&&rosterReady){if(job.assigned_account_id&&!people.has(job.assigned_account_id))assignee.add(new Option('Current assigned employee',job.assigned_account_id));assignee.value=job.assigned_account_id||'';}save.textContent='Save job changes';cancelEdit.hidden=false;title.focus();}
+ function resetEdit(){editing=null;form.reset();save.textContent='Schedule job';cancelEdit.hidden=true;draftNotice.hidden=true;draftNotice.textContent='';}
+ function beginEdit(job){if(busy)return;draftNotice.hidden=true;draftNotice.textContent='';editing=job;title.value=job.title;date.value=job.scheduled_date;location.value=job.location||'';instructions.value=job.instructions||'';if(owner&&rosterReady){if(job.assigned_account_id&&!people.has(job.assigned_account_id))assignee.add(new Option('Current assigned employee',job.assigned_account_id));assignee.value=job.assigned_account_id||'';}save.textContent='Save job changes';cancelEdit.hidden=false;title.focus();}
  cancelEdit.onclick=resetEdit;
  async function perform(action){
   if(busy)return;setBusy(true);status.textContent='Updating schedule…';
@@ -88,4 +88,11 @@ export function mountJobManager(root,workspace,role){
  }
  form.onsubmit=e=>{e.preventDefault();if(!manager||busy||!form.reportValidity())return;void perform(async()=>{const body={title:title.value.trim(),scheduled_date:date.value,location:location.value.trim(),instructions:instructions.value.trim(),...(owner&&rosterReady?{assigned_account_id:assignee.value||null}:{})};await customerRequest(route(editing?{id:editing.id,revision:String(editing.revision)}:{}),{method:editing?'PUT':'POST',body});});};
  month.onchange=()=>{if(!busy){if(!month.value)month.value=localMonth();selectedDay='';void perform();}};refresh.onclick=()=>void perform();void perform();
+ return {prepareDraft(draft){
+  if(!manager||!root.isConnected||busy||!loaded||!draft||typeof draft.title!=='string'||!draft.title.trim()||draft.title.length>160||Object.keys(draft).length!==1)return 'unavailable';
+  if((editing||title.value||date.value||location.value||instructions.value||assignee.value)&&!window.confirm('Replace the unsaved job form with a new quote-based draft? No saved job will change.'))return 'cancelled';
+  resetEdit();title.value=draft.title;draftNotice.hidden=false;
+  draftNotice.textContent='Unsaved job draft. Review the copied service title for confidential details, choose a date, and add only information appropriate for the assigned crew. The quote stays separate.';
+  return 'prepared';
+ },focusDraft(){if(manager&&root.isConnected&&!busy)title.focus({preventScroll:true});}};
 }
