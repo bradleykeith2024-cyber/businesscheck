@@ -99,6 +99,14 @@ try{
    await page.locator('#demo-scenario').waitFor();
    await page.waitForFunction(()=>document.querySelector('#demo-scenario').disabled===false);
    const baseline=requests.length;
+   assert.equal(await page.locator('#industry-demo-select option').count(),15);
+   assert.equal(await page.locator('#industry-demo-heading').textContent(),'Cleaning workflow');
+   await page.locator('#industry-demo-select').selectOption('Painting');
+   assert.equal(await page.locator('#industry-demo-heading').textContent(),'Painting workflow');
+   assert.match(await page.locator('#industry-demo-steps').textContent(),/Measure paintable surfaces/);
+   await page.locator('#industry-demo-select').selectOption('Roofing & exterior work');
+   assert.equal(await page.locator('#industry-demo-heading').textContent(),'Roofing & exterior work workflow');
+   assert.equal(await page.locator('#industry-demo-steps li').count(),3);
    const results=async()=>Promise.all(['labor','cost','remaining'].map(key=>page.locator('#demo-'+key).textContent()));
    assert.deepEqual(await results(),['$90.00','$105.00','$45.00']);
    await page.locator('#demo-scenario').selectOption('repair');
@@ -127,6 +135,7 @@ try{
    const fresh=await context.newPage();
    await fresh.goto(origin+'/welcome.html');
    await fresh.waitForFunction(()=>document.querySelector('#demo-scenario').disabled===false);
+   assert.equal(await fresh.locator('#industry-demo-select').inputValue(),'Cleaning');
    assert.equal(await fresh.locator('#demo-scenario').inputValue(),'cleaning');
    assert.equal(await fresh.locator('#demo-remaining').textContent(),'$45.00');
    assert.deepEqual(blocked,[],'The public quote must not attempt API, provider, external or non-GET requests');
@@ -142,6 +151,9 @@ try{
    const page=await context.newPage();
    await page.goto(origin+'/welcome.html');
    assert.equal(await page.locator('#demo-remaining').textContent(),'$45.00');
+   assert.equal(await page.locator('#industry-demo-select').isEnabled(),false);
+   assert.equal(await page.locator('#industry-demo-heading').textContent(),'Cleaning workflow');
+   assert.equal(await page.locator('#industry-demo-steps li').count(),3);
    for(const key of ['scenario','hours','rate','materials','price'])assert.equal(await page.locator('#demo-'+key).isEnabled(),false);
    assert.ok(await page.getByText('The fictional default example is shown; enable JavaScript to adjust it.',{exact:true}).isVisible());
    await fit(page,'No-JavaScript quote');
