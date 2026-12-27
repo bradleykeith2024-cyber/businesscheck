@@ -147,3 +147,49 @@ for(const mode of ['internal','external'])test('withdrawing and re-inviting a fi
  assert.equal((await call(feedback,'/api/pilot-feedback?summary=true',b)).status,200);
  assert.deepEqual(businessState(),before);
 });
+
+test('denied first-time external sign-ins never provision accounts, workspaces or sessions',async t=>{
+ const {sql,env,login,cookie,call,getWorkspaces}=fixture(t,'external');
+ const internal=await login(identities.b);
+ const internalCookie=cookie(internal);
+ const internalWorkspaces=(await (await getWorkspaces(internalCookie)).json()).workspaces;
+ assert.equal(internalWorkspaces.length,1);
+ const tables=['accounts','account_identities','workspaces','memberships','account_sessions','workspace_documents','billing_accounts','payment_ledger','account_restrictions','pilot_feedback','workspace_deletion_requests'];
+ const snapshot=()=>tables.map(name=>sql.prepare('SELECT * FROM '+name+' ORDER BY rowid').all());
+ const baseline=snapshot(),config={...env};
+ const denials=[
+  {identity:identities.a,patch:{CUSTOMER_EXTERNAL_PILOT_ENABLED:'false'}},
+  {identity:identities.a,patch:{CUSTOMER_EXTERNAL_PILOT_EMAILS:'[]'}},
+  {identity:identities.a,patch:{CUSTOMER_EXTERNAL_PILOT_EMAILS:'["owner-a@example.test","owner-b@example.test"]'}},
+  {identity:identities.a,patch:{CUSTOMER_EXTERNAL_PILOT_EMAILS:'["owner-a@example.test","extra-1@example.test","extra-2@example.test","extra-3@example.test"]'}},
+  {identity:identities.a,patch:{WORKSPACE_PRIVACY_ENABLED:'false'}},
+  {identity:identities.a,patch:{PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true'}},
+  {identity:identities.a,patch:{CUSTOMER_AI_ENABLED:'true'}},
+  {identity:{...identities.a,emailVerified:false},patch:{}},
+  {identity:{...identities.a,subject:'uninvited',email:'uninvited@example.test'},patch:{}}
+ ];
+ for(const {identity,patch} of denials){
+  for(const key of Object.keys(env))if(!(key in config))delete env[key];
+  Object.assign(env,config,patch);
+  await assert.rejects(login(identity),/Pilot admission denied/);
+  assert.deepEqual(snapshot(),baseline,'denied admission must not provision or mutate business/session rows');
+  assert.equal((await call(session,'/api/session',internalCookie)).status,200);
+ }
+ for(const key of Object.keys(env))if(!(key in config))delete env[key];
+ Object.assign(env,config);
+ const admitted=await login(identities.a);
+ assert.equal(admitted.created,true);
+ const admittedCookie=cookie(admitted);
+ const admittedWorkspaces=(await (await getWorkspaces(admittedCookie)).json()).workspaces;
+ assert.equal(admittedWorkspaces.length,1);
+ assert.notEqual(admittedWorkspaces[0].id,internalWorkspaces[0].id);
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM accounts').get().n,2);
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM account_sessions').get().n,2);
+ const admittedState=snapshot();
+ env.CUSTOMER_EXTERNAL_PILOT_ENABLED='false';
+ await assert.rejects(login(identities.a),/Pilot admission denied/);
+ assert.deepEqual(snapshot(),admittedState,'disabled external admission must not issue a new session');
+ assert.equal((await call(session,'/api/session',internalCookie)).status,200);
+ // Disabling admission is deliberately not a substitute for scoped revocation.
+ assert.equal((await call(session,'/api/session',admittedCookie)).status,200);
+});
