@@ -1,6 +1,6 @@
 // Read-only business partner. Uses verified saved documents, never prompts a provider,
 // writes records, sends messages or includes customer names/contact details in its output.
-import {localDay,validDay,validGrowthState,previousMonth,campaignSignals} from './growth-engine.js';
+import {localDay,validDay,validGrowthState,previousMonth,campaignSignals,repeatedJobDriver} from './growth-engine.js';
 import {completedJobSignals} from './growth-snapshot.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 import {summarizeFinances} from './financial-summary.js';
@@ -93,9 +93,10 @@ export function businessBriefing(docs,role,today){
  }
  const jobs=completedJobSignals({payload:docs?.estimates});
  if(jobs){
-  const adverse=jobs.lossJobs>0||jobs.hoursOverJobs>0||jobs.profitChange<0;
-  const evidence=jobs.count+' saved completed-job snapshots: '+jobs.lossJobs+' recorded losses; '+jobs.hoursOverJobs+' exceeded estimated paid hours. Total job profit difference versus estimates: '+money(jobs.profitChange)+'. Job snapshots may overlap financial records and do not establish overall business profit.';
-  const action=adverse?'Review the saved job comparisons and adjust one scope, pricing or crew assumption before estimating similar work.':'Review saved comparisons before repeating pricing or crew assumptions on similar work.';
+  const driver=repeatedJobDriver(jobs);
+  const adverse=jobs.lossJobs>0||jobs.hoursOverJobs>0||jobs.profitChange<0||!!driver;
+  const evidence=jobs.count+' saved completed-job snapshots: '+jobs.lossJobs+' recorded losses; '+jobs.hoursOverJobs+' exceeded estimated paid hours. Total job profit difference versus estimates: '+money(jobs.profitChange)+'. Job snapshots may overlap financial records and do not establish overall business profit.'+(driver?' '+driver.evidence:'');
+  const action=driver?driver.action:adverse?'Review the saved job comparisons and adjust one scope, pricing or crew assumption before estimating similar work.':'Review saved comparisons before repeating pricing or crew assumptions on similar work.';
   if(adverse)signals.splice(Math.min(2,signals.length),0,{tool:'estimate',title:'Completed-job performance',evidence,action});
   else item('estimate','Completed-job performance',evidence,action);
  }else if(validEstimatePayload(docs?.estimates)&&!(docs.estimates.completedJobs||[]).length){

@@ -63,7 +63,24 @@ export function retentionSignals(records,today){
  return {active:active.length,dated:dated.length,candidates};
 }
 function validRetention(r){return !!r&&[r.active,r.dated,r.candidates].every(safeInt)&&r.active<=500&&r.candidates<=r.dated&&r.dated<=r.active;}
-function validJobSignals(j){return exact(j,['count','lossJobs','hoursOverJobs','profitChange'])&&safeInt(j.count)&&j.count>0&&j.count<=50&&safeInt(j.lossJobs)&&j.lossJobs<=j.count&&safeInt(j.hoursOverJobs)&&j.hoursOverJobs<=j.count&&Number.isSafeInteger(j.profitChange);}
+const jobDriverActions=Object.freeze({
+ 'Revenue below estimate':'Review unpriced scope changes, discounts and the price agreed for similar jobs.',
+ 'Labor above estimate':'Compare recorded crew hours, setup time and loaded labor rates before changing the estimate.',
+ 'Materials above estimate':'Review measured quantities, waste, packaging and supplier costs before the next purchase.',
+ 'Other costs above estimate':'Check travel, equipment and allocated overhead before pricing similar work.'
+});
+function validJobSignals(j){
+ const keys=['count','lossJobs','hoursOverJobs','profitChange'];
+ if(!obj(j)||!exact(j,own(j,'driver')?[...keys,'driver']:keys)||!safeInt(j.count)||j.count<1||j.count>50||!safeInt(j.lossJobs)||j.lossJobs>j.count||!safeInt(j.hoursOverJobs)||j.hoursOverJobs>j.count||!Number.isSafeInteger(j.profitChange))return false;
+ if(!own(j,'driver'))return true;
+ const d=j.driver;
+ return exact(d,['label','count','amount'])&&typeof d.label==='string'&&own(jobDriverActions,d.label)&&safeInt(d.count)&&d.count>=2&&d.count<=j.count&&safeInt(d.amount)&&d.amount>0;
+}
+export function repeatedJobDriver(jobs){
+ if(!validJobSignals(jobs)||!jobs.driver)return null;
+ const d=jobs.driver;
+ return {evidence:d.label+' on '+d.count+' of '+jobs.count+' saved jobs ('+(d.amount/100).toLocaleString('en-US',{style:'currency',currency:'USD'})+' in unfavorable differences before offsets).',action:jobDriverActions[d.label]};
+}
 // Campaign records can predate spend tracking. Missing spend is not zero.
 export function campaignSignals(payload){
  const records=payload?.records;
@@ -114,7 +131,8 @@ export function evaluateGrowth(snapshot,state,today){
  if(safeInt(p.due)&&p.due>0)recommend('followup',p.due+' recorded customer follow-up'+(p.due===1?' is':'s are')+' due. Review each before contacting anyone.');
  else if(safeInt(p.customerCount)&&p.customerCount>0&&p.tracked===0)recommend('followupdates','Customer records exist, but no valid follow-up dates are recorded.');
  if(retention?.candidates>0)recommend('retention',retention.candidates+' of '+retention.dated+' dated active customer records have no recorded service in at least 90 days and no recorded upcoming service. Verify actual needs and consent before any outreach; this does not establish churn.');
- if(jobs&&(jobs.lossJobs>0||jobs.hoursOverJobs>0||jobs.profitChange<0))recommend('jobprofit',jobs.lossJobs+' of '+jobs.count+' saved completed jobs recorded a loss and '+jobs.hoursOverJobs+' exceeded estimated paid hours. Total recorded job profit differed from estimates by '+money(jobs.profitChange)+'. Review scope and entered costs; these snapshots are separate from financial reports.');
+ const driver=repeatedJobDriver(jobs);
+ if(jobs&&(jobs.lossJobs>0||jobs.hoursOverJobs>0||jobs.profitChange<0||driver))recommend('jobprofit',jobs.lossJobs+' of '+jobs.count+' saved completed jobs recorded a loss and '+jobs.hoursOverJobs+' exceeded estimated paid hours. Total recorded job profit differed from estimates by '+money(jobs.profitChange)+'. '+(driver?driver.evidence+' '+driver.action+' ':'Review scope and entered costs. ')+'These snapshots are separate from financial reports.');
  if(campaigns&&(campaigns.noConversion||campaigns.belowSpend))recommend('campaignreview',campaigns.noConversion+' saved campaigns with recorded messages have no recorded conversions; '+campaigns.belowSpend+' recorded revenue below known campaign spend. Counts can overlap. Check attribution and missing costs; these are not net profit or predictions.');
  if(state.competitors.length<3)recommend('competitors','You have '+state.competitors.length+' of three suggested competitor observations.');
  else recommend('offer','Three or more competitor observations are available. Check their accuracy and choose a real differentiator.');

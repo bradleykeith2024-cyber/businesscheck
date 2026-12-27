@@ -9,7 +9,8 @@ export function completedJobSignals(estimates){
  try{
   const x=summarizeCompletedJobs(estimates.payload.completedJobs||[]);
   if(!x.count)return null;
-  return {count:x.count,lossJobs:x.lossJobs,hoursOverJobs:x.hoursOverJobs,profitChange:x.profitChange};
+  const strongest=x.drivers[0];
+  return {count:x.count,lossJobs:x.lossJobs,hoursOverJobs:x.hoursOverJobs,profitChange:x.profitChange,...(strongest?{driver:{label:strongest.label,count:strongest.count,amount:strongest.amount}}:{})};
  }catch{return null;}
 }
 export function snapshotFromDocuments(customers,financial,costs,today,estimates=null,campaigns=null){
