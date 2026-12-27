@@ -1,4 +1,4 @@
-import {compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
+import {summarizeCompletedJobs,compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 
@@ -13,8 +13,8 @@ export function mountJobEstimator(root,workspace){
  const sectionRows=[],materialRows=[];
  const savedPanel=el('section'),savedList=el('ul'),savedStatus=el('p'),refresh=el('button','Refresh saved estimates'),recordName=el('input'),saveRecord=el('button','Save estimate'),newRecord=el('button','New estimate');
  refresh.type=saveRecord.type=newRecord.type='button';recordName.maxLength=160;savedStatus.setAttribute('role','status');saveRecord.disabled=true;let records=[],completedJobs=[],revision=0,ready=false,busy=false,current=null,calculated=null;
- const completedList=el('ul');
- savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,savedList,field('Estimate name',recordName),saveRecord,newRecord,el('h3','Saved completed jobs'),completedList);
+ const completedList=el('ul'),completedSummary=el('section');
+ savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,savedList,field('Estimate name',recordName),saveRecord,newRecord,el('h3','Saved completed jobs'),completedSummary,completedList);
  const addSection=el('button','Add rectangular section'),addMaterial=el('button','Add material'),calculate=el('button','Calculate estimate');
  addSection.type=addMaterial.type='button';calculate.type='submit';
  function row(container,rows,fields,read){
@@ -124,7 +124,33 @@ export function mountJobEstimator(root,workspace){
   panel.append(entry,output);
   return panel;
  }
+ function renderCompletedSummary(){
+  completedSummary.replaceChildren();
+  if(!ready){completedSummary.append(el('p','Saved job summary unavailable.'));return;}
+  if(!completedJobs.length){completedSummary.append(el('p','Save completed jobs to see profitability and efficiency patterns.'));return;}
+  try{
+   const x=summarizeCompletedJobs(completedJobs),dl=el('dl'),dollars=c=>currency.format(c/100),percent=v=>v===null?'Unavailable':fmt.format(v)+'%';
+   completedSummary.append(el('h4','Recorded job performance'),el('p',x.count+' saved completed job(s). Based on entered amounts only, separate from financial reports and taxes.'));
+   for(const [label,value] of [['Actual revenue',dollars(x.revenue)],['Actual costs',dollars(x.costs)],['Actual job profit',dollars(x.profit)],['Estimated job profit',dollars(x.plannedProfit)],['Profit difference',dollars(x.profitChange)],['Actual margin',percent(x.margin)],['Estimated margin',percent(x.plannedMargin)],['Actual paid worker-hours',fmt.format(x.hours)],['Estimated paid worker-hours',fmt.format(x.plannedHours)],['Profit per paid worker-hour',x.profitPerHour===null?'Unavailable (zero hours in one or more jobs)':dollars(x.profitPerHour)],['Jobs with losses',String(x.lossJobs)],['Jobs over estimated hours',String(x.hoursOverJobs)]])line(dl,label,value);
+   completedSummary.append(dl);
+   if(x.drivers.length){
+    completedSummary.append(el('h4','Repeated unfavorable differences'));
+    const list=el('ul');
+    for(const d of x.drivers)list.append(el('li',d.label+' on '+d.count+' jobs ('+dollars(d.amount)+' in unfavorable differences before offsets). '+d.advice));
+    completedSummary.append(list);
+   }
+   if(x.latest&&x.previous){
+    completedSummary.append(el('h4','Recent saved jobs compared with prior saved jobs'),el('p','Latest three versus preceding three by save order. Save dates may differ from completion dates and job scope may differ.'));
+    const trend=el('dl');
+    line(trend,'Latest three margin',percent(x.latest.margin));line(trend,'Previous three margin',percent(x.previous.margin));
+    line(trend,'Latest three actual / estimated hours',fmt.format(x.latest.hours)+' / '+fmt.format(x.latest.plannedHours));
+    line(trend,'Previous three actual / estimated hours',fmt.format(x.previous.hours)+' / '+fmt.format(x.previous.plannedHours));
+    completedSummary.append(trend);
+   }
+  }catch{completedSummary.append(el('p','Saved job summary unavailable: recorded totals exceed supported limits.'));}
+ }
  function renderSaved(){
+  renderCompletedSummary();
   savedList.replaceChildren();completedList.replaceChildren();
   for(const report of completedJobs){
    const row=el('li'),r=compareCompletedJob(report.input,report.actual),remove=el('button','Delete completed job');
