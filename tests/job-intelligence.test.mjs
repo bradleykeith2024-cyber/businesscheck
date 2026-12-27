@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quoteDraftFromEstimate,validEstimateQuoteDraft,completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
+import {matchesSavedJobName,quoteDraftFromEstimate,validEstimateQuoteDraft,completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
 import {validEstimatePayload} from '../server-preparation/estimate-validation.js';
 const base={sections:[{length:20,width:30}],crewSize:2,productivity:100,hourlyLaborCost:25,setupHours:0.5,price:500,otherCosts:20};
 test('rectangular sections return combined area and sum of individual perimeters',()=>{
@@ -183,4 +183,15 @@ test('estimate-to-quote preparation transfers only a positive, supported propose
  for(const patch of [{price:0},{price:1000000.01},{crewSize:0},{sections:[],laborBasis:'area'},{price:NaN}])assert.equal(quoteDraftFromEstimate({...base,...patch}),null);
  for(const bad of [null,{},[],{priceCents:0},{priceCents:1.5},{priceCents:100000001},{priceCents:100,customer:'PRIVATE'},{priceCents:'100'}])assert.equal(validEstimateQuoteDraft(bad),false);
  assert.equal(validEstimateQuoteDraft({priceCents:1}),true);
+});
+
+
+test('saved job name search is case-insensitive and requires every query term',()=>{
+ const row={name:'Fictional lawn maintenance',privateNotes:'secret data'};
+ assert.equal(matchesSavedJobName(row,'   MAINTENANCE lawn  '),true);
+ assert.equal(matchesSavedJobName(row,''),true);
+ assert.equal(matchesSavedJobName(row,'lawn cleaning'),false);
+ assert.equal(matchesSavedJobName(row,'secret'),false);
+ assert.equal(matchesSavedJobName(null,'lawn'),false);
+ assert.equal(matchesSavedJobName(row,null),false);
 });

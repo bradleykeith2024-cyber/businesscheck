@@ -578,6 +578,17 @@ try{
     await job.getByText('Fictional completed job',{exact:true}).waitFor();
     await job.getByRole('heading',{name:'Recorded job performance'}).waitFor();
     await job.getByRole('heading',{name:'Scope per paid worker-hour'}).waitFor();
+    const savedSearch=job.getByLabel('Search completed jobs',{exact:true});
+    await savedSearch.fill('Not a saved job');
+    await job.getByText('No matching completed jobs.',{exact:true}).waitFor();
+    assert.equal(await job.getByText('Fictional completed job',{exact:true}).isVisible(),false);
+    await job.getByRole('heading',{name:'Recorded job performance'}).waitFor();
+    await savedSearch.fill('COMPLETED fictional');
+    await job.getByText('1 of 1 completed jobs shown.',{exact:true}).waitFor();
+    await job.getByText('Review saved comparison',{exact:true}).click();
+    await job.getByText('$220.00 / $200.00',{exact:true}).waitFor();
+    await job.getByText('$120.00 / $150.00',{exact:true}).waitFor();
+    await savedSearch.fill('');
     await job.getByText('0.25 jobs',{exact:true}).waitFor();
     await job.getByText('0.2 jobs',{exact:true}).waitFor();
     await job.getByText('1 saved completed job(s). Based on entered amounts only, separate from financial reports and taxes.',{exact:true}).waitFor();

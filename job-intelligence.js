@@ -196,3 +196,11 @@ export function quoteDraftFromEstimate(input){
   return validEstimateQuoteDraft(draft)?draft:null;
  }catch{return null;}
 }
+
+
+// Search the currently loaded private list only. A query never leaves the browser.
+export function matchesSavedJobName(record,query=''){
+ if(typeof record?.name!=='string'||typeof query!=='string')return false;
+ const name=record.name.toLowerCase();
+ return query.trim().toLowerCase().split(/\s+/).every(term=>name.includes(term));
+}

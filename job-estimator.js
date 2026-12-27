@@ -1,4 +1,4 @@
-import {quoteDraftFromEstimate,completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
+import {matchesSavedJobName,quoteDraftFromEstimate,completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
 import {industryEstimateStarter} from './onboarding-personalization.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
@@ -15,8 +15,25 @@ export function mountJobEstimator(root,workspace,{onPrepareQuote}={}){
  const savedPanel=el('section'),savedList=el('ul'),savedStatus=el('p'),refresh=el('button','Refresh saved estimates'),recordName=el('input'),saveRecord=el('button','Save estimate'),newRecord=el('button','New estimate');
  refresh.type=saveRecord.type=newRecord.type='button';recordName.maxLength=160;savedStatus.setAttribute('role','status');saveRecord.disabled=true;let records=[],completedJobs=[],revision=0,ready=false,busy=false,current=null,calculated=null;
  const completedList=el('ul'),completedSummary=el('section'),exportCompleted=el('button','Download completed jobs CSV');
+ function searchControl(label){
+  const input=el('input'),status=el('p');
+  input.type='search';input.maxLength=160;input.autocomplete='off';input.style.cssText='display:block;width:100%;box-sizing:border-box;min-height:44px';
+  status.setAttribute('role','status');status.hidden=true;
+  const panel=el('div');panel.append(field(label,input),status);
+  input.oninput=applyFilters;
+  return {input,status,panel};
+ }
+ const estimateSearch=searchControl('Search saved estimates'),completedSearch=searchControl('Search completed jobs');
+ function applyFilters(){
+  for(const [control,items,list,label] of [[estimateSearch,records,savedList,'saved estimates'],[completedSearch,completedJobs,completedList,'completed jobs']]){
+   let shown=0;
+   items.forEach((record,i)=>{const visible=matchesSavedJobName(record,control.input.value);list.children[i].hidden=!visible;if(visible)shown++;});
+   control.input.disabled=!ready;control.status.hidden=!ready;
+   control.status.textContent=!items.length?'No '+label+' yet.':shown?shown+' of '+items.length+' '+label+' shown.':'No matching '+label+'.';
+  }
+ }
  exportCompleted.type='button';exportCompleted.disabled=true;
- savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,savedList,field('Estimate name',recordName),saveRecord,newRecord,el('h3','Saved completed jobs'),completedSummary,exportCompleted,el('p','Downloads saved job names and figures to your device. Keep the file private. No records are sent or changed.'),completedList);
+ savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,estimateSearch.panel,savedList,field('Estimate name',recordName),saveRecord,newRecord,el('h3','Saved completed jobs'),completedSummary,exportCompleted,el('p','Downloads all saved job names and figures to your device, even when the list is filtered. Keep the file private. No records are sent or changed.'),completedSearch.panel,completedList);
  const addSection=el('button','Add rectangular section'),addMaterial=el('button','Add material'),calculate=el('button','Calculate estimate');
  addSection.type=addMaterial.type='button';calculate.type='submit';
  function row(container,rows,fields,read){
@@ -184,7 +201,16 @@ export function mountJobEstimator(root,workspace,{onPrepareQuote}={}){
    const row=el('li'),r=compareCompletedJob(report.input,report.actual),remove=el('button','Delete completed job');
    remove.type='button';remove.disabled=busy;
    const dollars=c=>currency.format(c/100);
-   row.append(el('strong',report.name),el('p','Recorded costs '+dollars(r.costCents)+' · Job profit '+dollars(r.profitCents)+' · Profit change '+dollars(r.profitChangeCents)+' · Paid worker-hours '+fmt.format(report.actual.hours)),remove);
+   const plan=estimateJob(report.input),actual=report.actual,review=el('details'),comparison=el('dl');
+   review.append(el('summary','Review saved comparison'),el('p','Estimated / recorded amounts for this saved job, based only on entered data; not a financial ledger.'));
+   const amounts=[['Revenue',dollars(plan.revenueCents),currency.format(actual.revenue)],['Labor',dollars(plan.laborCents),currency.format(actual.labor)],
+    ['Materials',dollars(plan.materialCents),currency.format(actual.materials)],['Other costs',dollars(plan.otherCents),currency.format(actual.other)],
+    ['Total costs',dollars(plan.totalCostCents),dollars(r.costCents)],['Job profit',dollars(plan.profitCents),dollars(r.profitCents)],
+    ['Paid worker-hours',fmt.format(plan.paidWorkerHours),fmt.format(actual.hours)],
+    ['Job margin',plan.marginPercent===null?'Unavailable':fmt.format(plan.marginPercent)+'%',r.marginPercent===null?'Unavailable':fmt.format(r.marginPercent)+'%']];
+   for(const [label,planned,recorded] of amounts)line(comparison,label,planned+' / '+recorded);
+   review.append(comparison);
+   row.append(el('strong',report.name),el('p','Recorded costs '+dollars(r.costCents)+' · Job profit '+dollars(r.profitCents)+' · Profit change '+dollars(r.profitChangeCents)+' · Paid worker-hours '+fmt.format(report.actual.hours)),review,remove);
    remove.setAttribute('aria-label','Delete completed job '+report.name);
    remove.onclick=()=>{if(!busy&&window.confirm('Delete completed job '+report.name+'?'))void persist(records,current,completedJobs.filter(x=>x.id!==report.id));};
    completedList.append(row);
@@ -196,6 +222,7 @@ export function mountJobEstimator(root,workspace,{onPrepareQuote}={}){
    remove.onclick=()=>{if(!busy&&window.confirm('Delete saved estimate '+record.name+'?'))void persist(records.filter(r=>r.id!==record.id),record.id===current?null:current);};
    row.append(load,remove);savedList.append(row);
   }
+  applyFilters();
  }
  function syncControls(){exportCompleted.disabled=busy||!ready||!completedJobs.length;refresh.disabled=newRecord.disabled=busy;saveRecord.disabled=busy||!ready||!calculated;renderSaved();}
  function openRecord(record){
