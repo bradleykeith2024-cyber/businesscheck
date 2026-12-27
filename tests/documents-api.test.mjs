@@ -56,3 +56,15 @@ test('profile optional answers are validated on create and revision update',asyn
   assert.equal((await handler({request:req(method,valid,{Origin:'https://other.example'},target),env:env()})).status,403);
  }
 });
+
+test('completed job snapshots use estimate validation and older clients cannot drop saved reports',async()=>{
+ const target=url.replace('customers','estimates');
+ const report={id:'r1',name:'Fictional job',updatedAt:1,input:{sections:[],materials:[],crewSize:1,laborBasis:'fixed',productivity:1,hourlyLaborCost:25,price:50},actual:{revenue:50,labor:20,materials:0,other:0,hours:1}};
+ const payload={estimates:[],completedJobs:[report]};
+ assert.equal((await api.onRequestPost({request:req('POST',{payload,revision:0},{},target),env:env()})).status,201);
+ const doc={payload:JSON.stringify(payload),revision:1};
+ const update=body=>api.onRequestPut({request:req('PUT',{payload:body,revision:1},{},target),env:env(1,doc)});
+ assert.equal((await update({estimates:[]})).status,409);
+ assert.equal((await update({...payload,completedJobs:[{...report,actual:{...report.actual,revenue:-1}}]})).status,400);
+ assert.equal((await update({estimates:[],completedJobs:[]})).status,200);
+});
