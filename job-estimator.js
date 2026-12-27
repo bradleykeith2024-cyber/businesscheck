@@ -135,6 +135,21 @@ export function mountJobEstimator(root,workspace){
    completedSummary.append(el('h4','Recorded job performance'),el('p',x.count+' saved completed job(s). Based on entered amounts only, separate from financial reports and taxes.'));
    for(const [label,value] of [['Actual revenue',dollars(x.revenue)],['Actual costs',dollars(x.costs)],['Actual job profit',dollars(x.profit)],['Estimated job profit',dollars(x.plannedProfit)],['Profit difference',dollars(x.profitChange)],['Actual margin',percent(x.margin)],['Estimated margin',percent(x.plannedMargin)],['Actual paid worker-hours',fmt.format(x.hours)],['Estimated paid worker-hours',fmt.format(x.plannedHours)],['Profit per paid worker-hour',x.profitPerHour===null?'Unavailable (zero hours in one or more jobs)':dollars(x.profitPerHour)],['Jobs with losses',String(x.lossJobs)],['Jobs over estimated hours',String(x.hoursOverJobs)]])line(dl,label,value);
    completedSummary.append(dl);
+   if(x.productivity.length){
+    completedSummary.append(el('h4','Scope per paid worker-hour'),
+     el('p','Estimated scope divided by total estimated or recorded paid hours for the same saved jobs. Includes setup time. Scope is not measured again; different services, site conditions and job sizes may not be comparable. Do not treat this as a production-rate recommendation.'));
+    const units={area:['Square-foot jobs','sq ft'],perimeter:['Linear-foot jobs','linear ft'],fixed:['Whole-job estimates','jobs']};
+    for(const p of x.productivity){
+     const [label,unit]=units[p.basis],rates=el('dl');
+     completedSummary.append(el('h5',label),el('p',p.count+' eligible saved job(s); '+p.excluded+' excluded for missing positive scope or paid hours.'));
+     if(!p.count){completedSummary.append(el('p','No paid-hour comparison available for this measurement basis.'));continue;}
+     line(rates,'Estimated scope',fmt.format(p.scope)+' '+unit);
+     line(rates,'Estimated / recorded paid worker-hours',fmt.format(p.plannedHours)+' / '+fmt.format(p.actualHours));
+     line(rates,'Estimated scope per estimated paid hour',fmt.format(p.plannedRate)+' '+unit);
+     line(rates,'Estimated scope per recorded paid hour',fmt.format(p.actualRate)+' '+unit);
+     completedSummary.append(rates);
+    }
+   }
    if(x.drivers.length){
     completedSummary.append(el('h4','Repeated unfavorable differences'));
     const list=el('ul');

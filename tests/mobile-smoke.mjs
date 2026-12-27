@@ -560,6 +560,9 @@ try{
     await toggle.click();
     await job.getByText('Fictional completed job',{exact:true}).waitFor();
     await job.getByRole('heading',{name:'Recorded job performance'}).waitFor();
+    await job.getByRole('heading',{name:'Scope per paid worker-hour'}).waitFor();
+    await job.getByText('0.25 jobs',{exact:true}).waitFor();
+    await job.getByText('0.2 jobs',{exact:true}).waitFor();
     await job.getByText('1 saved completed job(s). Based on entered amounts only, separate from financial reports and taxes.',{exact:true}).waitFor();
     assert.equal(await job.getByText('Recent saved jobs compared with prior saved jobs',{exact:true}).count(),0);
     const downloadButton=job.getByRole('button',{name:'Download completed jobs CSV',exact:true});

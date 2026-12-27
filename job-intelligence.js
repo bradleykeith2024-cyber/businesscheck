@@ -117,7 +117,7 @@ export function summarizeCompletedJobs(reports){
   ids.add(r.id);
   const p=estimateJob(r.input),a=r.actual;
   compareCompletedJob(r.input,a);
-  return {id:r.id,savedAt:r.updatedAt,plan:p,actual:{revenue:cents(a.revenue),labor:cents(a.labor),materials:cents(a.materials),other:cents(a.other),hours:a.hours}};
+  return {id:r.id,savedAt:r.updatedAt,basis:r.input.laborBasis??'area',plan:p,actual:{revenue:cents(a.revenue),labor:cents(a.labor),materials:cents(a.materials),other:cents(a.other),hours:a.hours}};
  });
  function total(values){
   let n=0;for(const v of values){n+=v;if(!Number.isSafeInteger(n))throw Error('Completed job totals exceed supported range');}return n;
@@ -146,7 +146,18 @@ export function summarizeCompletedJobs(reports){
  const ordered=[...rows].sort((a,b)=>b.savedAt-a.savedAt||a.id.localeCompare(b.id));
  const latest=ordered.length>=6?group(ordered.slice(0,3)):null;
  const previous=ordered.length>=6?group(ordered.slice(3,6)):null;
- return {...group(rows),drivers,latest,previous};
+ // Compare like measurement bases only, weighting by total paid hours.
+ // The quantity is estimated scope, not a separately measured actual output.
+ const productivity=['area','perimeter','fixed'].map(basis=>{
+  const candidates=rows.filter(r=>r.basis===basis);
+  const scope=r=>basis==='area'?r.plan.measurements.area:basis==='perimeter'?r.plan.measurements.perimeter:1;
+  const eligible=candidates.filter(r=>scope(r)>0&&r.plan.paidWorkerHours>0&&r.actual.hours>0);
+  const measuredScope=eligible.reduce((sum,r)=>sum+scope(r),0);
+  const planned=eligible.reduce((sum,r)=>sum+r.plan.paidWorkerHours,0),actual=eligible.reduce((sum,r)=>sum+r.actual.hours,0);
+  return {basis,count:eligible.length,excluded:candidates.length-eligible.length,scope:measuredScope,plannedHours:planned,actualHours:actual,
+   plannedRate:eligible.length?measuredScope/planned:null,actualRate:eligible.length?measuredScope/actual:null};
+ }).filter(x=>x.count||x.excluded);
+ return {...group(rows),drivers,latest,previous,productivity};
 }
 
 

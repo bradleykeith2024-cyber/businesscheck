@@ -151,3 +151,24 @@ test('job CSV guards formula prefixes and rejects invalid saved snapshots',()=>{
  assert.throws(()=>completedJobsCSV([{...completed('a',Number.MAX_SAFE_INTEGER,actual),name:'Invalid date'}]));
  assert.equal(completedJobsCSV([]).split('\r\n').length,2);
 });
+
+
+test('scope per paid hour compares separate measurement bases using the same eligible saved jobs',()=>{
+ const rows=[
+  completed('a',1,{...actual,hours:9}),
+  {...completed('b',2,{...actual,hours:3}),input:{...base,sections:[{length:10,width:20}],crewSize:1,setupHours:0,materials:[]}},
+  {...completed('c',3,{...actual,hours:2}),input:{...base,laborBasis:'perimeter',crewSize:1,setupHours:0,materials:[]}},
+  {...completed('d',4,{...actual,hours:0}),input:{...base,laborBasis:'perimeter',materials:[]}},
+  {...completed('e',5,{...actual,hours:4}),input:{...base,laborBasis:'fixed',sections:[],productivity:0.5,crewSize:1,setupHours:0,materials:[]}}
+ ];
+ const before=structuredClone(rows),r=summarizeCompletedJobs(rows),[area,perimeter,fixed]=r.productivity;
+ assert.deepEqual(area,{basis:'area',count:2,excluded:0,scope:800,plannedHours:9,actualHours:12,plannedRate:800/9,actualRate:800/12});
+ assert.deepEqual(perimeter,{basis:'perimeter',count:1,excluded:1,scope:100,plannedHours:1,actualHours:2,plannedRate:100,actualRate:50});
+ assert.deepEqual(fixed,{basis:'fixed',count:1,excluded:0,scope:1,plannedHours:2,actualHours:4,plannedRate:0.5,actualRate:0.25});
+ assert.deepEqual(rows,before);
+});
+test('zero scope or zero actual paid hours cannot manufacture an observed rate',()=>{
+ const rows=[{...completed('a',1,actual),input:{...base,sections:[],materials:[]}},completed('b',2,{...actual,hours:0})];
+ assert.deepEqual(summarizeCompletedJobs(rows).productivity,[{basis:'area',count:0,excluded:2,scope:0,plannedHours:0,actualHours:0,plannedRate:null,actualRate:null}]);
+ assert.deepEqual(summarizeCompletedJobs([]).productivity,[]);
+});
