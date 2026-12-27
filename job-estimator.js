@@ -1,4 +1,4 @@
-import {estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
+import {compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 
@@ -51,7 +51,7 @@ export function mountJobEstimator(root,workspace){
    line(summary,'Estimated margin',estimate.marginPercent===null?'Not applicable':fmt.format(estimate.marginPercent)+'%');
    const items=el('ul');for(const m of estimate.materials)items.append(el('li',m.name+': '+fmt.format(m.requiredQuantity)+' '+m.unit+' required; buy '+fmt.format(m.purchasedQuantity)+' ('+fmt.format(m.packages)+' packages), '+currency.format(m.costCents/100)));
    result.append(el('h3','Estimate results'),summary,el('h3','Material purchase list'),items,el('p','Crew productivity assumes work can be divided across workers. Include overhead, travel and other relevant expenses in your inputs.'));
-   result.append(scenarioPanel(input,estimate));
+   result.append(scenarioPanel(input,estimate),completedPanel(input));
    calculated=input;saveRecord.disabled=!ready||busy;notice.textContent='Estimate calculated.';
   }catch(error){notice.textContent=error instanceof Error?error.message:'Unable to calculate estimate.';}
  };
@@ -76,6 +76,41 @@ export function mountJobEstimator(root,workspace){
   }
   button.onclick=render;for(const control of [maxCrew,target,margin])control.oninput=()=>output.replaceChildren(el('p','Select Compare crews and pricing to update.'));
   render();return panel;
+ }
+ function completedPanel(input){
+  const panel=el('details'),entry=el('form'),output=el('div'),fields={};
+  panel.append(el('summary','Compare a completed job with this estimate'),
+   el('p','Use the same scope and exclude sales tax. Include all crew members’ paid hours. Two workers for three hours equals six worker-hours.'),
+   el('p','This comparison clears when you change or recalculate the estimate. Only the original estimate can be saved.'));
+  entry.autocomplete='off';
+  for(const [key,label] of Object.entries({revenue:'Actual revenue ($)',labor:'Actual loaded labor cost ($)',materials:'Actual materials ($)',other:'Other costs including overhead ($)',hours:'Actual paid worker-hours'})){
+   fields[key]=numeric('',0,1e9,key==='hours'?'any':0.01);
+   entry.append(field(label,fields[key]));
+  }
+  const compare=el('button','Compare actual results');
+  compare.type='submit';
+  output.setAttribute('role','status');
+  entry.append(compare);
+  entry.oninput=()=>output.replaceChildren();
+  entry.onsubmit=event=>{
+   event.preventDefault();
+   output.replaceChildren();
+   try{
+    const values=Object.fromEntries(Object.entries(fields).map(([key,node])=>[key,node.valueAsNumber]));
+    const x=compareCompletedJob(input,values),dl=el('dl');
+    const dollars=c=>currency.format(c/100);
+    line(dl,'Recorded costs',dollars(x.costCents));
+    line(dl,'Job profit before unentered costs and taxes',dollars(x.profitCents));
+    line(dl,'Profit change from estimate',dollars(x.profitChangeCents));
+    line(dl,'Job margin',x.marginPercent===null?'No revenue':fmt.format(x.marginPercent)+'%');
+    line(dl,'Profit per paid worker-hour',x.profitPerHourCents===null?'No paid hours':dollars(x.profitPerHourCents));
+    line(dl,'Paid hours compared with estimate',Math.abs(x.hoursChange)<0.0005?'On estimate':fmt.format(Math.abs(x.hoursChange))+(x.hoursChange>0?' over':' under'));
+    output.append(dl);
+    if(x.largestGap)output.append(el('p',x.largestGap.label+' of '+dollars(x.largestGap.cents)+' was the largest unfavorable difference. Review this item before pricing similar work.'));
+   }catch(error){output.textContent=error.message;}
+  };
+  panel.append(entry,output);
+  return panel;
  }
  function renderSaved(){
   savedList.replaceChildren();
