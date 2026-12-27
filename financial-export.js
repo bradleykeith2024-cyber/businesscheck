@@ -15,6 +15,11 @@ export function financialTransactionsCSV(drafts,performance,month=''){
  summarizeFinances(drafts,performance,month);
  const rows=[];
  for(const i of drafts.invoices||[]){
+  if(i.status==='void'){
+   const date=new Date(i.voidedAt).toISOString().slice(0,10);
+   if(!month||date.slice(0,7)===month)rows.push([date,'Invoice void','Invoice voided without recorded payments; no money moved; recorded '+i.voidedAt,i.id,0]);
+   continue;
+  }
   if(i.status!=='issued')continue;
   for(const p of paymentAuditEntries(i)){
    const date=new Date(p.effectiveAt).toISOString().slice(0,10);
