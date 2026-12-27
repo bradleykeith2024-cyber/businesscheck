@@ -120,3 +120,21 @@ test('linked customer to recorded payment: real handlers, conflict and tenant pr
  assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM payment_ledger').get().n,0);
  assert.equal(external,0);
 });
+
+// All canonical industry examples must work without role or authorization changes.
+import {publicIndustryExample} from '../pilot-preview.js';
+import {industryGuideOptions,industryStarterGuide} from '../onboarding-personalization.js';
+test('public industry examples are limited to canonical service presets',()=>{
+ const names=industryGuideOptions();
+ assert.equal(names.length,15);
+ assert.equal(new Set(names).size,15);
+ for(const name of names){
+  const example=publicIndustryExample(name);
+  assert.equal(example.name,name);
+  assert.equal(example.tools.length,3);
+  assert.ok(example.tools.every(tool=>tool.description&&tool.label));
+  assert.equal(industryStarterGuide({industry:name},'member',['quotes','jobs','customers']),null);
+ }
+ assert.equal(publicIndustryExample('Retail'),null);
+ assert.equal(publicIndustryExample(null),null);
+});
