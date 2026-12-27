@@ -46,8 +46,13 @@ export async function onRequestPost({request,env}){
    // Recheck billing and restrictions in the same write that grants membership.
    const acceptGuard=requireTeamPlan?' AND '+paidTeam('team_invitations.workspace_id')+' AND '+noPaidRestriction('team_invitations.invited_by,?'):'';
    const acceptArgs=requireTeamPlan?[now,...teamPlans,limits.business,limits.business_plus,account,now,now]:[];
-   const result=await db.prepare("UPDATE team_invitations SET accepted_at=?,accepted_by=? WHERE id=? AND accepted_at IS NULL AND revoked_at IS NULL AND created_at<=? AND expires_at>? AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=? AND a.email=team_invitations.email COLLATE NOCASE AND EXISTS (SELECT 1 FROM account_identities ai WHERE ai.account_id=a.id)) AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=team_invitations.workspace_id AND m.account_id=team_invitations.invited_by AND m.role='owner') AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=team_invitations.workspace_id AND m.account_id=?)"+acceptGuard).bind(now,account,id,now,now,account,account,...acceptArgs).run();
-   return result.meta?.changes===1?reply({accepted:true}):reply({error:'Invitation unavailable.'},409);
+   const result=await db.prepare("UPDATE team_invitations SET accepted_at=?,accepted_by=? WHERE id=? AND accepted_at IS NULL AND revoked_at IS NULL AND created_at<=? AND expires_at>? AND EXISTS (SELECT 1 FROM accounts a WHERE a.id=? AND a.email=team_invitations.email COLLATE NOCASE AND EXISTS (SELECT 1 FROM account_identities ai WHERE ai.account_id=a.id)) AND EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=team_invitations.workspace_id AND m.account_id=team_invitations.invited_by AND m.role='owner') AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.workspace_id=team_invitations.workspace_id AND m.account_id=?)"+acceptGuard+" RETURNING id").bind(now,account,id,now,now,account,account,...acceptArgs).all();
+   // D1 may count the membership trigger's insert as an additional change. The
+   // returned invitation row proves which guarded UPDATE actually succeeded.
+   if(!result.success||!Array.isArray(result.results))throw Error('Acceptance result unavailable');
+   if(result.results.length===0)return reply({error:'Invitation unavailable.'},409);
+   if(result.results.length!==1||result.results[0].id!==id)throw Error('Unexpected acceptance result');
+   return reply({accepted:true});
   }
   if(action!=='invite')return reply({error:'Invalid action.'},400);
   const workspace=params.get('workspace');

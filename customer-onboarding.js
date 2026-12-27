@@ -1,3 +1,4 @@
+import {onboardingRecommendation,industryStarterGuide} from './onboarding-personalization.js';
 import {validGrowthState,localDay} from './growth-engine.js';
 import {normalizeWebsite} from './website-builder-core.js';
 import {validFinancialPayload,validExpensePayload} from './server-preparation/financial-validation.js';
@@ -16,7 +17,7 @@ export async function loadSavedMilestones(workspace,role,read,today=localDay()){
  const customers=docs.customers,financial=docs.drafts,expenses=docs.performance,growth=docs.growth,website=docs.website;
  m.customers=customers===null?false:Array.isArray(customers?.records)?customers.records.some(c=>typeof c?.id==='string'&&typeof c?.name==='string'&&!!c.name.trim()):null;
  m.quotes=financial===null?false:validFinancialPayload(financial)?(financial.quotes||[]).length>0:null;
- const payment=validFinancialPayload(financial)?(financial.invoices||[]).some(i=>i.status==='issued'&&(i.payments||[]).some(p=>Number.isFinite(Date.parse(p.recordedAt))&&new Date(p.recordedAt).toISOString().slice(0,10)<=today)):financial===null?false:null;
+ const payment=validFinancialPayload(financial)?(financial.invoices||[]).some(i=>i.status==='issued'&&(i.payments||[]).some(p=>!(i.paymentCorrections||[]).some(c=>c.paymentId===p.id)&&Number.isFinite(Date.parse(p.recordedAt))&&new Date(p.recordedAt).toISOString().slice(0,10)<=today)):financial===null?false:null;
  const expense=validExpensePayload(expenses)?(expenses.expenses||[]).some(e=>e.date<=today):expenses===null?false:null;
  m.finances=payment===true||expense===true?true:payment===false&&expense===false?false:null;
  if(role==='owner'){
@@ -46,7 +47,19 @@ export function mountOnboarding(root,{profile,role,targets,milestones={},refresh
  const state=onboardingState(profile,role,milestones);root.replaceChildren();root.hidden=!state;if(!state)return;
  const heading=document.createElement('h2');heading.textContent='Get started';
  const intro=document.createElement('p');intro.textContent='Choose a starting point. For pilot testing, use fictional records only. You can use the other tools without completing these suggestions.';root.append(heading,intro);
- const next=document.createElement('p');next.className='next-recommendation';next.textContent=state.manager&&!state.profileReady?'Suggested next step: Save your business profile so your tools can use the correct business details.':(role==='owner'?'Suggested next step: Start with your customers and financial records, then review your Business Health Score and opportunities.':'Suggested next step: Open a tool below to organize your next job, customer or quote.');if(!state.manager)next.textContent='Suggested next step: Choose an available tool for your role.';root.append(next);
+ const next=document.createElement('p');next.className='next-recommendation';next.textContent=state.manager&&!state.profileReady?'Suggested next step: Save your business profile so your tools can use the correct business details.':(role==='owner'?'Suggested next step: Start with your customers and financial records, then review your Business Health Score and opportunities.':'Suggested next step: Open a tool below to organize your next job, customer or quote.');if(!state.manager)next.textContent='Suggested next step: Choose an available tool for your role.';
+ const available=state.steps.filter(step=>targets[step.key]?.isConnected&&!targets[step.key].hidden).map(step=>step.key);
+ const personalized=state.profileReady?onboardingRecommendation(profile,role,available):null;
+ if(personalized){const step=state.steps.find(s=>s.key===personalized);next.textContent='Based on your saved optional answers: '+step.label+'. '+step.description;}
+ root.append(next);
+ const industry=industryStarterGuide(profile,role,Object.keys(targets).filter(key=>targets[key]?.isConnected&&!targets[key].hidden));
+ if(industry){
+  const starter=document.createElement('div'),heading=document.createElement('h3');heading.textContent=industry.name+' starter tools';starter.append(heading);
+  const help=document.createElement('p');help.textContent='Suggested workflow using the tools already available in this workspace. Adjust these steps for your actual services.';starter.append(help);
+  for(const tool of industry.tools){const target=targets[tool.key],button=document.createElement('button');button.type='button';button.textContent=tool.label;
+   button.onclick=()=>{if(!target.isConnected||target.hidden)return;if(target.tagName==='DETAILS')target.open=true;target.scrollIntoView({block:'start'});target.querySelector('summary,h2,button')?.focus({preventScroll:true});};const row=document.createElement('div'),description=document.createElement('p');description.textContent=tool.description;row.append(button,description);starter.append(row);}
+  root.append(starter);
+ }
  if(state.manager&&refresh){const progress=document.createElement('p');progress.setAttribute('role','status');const tracked=state.steps.filter(s=>!['jobs','assistant'].includes(s.key));progress.textContent=tracked.filter(s=>s.complete).length+' of '+tracked.length+' saved milestones complete.'+(tracked.some(s=>s.key!=='profile'&&milestones[s.key]==null)?' Some records could not yet be verified.':'');const reload=document.createElement('button');reload.type='button';reload.textContent='Refresh saved progress';reload.onclick=()=>{reload.disabled=true;refresh();};root.append(progress,reload);}
  for(const step of state.steps){
   const target=targets[step.key];if(!target||target.hidden)continue;
@@ -78,3 +91,4 @@ export function mountWorkspaceToolFinder(root,tools){
  }
  input.addEventListener('input',render);render();
 }
+

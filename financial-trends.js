@@ -34,5 +34,5 @@ export function renderFinancialTrends(root,drafts,performance,endMonth){
  const describe=(label,a,b)=>label+': '+(a===b?'unchanged':money(Math.abs(a-b))+(a>b?' higher':' lower'))+' than the previous month.';
  const comparison=el('p',describe('Payments',current.received,previous.received)+' '+describe('Expenses',current.expenses,previous.expenses)+' Current recorded net cash flow: '+money(current.balance)+'.');
  const scroll=el('div');scroll.style.overflowX='auto';scroll.append(table);
- root.replaceChildren(el('h3','Monthly performance'),el('p','Six calendar months ending in '+endMonth+'. The latest month may be incomplete; zero means no recorded activity.'),comparison,chart,scroll);
+ root.replaceChildren(el('h3','Monthly performance'),el('p','Six calendar months ending in '+endMonth+'. The latest month may be incomplete; zero means no net recorded amount. Payments include any clerical corrections in their original reporting month.'),comparison,chart,scroll);
 }

@@ -42,7 +42,7 @@ jobs:
           const checks=[production,custom,www,staging].flatMap(origin=>{
             return [
               {origin,path:'/',status:200,title:'BusinessCheck AI'},
-              {origin,path:'/welcome',status:200,title:previousWelcomeTitle,...(origin===staging?{alternateTitle:updatedWelcomeTitle}:{})},
+              {origin,path:'/welcome',status:200,title:updatedWelcomeTitle,...(origin===staging?{alternateTitle:previousWelcomeTitle}:{})},
               {origin,path:'/account',status:200,title:'BusinessCheck AI | Customer workspace'},
               {origin,path:'/membership-preview',status:200,title:'BusinessCheck AI | Planned memberships'},
               {origin,path:'/membership-management-preview',status:200,title:'Membership management | BusinessCheck AI'},
@@ -112,12 +112,12 @@ jobs:
           const htmlResponse=(title,status=200,type='text/html')=>fake('<title>'+title+'</title>',status,{'content-type':type});
           for(const origin of [production,custom,www,staging]){
             const welcome=checks.find(c=>c.origin===origin&&c.path==='/welcome');
-            await inspect(welcome,htmlResponse(previousWelcomeTitle));
-            if(origin===staging)await inspect(welcome,htmlResponse(updatedWelcomeTitle));
-            else await assert.rejects(inspect(welcome,htmlResponse(updatedWelcomeTitle)),/expected page title missing/);
+            await inspect(welcome,htmlResponse(updatedWelcomeTitle));
+            if(origin===staging)await inspect(welcome,htmlResponse(previousWelcomeTitle));
+            else await assert.rejects(inspect(welcome,htmlResponse(previousWelcomeTitle)),/expected page title missing/);
             await assert.rejects(inspect(welcome,htmlResponse('Unrelated page')),/expected page title missing/);
-            await assert.rejects(inspect(welcome,htmlResponse(previousWelcomeTitle,503)),/unexpected HTTP status/);
-            await assert.rejects(inspect(welcome,htmlResponse(previousWelcomeTitle,200,'application/json')),/unexpected page content type/);
+            await assert.rejects(inspect(welcome,htmlResponse(updatedWelcomeTitle,503)),/unexpected HTTP status/);
+            await assert.rejects(inspect(welcome,htmlResponse(updatedWelcomeTitle,200,'application/json')),/unexpected page content type/);
           }
           assert.equal(checks.filter(c=>c.alternateTitle).length,1);
           const wwwSample=checks.find(c=>c.origin===www&&c.path==='/api/session');

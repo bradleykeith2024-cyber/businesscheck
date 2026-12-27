@@ -39,3 +39,49 @@ test('missing or ambiguous session cannot read or write',async()=>{
   assert.equal((await api.onRequestPost({request:req('POST',{payload:[],revision:0},{Cookie:cookie}),env:env()})).status,401);
  }
 });
+
+test('profile optional answers are validated on create and revision update',async()=>{
+ const target=url.replace('customers','profile');
+ for(const [method,revision,handler,status] of [['POST',0,api.onRequestPost,201],['PUT',1,api.onRequestPut,200]]){
+  for(const payload of [{name:'Fictional business'}, {name:'Fictional business',businessStage:'solo',biggestChallenge:'quotes',desiredOutcome:'',customerCountBand:'1-10'}]){
+   const response=await handler({request:req(method,{payload,revision},{},target),env:env()});
+   assert.equal(response.status,status);
+  }
+  for(const payload of [[],null,{businessStage:12},{biggestChallenge:'Fictional customer email'},{desiredOutcome:{}},{customerCountBand:'99'}]){
+   const response=await handler({request:req(method,{payload,revision},{},target),env:env()});
+   assert.equal(response.status,400);
+  }
+  const valid={payload:{businessStage:'team'},revision};
+  assert.equal((await handler({request:req(method,valid,{},target),env:env(0)})).status,409);
+  assert.equal((await handler({request:req(method,valid,{Origin:'https://other.example'},target),env:env()})).status,403);
+ }
+});
+
+test('completed job snapshots use estimate validation and older clients cannot drop saved reports',async()=>{
+ const target=url.replace('customers','estimates');
+ const report={id:'r1',name:'Fictional job',updatedAt:1,input:{sections:[],materials:[],crewSize:1,laborBasis:'fixed',productivity:1,hourlyLaborCost:25,price:50},actual:{revenue:50,labor:20,materials:0,other:0,hours:1}};
+ const payload={estimates:[],completedJobs:[report]};
+ assert.equal((await api.onRequestPost({request:req('POST',{payload,revision:0},{},target),env:env()})).status,201);
+ const doc={payload:JSON.stringify(payload),revision:1};
+ const update=body=>api.onRequestPut({request:req('PUT',{payload:body,revision:1},{},target),env:env(1,doc)});
+ assert.equal((await update({estimates:[]})).status,409);
+ assert.equal((await update({...payload,completedJobs:[{...report,actual:{...report.actual,revenue:-1}}]})).status,400);
+ assert.equal((await update({estimates:[],completedJobs:[]})).status,200);
+});
+
+test('linked unpaid invoice void and replacement are separate guarded document revisions',async()=>{
+ const target=url.replace('customers','drafts'),createdAt=new Date(Date.now()-3600000).toISOString(),voidedAt=new Date(Date.now()-1000).toISOString();
+ const quote={id:'q1',customerId:'crm1',customer:'Fictional client',status:'accepted',createdAt,items:[{description:'Fictional work',quantity:1,price:9000}],subtotal:9000,taxCents:0,total:9000};
+ const invoice={...quote,id:'i1',quoteId:'q1',status:'issued',paidCents:0};
+ const prior={quotes:[quote],invoices:[invoice]},voidInvoice={...invoice,status:'void',voidedAt},voided={...prior,invoices:[voidInvoice]};
+ const call=(previous,next,revision=1,changes=1)=>api.onRequestPut({request:req('PUT',{payload:next,revision},{},target),env:env(changes,{payload:JSON.stringify(previous),revision:1})});
+ assert.equal((await call(prior,voided)).status,200);
+ assert.equal((await call(prior,voided,2)).status,409);
+ assert.equal((await call(prior,voided,1,0)).status,409);
+ const replacement={...invoice,id:'i2',status:'draft',createdAt:voidedAt},next={...voided,invoices:[voidInvoice,replacement]};
+ assert.equal((await call(prior,next)).status,400);
+ assert.equal((await call(voided,next)).status,200);
+ assert.equal((await call(voided,prior)).status,400);
+ const paid={...prior,invoices:[{...invoice,paidCents:1,payments:[{id:'p1',amountCents:1,recordedAt:createdAt}]}]};
+ assert.equal((await call(paid,voided)).status,400);
+});

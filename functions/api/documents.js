@@ -1,8 +1,9 @@
+import {validOnboardingAnswers} from '../../onboarding-personalization.js';
 import {validGrowthState} from '../../growth-engine.js';
 import {validWebsiteDraft} from '../../website-builder-core.js';
 import {validContractPayload} from '../../server-preparation/contract-validation.js';
 import {validEstimatePayload} from '../../server-preparation/estimate-validation.js';
-import {validFinancialPayload,validExpensePayload} from '../../server-preparation/financial-validation.js';
+import {validFinancialPayload,validExpensePayload,linkedFinancialChange,linkedCustomersExist} from '../../server-preparation/financial-validation.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {readDocument,validDocumentKey,updateDocument,ownerOnlyDocument} from '../../server-preparation/workspace-access.js';
 function reply(body,status=200){
@@ -42,9 +43,25 @@ async function writeDocument({request,env},create){
   let data;try{data=JSON.parse(body);}catch{return reply({error:'Invalid JSON.'},400);}
   if(!data||typeof data!=='object'||!Object.hasOwn(data,'payload')||!Number.isSafeInteger(data.revision)||data.revision<(create?0:1)||(create&&data.revision!==0)||data.revision>=Number.MAX_SAFE_INTEGER)return reply({error:'Invalid revision or payload.'},400);
   if(new TextEncoder().encode(JSON.stringify(data.payload)).length>1000000)return reply({error:'Document too large.'},413);
+  if(key==='profile'&&!validOnboardingAnswers(data.payload))return reply({error:'Invalid business profile or optional answers.'},400);
   if(key==='contracts'&&!validContractPayload(data.payload))return reply({error:'Invalid document drafts.'},400);
   if(key==='estimates'&&!validEstimatePayload(data.payload))return reply({error:'Invalid job estimates.'},400);
-  if(key==='drafts'&&!validFinancialPayload(data.payload))return reply({error:'Invalid financial records.'},400);
+  if(key==='estimates'&&!create&&!Object.hasOwn(data.payload,'completedJobs')){
+   const doc=await readDocument(env.DB,account,workspace,key);
+   if(!doc||doc.revision!==data.revision)return reply({error:'Document unavailable or revision conflict.'},409);
+   if(JSON.parse(doc.payload)?.completedJobs?.length)return reply({error:'Refresh the Job Intelligence tool before saving.'},409);
+  }
+  if(key==='drafts'){
+   if(!validFinancialPayload(data.payload))return reply({error:'Invalid financial records.'},400);
+   let previous={};
+   if(!create){const doc=await readDocument(env.DB,account,workspace,key);if(!doc||doc.revision!==data.revision)return reply({error:'Document unavailable or revision conflict.'},409);previous=JSON.parse(doc.payload);}
+   const links=linkedFinancialChange(previous,data.payload,Date.now());
+   if(!links)return reply({error:'Invalid linked financial record change.'},400);
+   if(links.length){
+    const customers=await readDocument(env.DB,account,workspace,'customers');
+    if(!customers||!linkedCustomersExist(links,JSON.parse(customers.payload)))return reply({error:'Selected customer unavailable. Refresh the customer list.'},409);
+   }
+  }
   if(key==='performance'&&!validExpensePayload(data.payload))return reply({error:'Invalid expense records.'},400);
   if(key==='growth'&&!validGrowthState(data.payload))return reply({error:'Invalid growth planning records.'},400);
   if(key==='website'&&!validWebsiteDraft(data.payload))return reply({error:'Invalid website draft.'},400);

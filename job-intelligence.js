@@ -78,3 +78,129 @@ export function priceForMargin(totalCostCents,targetMarginPercent){
  if(price>BigInt(Number.MAX_SAFE_INTEGER))throw Error('Price exceeds supported range');
  return {priceCents:Number(price),profitCents:Number(price)-totalCostCents,marginPercent:price===0n?null:(Number(price)-totalCostCents)/Number(price)*100};
 }
+
+// Compare the same scope of work. Actual amounts are entered separately from forecasts.
+export function compareCompletedJob(input,actual){
+ const plan=estimateJob(input);
+ function amount(key){
+  const value=money(actual?.[key],key);
+  const rounded=cents(value);
+  if(rounded/100!==value)throw Error('Use at most two decimal places for amounts.');
+  return rounded;
+ }
+ const revenue=amount('revenue'),labor=amount('labor'),materials=amount('materials'),other=amount('other');
+ const cost=labor+materials+other,profit=revenue-cost;
+ const hours=number(actual?.hours,'paid worker-hours');
+ if(hours>0&&hours<0.001)throw Error('Enter at least 0.001 hours or zero.');
+ const drivers=[
+  ['Revenue shortfall',plan.revenueCents-revenue],
+  ['Extra labor cost',labor-plan.laborCents],
+  ['Extra material cost',materials-plan.materialCents],
+  ['Extra other costs',other-plan.otherCents]
+ ];
+ const largest=drivers.filter(([,gap])=>gap>0).sort((a,b)=>b[1]-a[1])[0];
+ return {
+  costCents:cost,profitCents:profit,profitChangeCents:profit-plan.profitCents,
+  marginPercent:revenue?100*profit/revenue:null,
+  hoursChange:hours-plan.paidWorkerHours,
+  profitPerHourCents:hours?Math.round(profit/hours):null,
+  largestGap:largest?{label:largest[0],cents:largest[1]}:null
+ };
+}
+
+// Summaries describe only the explicitly saved completed-job snapshots.
+export function summarizeCompletedJobs(reports){
+ if(!Array.isArray(reports)||reports.length>50)throw Error('Invalid completed jobs');
+ const ids=new Set();
+ const rows=reports.map(r=>{
+  if(!r||typeof r.id!=='string'||ids.has(r.id)||!Number.isSafeInteger(r.updatedAt)||r.updatedAt<0)throw Error('Invalid completed job');
+  ids.add(r.id);
+  const p=estimateJob(r.input),a=r.actual;
+  compareCompletedJob(r.input,a);
+  return {id:r.id,savedAt:r.updatedAt,basis:r.input.laborBasis??'area',plan:p,actual:{revenue:cents(a.revenue),labor:cents(a.labor),materials:cents(a.materials),other:cents(a.other),hours:a.hours}};
+ });
+ function total(values){
+  let n=0;for(const v of values){n+=v;if(!Number.isSafeInteger(n))throw Error('Completed job totals exceed supported range');}return n;
+ }
+ function group(entries){
+  const revenue=total(entries.map(r=>r.actual.revenue));
+  const plannedRevenue=total(entries.map(r=>r.plan.revenueCents));
+  const costs=total(entries.map(r=>total([r.actual.labor,r.actual.materials,r.actual.other])));
+  const plannedCosts=total(entries.map(r=>r.plan.totalCostCents));
+  const profit=total([revenue,-costs]),plannedProfit=total([plannedRevenue,-plannedCosts]);
+  const hours=entries.reduce((n,r)=>n+r.actual.hours,0),plannedHours=entries.reduce((n,r)=>n+r.plan.paidWorkerHours,0);
+  if(!Number.isFinite(hours)||!Number.isFinite(plannedHours))throw Error('Completed job hours exceed supported range');
+  return {count:entries.length,revenue,costs,profit,plannedProfit,profitChange:total([profit,-plannedProfit]),
+   margin:revenue?profit/revenue*100:null,plannedMargin:plannedRevenue?plannedProfit/plannedRevenue*100:null,hours,plannedHours,
+   profitPerHour:hours&&entries.every(r=>r.actual.hours>0)?Math.round(profit/hours):null,
+   lossJobs:entries.filter(r=>r.actual.revenue<r.actual.labor+r.actual.materials+r.actual.other).length,
+   hoursOverJobs:entries.filter(r=>r.actual.hours-r.plan.paidWorkerHours>0.0005).length};
+ }
+ const drivers=[
+  ['Revenue below estimate',r=>r.plan.revenueCents-r.actual.revenue,'Review scope changes and customer pricing.'],
+  ['Labor above estimate',r=>r.actual.labor-r.plan.laborCents,'Review crew hours, setup time and loaded labor rates.'],
+  ['Materials above estimate',r=>r.actual.materials-r.plan.materialCents,'Review measured quantities, packaging, waste and supplier prices.'],
+  ['Other costs above estimate',r=>r.actual.other-r.plan.otherCents,'Review travel, equipment and overhead assumptions.']
+ ].map(([label,delta,advice])=>({label,count:rows.filter(r=>delta(r)>0).length,amount:total(rows.map(r=>Math.max(0,delta(r)))),advice}))
+  .filter(d=>d.count>=2).sort((a,b)=>b.count-a.count||b.amount-a.amount);
+ const ordered=[...rows].sort((a,b)=>b.savedAt-a.savedAt||a.id.localeCompare(b.id));
+ const latest=ordered.length>=6?group(ordered.slice(0,3)):null;
+ const previous=ordered.length>=6?group(ordered.slice(3,6)):null;
+ // Compare like measurement bases only, weighting by total paid hours.
+ // The quantity is estimated scope, not a separately measured actual output.
+ const productivity=['area','perimeter','fixed'].map(basis=>{
+  const candidates=rows.filter(r=>r.basis===basis);
+  const scope=r=>basis==='area'?r.plan.measurements.area:basis==='perimeter'?r.plan.measurements.perimeter:1;
+  const eligible=candidates.filter(r=>scope(r)>0&&r.plan.paidWorkerHours>0&&r.actual.hours>0);
+  const measuredScope=eligible.reduce((sum,r)=>sum+scope(r),0);
+  const planned=eligible.reduce((sum,r)=>sum+r.plan.paidWorkerHours,0),actual=eligible.reduce((sum,r)=>sum+r.actual.hours,0);
+  return {basis,count:eligible.length,excluded:candidates.length-eligible.length,scope:measuredScope,plannedHours:planned,actualHours:actual,
+   plannedRate:eligible.length?measuredScope/planned:null,actualRate:eligible.length?measuredScope/actual:null};
+ }).filter(x=>x.count||x.excluded);
+ return {...group(rows),drivers,latest,previous,productivity};
+}
+
+
+// Private, user-initiated spreadsheet export. Values are derived from the same
+// saved snapshots as the on-screen comparison; no invoice or bank records.
+export function completedJobsCSV(reports){
+ summarizeCompletedJobs(reports);
+ const cell=value=>{
+  let s=String(value??'');
+  if(typeof value==='string'&&/^[\s\uFEFF]*[=+\-@]/u.test(s))s="'"+s;
+  return '"'+s.replace(/"/g,'""')+'"';
+ };
+ const rows=[['Job name','Saved at (UTC)','Estimated revenue (USD)','Recorded revenue (USD)','Estimated costs (USD)','Recorded costs (USD)','Estimated profit (USD)','Recorded profit (USD)','Profit difference (USD)','Estimated paid worker-hours','Recorded paid worker-hours','Recorded margin (%)','Profit per paid worker-hour (USD)']];
+ for(const r of [...reports].sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id))){
+  const name=label(r.name,'job name'),date=new Date(r.updatedAt);
+  if(!Number.isFinite(date.getTime()))throw Error('Invalid saved date');
+  const p=estimateJob(r.input),a=compareCompletedJob(r.input,r.actual);
+  rows.push([name,date.toISOString(),...[
+   p.revenueCents,cents(r.actual.revenue),p.totalCostCents,a.costCents,p.profitCents,a.profitCents,a.profitChangeCents
+  ].map(v=>v/100),p.paidWorkerHours,r.actual.hours,a.marginPercent,a.profitPerHourCents===null?'':a.profitPerHourCents/100]);
+ }
+ return rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
+}
+
+
+// Quote preparation transfers only the calculated proposed price, never costs,
+// customer details, internal labels, or a saved record. Quote entry has a $1m cap.
+export function validEstimateQuoteDraft(draft){
+ return !!draft&&typeof draft==='object'&&!Array.isArray(draft)&&Object.keys(draft).length===1&&Object.hasOwn(draft,'priceCents')&&Number.isSafeInteger(draft.priceCents)&&draft.priceCents>0&&draft.priceCents<=100000000;
+}
+export function quoteDraftFromEstimate(input){
+ try{
+  const estimate=estimateJob(input);
+  if(!estimate.measurements.sections.length&&((input.laborBasis??'area')!=='fixed'||(input.materials??[]).some(m=>m.basis!=='fixed')))return null;
+  const draft={priceCents:estimate.revenueCents};
+  return validEstimateQuoteDraft(draft)?draft:null;
+ }catch{return null;}
+}
+
+
+// Search the currently loaded private list only. A query never leaves the browser.
+export function matchesSavedJobName(record,query=''){
+ if(typeof record?.name!=='string'||typeof query!=='string')return false;
+ const name=record.name.toLowerCase();
+ return query.trim().toLowerCase().split(/\s+/).every(term=>name.includes(term));
+}

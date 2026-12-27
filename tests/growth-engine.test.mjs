@@ -67,3 +67,93 @@ test('local Advisor decisions use fixed action catalog, not personal record text
  assert.throws(()=>growthAdvisorRequest('fictional',''));
  assert.equal(validGrowthState({...state,scheduledReview:'true'}),false);
 });
+
+test('repeat-service opportunities use dated active records only without changing score weights',async()=>{
+ const {retentionSignals}=await import('../growth-engine.js');
+ const records=[
+  {status:'active',lastService:'2026-09-23',name:'PRIVATE_NAME'},
+  {status:'active',lastService:'2026-08-01',nextService:'2026-12-23'},
+  {status:'active',lastService:'2026-12-21'},
+  {status:'active',lastService:'2027-01-01'},
+  {status:'former',lastService:'2026-01-01'},
+  {status:'active',lastService:'invalid'},
+  {status:'active',lastService:'2026-01-01',nextService:'bad'}
+ ];
+ const retention=retentionSignals(records,today);
+ assert.deepEqual(retention,{active:6,dated:4,candidates:1});
+ const snapshot={period:'2026-11',revenue:100000,expenses:30000,priorPeriod:'2026-10',priorRevenue:90000,customerCount:7,tracked:2,due:1};
+ const before=evaluateGrowth(snapshot,emptyGrowth(),today),after=evaluateGrowth({...snapshot,retention},emptyGrowth(),today);
+ assert.equal(before.score,after.score);assert.equal(before.coverage,after.coverage);assert.deepEqual(before.dimensions,after.dimensions);
+ const candidate=after.actions.find(a=>a.action==='retention');assert.ok(candidate);assert.match(candidate.reason,/does not establish churn/);
+ assert.doesNotMatch(growthAiPrompt(after,emptyGrowth(),'customers'),/PRIVATE_NAME/);
+ assert.ok(validGrowthState(approveGrowthAction(emptyGrowth(),candidate,now,today)));
+ assert.equal(evaluateGrowth({...snapshot,retention:{active:1,dated:1,candidates:2}},emptyGrowth(),today).actions.some(a=>a.action==='retention'),false);
+ assert.equal(retentionSignals(null,today),null);
+});
+
+test('completed-job signals stay separate from weighted financial scores and drive local opportunities',async()=>{
+ const {snapshotFromDocuments}=await import('../growth-snapshot.js');
+ const input={sections:[],materials:[],crewSize:1,laborBasis:'fixed',productivity:1,hourlyLaborCost:25,price:100};
+ const report={id:'r1',name:'PRIVATE_JOB_NAME',updatedAt:1,input,actual:{revenue:50,labor:60,materials:5,other:0,hours:2}};
+ const estimates={payload:{estimates:[],completedJobs:[report]}};
+ const baseline=snapshotFromDocuments(null,null,null,today);
+ const snapshot=snapshotFromDocuments(null,null,null,today,estimates);
+ assert.deepEqual(snapshot.jobs,{count:1,lossJobs:1,hoursOverJobs:1,profitChange:-9000});
+ assert.equal(snapshot.revenue,null);
+ const a=evaluateGrowth(baseline,emptyGrowth(),today),b=evaluateGrowth(snapshot,emptyGrowth(),today);
+ assert.equal(a.score,b.score);assert.equal(a.coverage,b.coverage);assert.deepEqual(a.dimensions,b.dimensions);
+ const recommendation=b.actions.find(x=>x.action==='jobprofit');assert.ok(recommendation);
+ assert.match(recommendation.reason,/1 of 1/);
+ assert.equal(localAdvisorPlan(b,'operations')[0].title,'Review completed-job profitability');
+ assert.ok(validGrowthState(approveGrowthAction(emptyGrowth(),recommendation,now,today)));
+ const draft=growthAiPrompt(b,emptyGrowth(),'operations');
+ assert.match(draft,/Saved completed-job evidence: 1 snapshots/);
+ assert.match(draft,/do not establish overall business profit/);
+ assert.doesNotMatch(draft,/PRIVATE_JOB_NAME|r1/);
+ assert.ok(!evaluateGrowth(snapshot,approveGrowthAction(emptyGrowth(),recommendation,now,today),today).actions.some(x=>x.action==='jobprofit'));
+ assert.equal(snapshotFromDocuments(null,null,null,today,{payload:{estimates:[],completedJobs:[{...report,actual:{...report.actual,labor:-1}}]}}).jobs,null);
+ assert.equal(snapshotFromDocuments(null,null,null,today,{payload:{estimates:[],completedJobs:[]}}).jobs,null);
+ assert.equal(evaluateGrowth({...baseline,jobs:{count:1,lossJobs:2,hoursOverJobs:0,profitChange:-1}},emptyGrowth(),today).jobs,null);
+});
+
+test('missing cloud financial or customer evidence is not a zero amount or a valid health score',async()=>{
+ const {snapshotFromDocuments}=await import('../growth-snapshot.js');
+ const customers={payload:{records:[{id:'c',followUp:today}]}};
+ const q={id:'q',customer:'Fictional',status:'accepted',createdAt:'2026-11-01T00:00:00Z',items:[{description:'Example',quantity:1,price:10000}],subtotal:10000,taxCents:0,total:10000};
+ const financial={payload:{quotes:[q],invoices:[{...q,id:'i',quoteId:'q',status:'issued',paidCents:10000,payments:[{amountCents:10000,recordedAt:q.createdAt}]}]}};
+ const costs={payload:{expenses:[{id:'e',date:'2026-11-02',amountCents:5000,category:'Other',description:'Example',createdAt:'2026-11-02T00:00:00Z'}]}};
+ for(const [f,c] of [[financial,null],[null,costs],[financial,{payload:{}}],[{payload:{quotes:[q]}},costs],[{payload:null},costs]]){
+  const snapshot=snapshotFromDocuments(customers,f,c,today);
+  assert.equal(snapshot.revenue,null);assert.equal(snapshot.expenses,null);
+  assert.equal(evaluateGrowth(snapshot,emptyGrowth(),today).score,null);
+ }
+ const known=snapshotFromDocuments(customers,financial,costs,today);
+ assert.equal(known.revenue,10000);assert.equal(known.expenses,5000);
+ assert.notEqual(evaluateGrowth(known,emptyGrowth(),today).score,null);
+ assert.equal(snapshotFromDocuments(null,financial,costs,today).customerCount,null);
+});
+test('campaign opportunity uses only validated aggregates and leaves weighted health unchanged',async()=>{
+ const {campaignSignals}=await import('../growth-engine.js');
+ const {snapshotFromDocuments}=await import('../growth-snapshot.js');
+ const payload={records:[
+  {id:'one',name:'PRIVATE_CAMPAIGN',sent:10,replies:1,converted:0,revenueCents:0,costCents:1000},
+  {id:'two',sent:5,replies:1,converted:1,revenueCents:2000},
+  {id:'three',sent:4,replies:2,converted:1,revenueCents:5000,costCents:1000}
+ ]};
+ const c=campaignSignals(payload);
+ assert.deepEqual(c,{count:3,sent:19,replies:4,converted:2,knownSpend:2000,knownRevenue:5000,missingSpend:1,noConversion:1,belowSpend:1});
+ const snapshot=snapshotFromDocuments(null,null,null,today,null,{payload});
+ const base=evaluateGrowth(snapshotFromDocuments(null,null,null,today),emptyGrowth(),today),review=evaluateGrowth(snapshot,emptyGrowth(),today);
+ assert.equal(review.score,base.score);assert.equal(review.coverage,base.coverage);
+ assert.deepEqual(review.dimensions,base.dimensions);
+ const opportunity=review.actions.find(a=>a.action==='campaignreview');assert.ok(opportunity);
+ assert.match(opportunity.reason,/not net profit/);
+ assert.equal(localAdvisorPlan(review,'marketing')[0].title,'Review campaign performance');
+ assert.ok(validGrowthState(approveGrowthAction(emptyGrowth(),opportunity,now,today)));
+ assert.doesNotMatch(growthAiPrompt(review,emptyGrowth(),'marketing'),/PRIVATE_CAMPAIGN/);
+ assert.equal(campaignSignals({records:[{...payload.records[0],costCents:-1}]}),null);
+ assert.equal(campaignSignals({records:[payload.records[0],payload.records[0]]}),null);
+ assert.equal(campaignSignals({records:[{...payload.records[0],converted:11}]}),null);
+ assert.equal(campaignSignals({records:[{...payload.records[0],sent:Number.MAX_SAFE_INTEGER},{...payload.records[2]}]}),null);
+ assert.equal(evaluateGrowth({campaigns:{...c,belowSpend:4}},emptyGrowth(),today).campaigns,null);
+});

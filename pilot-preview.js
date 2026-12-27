@@ -1,4 +1,33 @@
-// Public, fictional-only quote demo. Pure calculations; no storage or API calls.
+// Public, fictional-only demos. No storage or API calls.
+import {industryGuideOptions,industryStarterGuide} from './onboarding-personalization.js';
+const publicTools=['quotes','jobs','customers','estimate','contracts','campaigns','reports'];
+export function publicIndustryExample(industry){
+ if(!industryGuideOptions().includes(industry))return null;
+ return industryStarterGuide({industry},'owner',publicTools);
+}
+export function mountIndustryExample(root){
+ const select=root.querySelector('#industry-demo-select'),heading=root.querySelector('#industry-demo-heading'),list=root.querySelector('#industry-demo-steps');
+ if(!select||!heading||!list)return;
+ const doc=root.ownerDocument;
+ select.replaceChildren(...industryGuideOptions().map(name=>{
+  const option=doc.createElement('option');option.value=name;option.textContent=name;return option;
+ }));
+ function update(){
+  const example=publicIndustryExample(select.value);
+  if(!example)return;
+  heading.textContent=example.name+' workflow';
+  list.replaceChildren(...example.tools.map(tool=>{
+   const item=doc.createElement('li'),strong=doc.createElement('strong');
+   strong.textContent=tool.label;
+   item.append(strong,doc.createTextNode(' — '+tool.description));
+   return item;
+  }));
+ }
+ select.value='Cleaning';
+ select.addEventListener('change',update);
+ update();
+ select.disabled=false;
+}
 const samples=Object.freeze({
  cleaning:Object.freeze(['3','30','15','150']),
  lawn:Object.freeze(['2.5','28','20','140']),
@@ -48,4 +77,6 @@ export function mountSampleQuote(root){
 if(typeof document!=='undefined'){
  const root=document.querySelector('#quote-demo');
  if(root)mountSampleQuote(root);
+ const industryRoot=document.querySelector('#industry-demo');
+ if(industryRoot)mountIndustryExample(industryRoot);
 }

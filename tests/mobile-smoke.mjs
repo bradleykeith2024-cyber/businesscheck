@@ -80,6 +80,62 @@ try{
    console.log('PASS: logout during a pending fictional workspace read remains signed out after reload.');
   }finally{releaseWorkspace();await context.close();}
  }
+ // An invitation acceptance response can be lost after the membership is granted.
+ // Verify the real account screen recovers through a read, never a second POST.
+ for(const outcome of ['confirmed','lost-response']){
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,serviceWorkers:'block'});
+  let joined=false,acceptPosts=0,workspaceReads=0;
+  const unexpected=[];
+  try{
+   await context.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url()),method=request.method();
+    if(url.origin!==origin)return route.abort();
+    if(!url.pathname.startsWith('/api/'))return route.continue();
+    let status=404,body={error:'No fictional record'};
+    if(url.pathname==='/api/session'&&method==='GET'){status=200;body={account:{id:'fictional-invitee'}};}
+    else if(url.pathname==='/api/workspaces'&&method==='GET'){
+     workspaceReads++;status=200;body={workspaces:joined?[{id:'fictional-joined',name:'Fictional invited business',role:'member'}]:[]};
+    }else if(url.pathname==='/api/team-invitations'&&method==='GET'){
+     status=200;body={invitations:joined?[]:[{id:'fictional-invitation',workspace_name:'Fictional invited business',expires_at:Math.floor(Date.now()/1000)+3600}]};
+    }else if(url.pathname==='/api/team-invitations'&&method==='POST'&&url.searchParams.get('action')==='accept'&&url.searchParams.get('id')==='fictional-invitation'){
+     acceptPosts++;joined=true;
+     if(outcome==='lost-response')return route.abort('failed');
+     status=200;body={accepted:true};
+    }else if(!['GET','HEAD'].includes(method)){unexpected.push(method+' '+url.pathname);return route.abort();}
+    await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+   });
+   const page=await context.newPage();
+   await page.goto(origin+'/account.html');
+   await page.getByText('No cloud workspace is available. Contact support or check your team invitations.',{exact:true}).waitFor();
+   await page.locator('summary').filter({hasText:'Your team invitations'}).click();
+   const accept=page.getByRole('button',{name:'Accept invitation for Fictional invited business',exact:true});
+   await accept.waitFor();
+   page.once('dialog',dialog=>dialog.dismiss());
+   await accept.click();
+   await accept.waitFor();
+   assert.equal(acceptPosts,0,'cancel must not submit');
+   page.once('dialog',dialog=>dialog.accept());
+   await accept.click();
+   if(outcome==='lost-response'){
+    await page.getByText('Acceptance could have completed. Reload the workspace list before trying again.',{exact:true}).waitFor();
+    assert.equal(await accept.count(),0,'uncertain acceptance must remove the retry control');
+    assert.equal(await page.getByRole('button',{name:'Refresh invitations',exact:true}).isDisabled(),true);
+    const reload=page.getByRole('button',{name:'Reload workspace list',exact:true});
+    assert.equal(await reload.isEnabled(),true);
+    await fit(page,'Team invitation uncertain acceptance');
+    await reload.click();
+   }
+   await page.locator('option[value="fictional-joined"]').waitFor({state:'attached'});
+   assert.equal(await page.locator('option[value="fictional-joined"]').count(),1);
+   assert.ok(workspaceReads>=2,'reload must re-read workspace memberships');
+   assert.equal(acceptPosts,1,'accept must be submitted only once');
+   await page.reload();
+   await page.locator('option[value="fictional-joined"]').waitFor({state:'attached'});
+   assert.equal(acceptPosts,1,'subsequent reload is read-only');
+   assert.deepEqual(unexpected,[]);
+   console.log('PASS: mobile team invitation '+outcome+' — cancellation, exactly one acceptance and reload recovery.');
+  }finally{await context.close();}
+ }
  // The public calculator promises no sign-in, saved records or payment/provider use.
  // Exercise it in a fresh context, allowing only same-origin static GET resources.
  {
@@ -99,6 +155,14 @@ try{
    await page.locator('#demo-scenario').waitFor();
    await page.waitForFunction(()=>document.querySelector('#demo-scenario').disabled===false);
    const baseline=requests.length;
+   assert.equal(await page.locator('#industry-demo-select option').count(),15);
+   assert.equal(await page.locator('#industry-demo-heading').textContent(),'Cleaning workflow');
+   await page.locator('#industry-demo-select').selectOption('Painting');
+   assert.equal(await page.locator('#industry-demo-heading').textContent(),'Painting workflow');
+   assert.match(await page.locator('#industry-demo-steps').textContent(),/Measure paintable surfaces/);
+   await page.locator('#industry-demo-select').selectOption('Roofing & exterior work');
+   assert.equal(await page.locator('#industry-demo-heading').textContent(),'Roofing & exterior work workflow');
+   assert.equal(await page.locator('#industry-demo-steps li').count(),3);
    const results=async()=>Promise.all(['labor','cost','remaining'].map(key=>page.locator('#demo-'+key).textContent()));
    assert.deepEqual(await results(),['$90.00','$105.00','$45.00']);
    await page.locator('#demo-scenario').selectOption('repair');
@@ -127,6 +191,7 @@ try{
    const fresh=await context.newPage();
    await fresh.goto(origin+'/welcome.html');
    await fresh.waitForFunction(()=>document.querySelector('#demo-scenario').disabled===false);
+   assert.equal(await fresh.locator('#industry-demo-select').inputValue(),'Cleaning');
    assert.equal(await fresh.locator('#demo-scenario').inputValue(),'cleaning');
    assert.equal(await fresh.locator('#demo-remaining').textContent(),'$45.00');
    assert.deepEqual(blocked,[],'The public quote must not attempt API, provider, external or non-GET requests');
@@ -142,6 +207,9 @@ try{
    const page=await context.newPage();
    await page.goto(origin+'/welcome.html');
    assert.equal(await page.locator('#demo-remaining').textContent(),'$45.00');
+   assert.equal(await page.locator('#industry-demo-select').isEnabled(),false);
+   assert.equal(await page.locator('#industry-demo-heading').textContent(),'Cleaning workflow');
+   assert.equal(await page.locator('#industry-demo-steps li').count(),3);
    for(const key of ['scenario','hours','rate','materials','price'])assert.equal(await page.locator('#demo-'+key).isEnabled(),false);
    assert.ok(await page.getByText('The fictional default example is shown; enable JavaScript to adjust it.',{exact:true}).isVisible());
    await fit(page,'No-JavaScript quote');
@@ -157,6 +225,7 @@ try{
    await page.route('**/api/chat',route=>route.fulfill({status:200,contentType:'application/json',body:'{"prototypeAvailable":false}'}));
    await page.goto(origin+'/index.html');
    await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
+   assert.equal(await page.locator('#home .bc-promise').textContent(),'Grow Your Business. Understand It. Improve It.');
    assert.equal(await page.locator('#bcOverviewPeriod').textContent(),'No monthly figures saved yet. Add them in Business Insights.');
    assert.equal(await page.locator('#overviewProfit').textContent(),'$0.00');
    assert.match(await page.locator('#bcGuideProgress').textContent(),/0 of 3/);
@@ -228,7 +297,11 @@ try{
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
    const page=await context.newPage(),label=viewport.width+'x'+viewport.height;
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
+   await page.getByRole('heading',{name:'Grow Your Business. Understand It. Improve It.'}).waitFor();
+   assert.equal(await page.title(),'BusinessCheck AI | Grow Your Business. Understand It. Improve It.');
+   assert.equal(await page.getByRole('link',{name:'How it works',exact:true}).getAttribute('href'),'#workflow');
+   assert.equal(await page.locator('#workflow li').count(),4);
+   assert.equal(await page.locator('#workflow').getByRole('link',{name:'Try the fictional quote calculator.',exact:true}).getAttribute('href'),'#sample-quote');
    await fit(page,'Keyboard welcome '+label);
    await keyboardReach(page,page.getByRole('link',{name:'Customer sign-in',exact:true}),'Welcome sign-in '+label);
    await page.keyboard.press('Enter');
@@ -350,7 +423,8 @@ try{
    await page.unroute('**/api/chat');
    console.log('PASS: disabled preview AI '+label+' — honest availability, no password prompt, no chat request, draft preserved.');
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
+   await page.getByRole('heading',{name:'Grow Your Business. Understand It. Improve It.'}).waitFor();
+   assert.equal(await page.title(),'BusinessCheck AI | Grow Your Business. Understand It. Improve It.');
    assert.ok(await page.getByText(/Early development preview/).isVisible());
    await page.locator('#demo-hours').fill('4');
    await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='$15.00');
@@ -409,7 +483,7 @@ try{
    await page.unroute('**/api/**');
    const workspace='mobile-fixture';
    const docs=new Map([['chats',{revision:1,payload:{remember:true,messages:[{role:'user',content:'PRIVATE_FIXTURE_HISTORY'}]}}]]);
-   let advisorPosts=0;
+   let advisorPosts=0,followupPosts=0;
    const jobs=[];
    const mutations=[];
    let pendingPrivacy=null,badPrivacyConfirmation=false;
@@ -421,12 +495,13 @@ try{
     const scoped=url.searchParams.get('workspace')===workspace;
     if(url.pathname==='/api/session'&&method==='GET')ok({account:{id:'owner-fixture'}});
     else if(url.pathname==='/api/workspaces'&&method==='GET')ok({workspaces:[{id:workspace,name:'Mobile fixture business',role:'owner'}]});
-    else if(url.pathname==='/api/chat'&&method==='POST'){const data=req.postDataJSON();advisorPosts++;assert.equal(data.workspace,workspace);assert.deepEqual(data.history,[]);assert.equal(data.useBusinessProfile,false);assert.equal(data.webSearch,false);assert.doesNotMatch(data.message,/PRIVATE_FIXTURE_HISTORY|Mobile fictional customer/);ok({response:'Fictional mock Advisor response'});}
+    else if(url.pathname==='/api/chat'&&method==='POST'&&req.postDataJSON().message.startsWith('Draft a concise, friendly customer follow-up')){const data=req.postDataJSON();followupPosts++;assert.equal(data.workspace,workspace);assert.deepEqual(data.history,[]);assert.equal(data.useBusinessProfile,false);assert.equal(data.webSearch,false);assert.doesNotMatch(data.message,/Mobile fictional customer|Fictional mowing|PRIVATE_FIXTURE_HISTORY/);status=503;body={error:'Fictional AI unavailable'};}
+    else if(url.pathname==='/api/chat'&&method==='POST'){const data=req.postDataJSON();advisorPosts++;assert.equal(data.workspace,workspace);assert.deepEqual(data.history,[]);assert.equal(data.useBusinessProfile,false);assert.equal(data.webSearch,false);assert.doesNotMatch(data.message,/PRIVATE_FIXTURE_HISTORY|Mobile fictional customer|Fictional completed job/);assert.match(data.message,/Saved completed-job evidence: 1 snapshots/);ok({response:'Fictional mock Advisor response'});}
     else if(url.pathname==='/api/team'&&scoped&&method==='GET')ok({members:[]});
     else if(url.pathname==='/api/documents'&&scoped){
      const key=url.searchParams.get('key'),previous=docs.get(key);
      if(method==='GET'){if(previous)ok(previous);}
-     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts','growth','website'].includes(key)){
+     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts','growth','website','preferences','estimates'].includes(key)){
       const data=req.postDataJSON();
       if(data.revision!==(previous?.revision??0)||method!==(previous?'PUT':'POST')){status=409;body={error:'Revision conflict'};}
       else {const saved={payload:data.payload,revision:data.revision+1};docs.set(key,saved);mutations.push(key);ok(saved);}
@@ -444,10 +519,10 @@ try{
       }
      }
     }else if(url.pathname==='/api/jobs'&&scoped){
-     if(method==='GET')ok({jobs:jobs.filter(job=>job.scheduled_date.startsWith(url.searchParams.get('month')+'-'))});
+     if(method==='GET')ok({jobs:jobs.filter(job=>job.scheduled_date.startsWith(url.searchParams.get('month')+'-')),truncated:false});
      else if(method==='POST'){
       const data=req.postDataJSON();assert.ok(!data.assigned_account_id);
-      const job={...data,id:'job-fixture-'+(jobs.length+1),status:'scheduled',revision:1};jobs.push(job);mutations.push('job');ok(job);
+      const job={...data,id:'job-fixture-'+(jobs.length+1),assigned_account_id:data.assigned_account_id??null,status:'scheduled',revision:1};jobs.push(job);mutations.push('job');ok(job);
      }
     }
     // Any unrecognized write is a failure, not a real request.
@@ -456,6 +531,7 @@ try{
    });
    await page.goto(origin+'/account.html');
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
+   assert.equal(await page.locator('.bc-promise').textContent(),'Grow Your Business. Understand It. Improve It.');
    // The tour is voluntary, device-local, and navigates only visible sections.
    const startTour=page.getByRole('button',{name:'Start tour',exact:true});
    const restartTour=page.getByRole('button',{name:'Restart tour',exact:true});
@@ -503,6 +579,90 @@ try{
    assert.ok(await restartTour.isVisible());
    console.log('PASS: optional owner tour '+label+' — skip/reload, highlight, keyboard exit, finish/restart, no mutations or AI calls.');
    const finder=page.getByRole('searchbox',{name:'Search workspace tools',exact:true});
+   {
+    const toggle=page.locator('summary').filter({hasText:/^Job Intelligence$/});
+    await toggle.click();
+    const job=toggle.locator('..');
+    await job.getByLabel('Productivity basis').selectOption('fixed');
+    await job.getByLabel('Basis units per worker-hour').fill('0.25');
+    await job.getByLabel('Loaded labor cost per worker-hour').fill('30');
+    await job.getByLabel('Proposed customer price').fill('200');
+    await job.getByRole('button',{name:'Calculate estimate',exact:true}).click();
+    const prepareQuote=job.getByRole('button',{name:'Prepare quote from estimate',exact:true});
+    await page.getByText('Saved financial records loaded.',{exact:true}).waitFor({state:'attached'});
+    await prepareQuote.click();
+    const quoteEntry=page.locator('summary').filter({hasText:/^Quotes & invoices$/}).locator('..');
+    assert.equal(await quoteEntry.getByLabel('Unit price ($)',{exact:true}).inputValue(),'200.00');
+    assert.equal(await quoteEntry.getByLabel('Tax rate (%)',{exact:true}).inputValue(),'');
+    assert.equal(await quoteEntry.getByLabel('Customer name',{exact:true}).inputValue(),'');
+    assert.equal(await quoteEntry.getByLabel('Service description',{exact:true}).inputValue(),'');
+    await quoteEntry.getByLabel('Service description',{exact:true}).fill('Keep this unsaved entry');
+    page.once('dialog',dialog=>dialog.dismiss());
+    await prepareQuote.click();
+    assert.equal(await quoteEntry.getByLabel('Service description',{exact:true}).inputValue(),'Keep this unsaved entry');
+    page.once('dialog',dialog=>dialog.accept());
+    await prepareQuote.click();
+    assert.equal(await quoteEntry.getByLabel('Service description',{exact:true}).inputValue(),'');
+    assert.equal(await quoteEntry.getByLabel('Tax rate (%)',{exact:true}).evaluate(el=>el.checkValidity()),false);
+    assert.deepEqual(mutations,[]);
+    await job.getByText('Compare a completed job with this estimate',{exact:true}).click();
+    for(const [key,value] of [['Actual revenue','200'],['Actual loaded labor','150'],['Actual materials','10'],['Other costs including overhead','0'],['Actual paid worker-hours','5']])
+     await job.getByLabel(key).fill(value);
+    await job.getByRole('button',{name:'Compare actual results'}).click();
+    await job.getByText('-$40.00',{exact:true}).waitFor();
+    await job.getByText('1 over',{exact:true}).waitFor();
+    await fit(page,'Completed job comparison '+label);
+    await job.getByLabel('Actual revenue').fill('210');
+    assert.equal(await job.getByText('-$40.00',{exact:true}).count(),0);
+    await job.getByLabel('Proposed customer price').fill('220');
+    assert.equal(await job.getByLabel('Actual revenue').count(),0);
+    assert.deepEqual(mutations,[]);
+    await job.getByRole('button',{name:'Calculate estimate',exact:true}).click();
+    await job.getByText('Compare a completed job with this estimate',{exact:true}).click();
+    for(const [key,value] of [['Actual revenue','200'],['Actual loaded labor','150'],['Actual materials','10'],['Other costs including overhead','0'],['Actual paid worker-hours','5']])await job.getByLabel(key).fill(value);
+    await job.getByRole('button',{name:'Compare actual results'}).click();
+    await job.getByLabel('Completed job name (for saving)').fill('Fictional completed job');
+    await job.getByRole('button',{name:'Save completed job',exact:true}).click();
+    await job.getByText('Fictional completed job',{exact:true}).waitFor();
+    assert.deepEqual(mutations.splice(0),['estimates']);
+    assert.equal(docs.get('estimates').payload.completedJobs[0].actual.hours,5);
+    assert.equal(docs.get('estimates').payload.completedJobs[0].input.price,220);
+    assert.deepEqual(docs.get('estimates').payload.estimates,[]);
+    await page.reload();
+    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
+    await toggle.click();
+    await job.getByText('Fictional completed job',{exact:true}).waitFor();
+    await job.getByRole('heading',{name:'Recorded job performance'}).waitFor();
+    await job.getByRole('heading',{name:'Scope per paid worker-hour'}).waitFor();
+    const savedSearch=job.getByLabel('Search completed jobs',{exact:true});
+    await savedSearch.fill('Not a saved job');
+    await job.getByText('No matching completed jobs.',{exact:true}).waitFor();
+    assert.equal(await job.getByText('Fictional completed job',{exact:true}).isVisible(),false);
+    await job.getByRole('heading',{name:'Recorded job performance'}).waitFor();
+    await savedSearch.fill('COMPLETED fictional');
+    await job.getByText('1 of 1 completed jobs shown.',{exact:true}).waitFor();
+    await job.getByText('Review saved comparison',{exact:true}).click();
+    await job.getByText('$220.00 / $200.00',{exact:true}).waitFor();
+    await job.getByText('$120.00 / $150.00',{exact:true}).waitFor();
+    await savedSearch.fill('');
+    await job.getByText('0.25 jobs',{exact:true}).waitFor();
+    await job.getByText('0.2 jobs',{exact:true}).waitFor();
+    await job.getByText('1 saved completed job(s). Based on entered amounts only, separate from financial reports and taxes.',{exact:true}).waitFor();
+    assert.equal(await job.getByText('Recent saved jobs compared with prior saved jobs',{exact:true}).count(),0);
+    const downloadButton=job.getByRole('button',{name:'Download completed jobs CSV',exact:true});
+    const downloadPromise=page.waitForEvent('download');
+    await downloadButton.click();
+    const download=await downloadPromise;
+    assert.equal(download.suggestedFilename(),'businesscheck-completed-jobs.csv');
+    const csv=await readFile(await download.path(),'utf8');
+    assert.match(csv,/Recorded margin \(%\)/);
+    assert.match(csv,/"Fictional completed job"/);
+    assert.match(csv,/"220","200","120","160","100","40","-60","4","5"/);
+    await fit(page,'Saved job performance '+label);
+    assert.deepEqual(mutations,[]);
+    assert.equal(advisorPosts,0);
+    await toggle.click();
+   }
    await finder.fill('quotes');
    assert.ok(await page.getByRole('button',{name:'Go to Quotes & invoices',exact:true}).isVisible());
    await finder.fill('no matching fictional term');
@@ -513,6 +673,15 @@ try{
    await page.getByRole('textbox',{name:'Business display name'}).fill('Mobile fixture business');
    await page.getByRole('textbox',{name:'Industry (optional)'}).fill('Lawn care');
    await page.getByRole('textbox',{name:'Services offered (optional)'}).fill('Fictional mowing');
+   await page.getByLabel('Business stage (optional)',{exact:true}).selectOption('team');
+   await page.getByLabel('Biggest challenge (optional)',{exact:true}).selectOption('finances');
+   await page.getByLabel('Desired outcome (optional)',{exact:true}).selectOption('jobs');
+   await page.getByLabel('Approximate active customer count (optional)',{exact:true}).selectOption('11-50');
+   await page.getByRole('button',{name:'Clear optional answers',exact:true}).click();
+   assert.equal(await page.getByLabel('Desired outcome (optional)',{exact:true}).inputValue(),'');
+   assert.equal(mutations.length,0);
+   await page.getByLabel('Business stage (optional)',{exact:true}).selectOption('team');
+   await page.getByLabel('Biggest challenge (optional)',{exact:true}).selectOption('finances');
    const websiteField=page.getByRole('textbox',{name:'Website (optional)',exact:true});
    for(const [value,valid] of [['example.test',false],['https://example.test',true],['',true]]){
     await websiteField.fill(value);
@@ -523,22 +692,94 @@ try{
    await page.getByText('Business profile saved.',{exact:true}).waitFor();
    assert.equal(docs.get('profile').payload.name,'Mobile fixture business');
    assert.equal(docs.get('profile').payload.website,'');
+   assert.equal(docs.get('profile').payload.businessStage,'team');
+   assert.equal(docs.get('profile').payload.biggestChallenge,'finances');
+   assert.equal(docs.get('profile').payload.desiredOutcome,'');
+   await page.getByText(/^Based on your saved optional answers: Record your first financial activity/).waitFor();
    await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
+   const starter=page.getByRole('heading',{name:'Lawn care & landscaping starter tools',exact:true});
+   await starter.waitFor();
+   await starter.locator('..').getByText('Measure the service area and account for setup, travel, materials and crew hours.',{exact:true}).waitFor();
+   await starter.locator('..').getByRole('button',{name:'Job Intelligence',exact:true}).click();
+   await page.getByRole('heading',{name:'Lawn care & landscaping estimating starting point',exact:true}).waitFor();
+   const estimator=page.getByRole('heading',{name:'Lawn care & landscaping estimating starting point',exact:true}).locator('../..');
+   const laborBasis=estimator.getByLabel('Productivity basis'),rateInput=estimator.getByLabel('Basis units per worker-hour');
+   await laborBasis.selectOption('fixed');await rateInput.fill('0.25');
+   page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Use square-foot labor basis',exact:true}).click();
+   assert.equal(await laborBasis.inputValue(),'fixed');assert.equal(await rateInput.inputValue(),'0.25');
+   page.once('dialog',dialog=>dialog.accept());await page.getByRole('button',{name:'Use square-foot labor basis',exact:true}).click();
+   assert.equal(await laborBasis.inputValue(),'area');assert.equal(await rateInput.inputValue(),'');
+   assert.deepEqual(mutations,['profile']);assert.equal(advisorPosts,0);
+   await fit(page,'Service industry playbook '+label);
    await page.getByRole('button',{name:'Open customers',exact:true}).click();
    const customerForm=page.locator('form').filter({has:page.getByRole('button',{name:'Add customer',exact:true})});
    await customerForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Mobile fictional customer');
    await customerForm.getByRole('textbox',{name:'Service',exact:true}).fill('Fictional mowing');
+   await customerForm.getByLabel('Next scheduled service',{exact:true}).fill('2000-01-01');
    await fit(page,'Authenticated customer form '+label);
    await customerForm.getByRole('button',{name:'Add customer',exact:true}).click();
    await page.getByText('Customer saved.',{exact:true}).waitFor();
    assert.equal(docs.get('customers').payload.records[0].name,'Mobile fictional customer');
+   await page.getByText('1 past recorded next service dates; 0 today; 0 in the next seven days; 0 later; 0 missing; 0 invalid.',{exact:true}).waitFor();
+   const serviceDateFilter=page.getByLabel('Filter by recorded next service date',{exact:true});
+   await serviceDateFilter.selectOption('today');
+   await page.getByText('No matching customers.',{exact:true}).waitFor();
+   await serviceDateFilter.selectOption('past');
+   await page.getByRole('button',{name:'Prepare customer quote',exact:true}).waitFor();
+   await page.getByRole('button',{name:'Prepare service job',exact:true}).click();
+   const serviceJobForm=page.locator('form').filter({has:page.getByRole('button',{name:'Schedule job',exact:true})});
+   await serviceJobForm.getByLabel('Job title',{exact:true}).waitFor();
+   assert.equal(await serviceJobForm.getByLabel('Job title',{exact:true}).inputValue(),'Fictional mowing');
+   assert.equal(await serviceJobForm.getByLabel('Scheduled date',{exact:true}).inputValue(),'');
+   assert.equal(await serviceJobForm.getByLabel('Job location',{exact:true}).inputValue(),'');
+   assert.equal(await serviceJobForm.getByLabel('Employee instructions',{exact:true}).inputValue(),'');
+   await serviceJobForm.getByLabel('Job title',{exact:true}).fill('');
+   await serviceDateFilter.selectOption('');
+   assert.deepEqual(mutations,['profile','customers']);
+   // Core local follow-up drafting never requests a provider or mutates records.
+   await page.getByRole('button',{name:'Draft follow-up',exact:true}).click();
+   const localFollowup=page.getByRole('textbox',{name:'Follow-up draft',exact:true});
+   await localFollowup.waitFor();
+   assert.match(await localFollowup.inputValue(),/\[customer name\]/);
+   assert.doesNotMatch(await localFollowup.inputValue(),/Mobile fictional customer|Fictional mowing/);
+   await page.getByText(/^Local template — no AI provider used/).waitFor();
+   await fit(page,'Local customer follow-up '+label);
+   assert.equal(followupPosts,0);
+   const localText=await localFollowup.inputValue();
+   await page.getByRole('button',{name:'Customize follow-up with AI',exact:true}).click();
+   await page.getByText('Customer AI is not enabled. Local template retained; no message sent.',{exact:true}).waitFor();
+   assert.equal(followupPosts,1);
+   assert.equal(await localFollowup.inputValue(),localText);
+   await page.getByRole('button',{name:'Close draft',exact:true}).click();
+   assert.equal(await localFollowup.count(),0);
+   await page.getByRole('button',{name:'Draft inactive customer campaign',exact:true}).click();
+   await page.getByText('No inactive customers found.',{exact:true}).waitFor();
+   assert.equal(advisorPosts,0);
+   assert.deepEqual(mutations,['profile','customers']);
    await page.getByRole('button',{name:'Open quotes',exact:true}).click();
    await page.getByText('Saved quotes',{exact:true}).click();
    await page.getByText('No saved quotes yet.',{exact:true}).waitFor();
    await page.getByText('Saved invoices',{exact:true}).click();
    await page.getByText('No saved invoices yet.',{exact:true}).waitFor();
    const quoteForm=page.locator('form').filter({has:page.getByRole('textbox',{name:'Service description',exact:true})});
-   await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Mobile fictional customer');
+   const customerId=docs.get('customers').payload.records[0].id;
+   const crmQuote=page.getByRole('button',{name:'Prepare customer quote',exact:true});
+   await crmQuote.click();
+   await quoteForm.getByText('Saved customer selected. Review the service, price and tax before saving.',{exact:true}).waitFor();
+   assert.equal(await quoteForm.getByLabel('Saved customer (optional)',{exact:true}).inputValue(),customerId);
+   assert.equal(await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).inputValue(),'Mobile fictional customer');
+   await quoteForm.getByLabel('Saved customer (optional)',{exact:true}).selectOption('');
+   await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Unsaved manual customer');
+   const cancelledCustomer=page.waitForEvent('dialog').then(async dialog=>{assert.match(dialog.message(),/Use the selected customer/);await dialog.dismiss();});
+   await Promise.all([cancelledCustomer,crmQuote.click()]);
+   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(el=>el.textContent==='Prepare customer quote'&&!el.disabled));
+   assert.equal(await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).inputValue(),'Unsaved manual customer');
+   const confirmedCustomer=page.waitForEvent('dialog').then(async dialog=>{assert.match(dialog.message(),/Use the selected customer/);await dialog.accept();});
+   await Promise.all([confirmedCustomer,crmQuote.click()]);
+   await page.waitForFunction(()=>[...document.querySelectorAll('input')].some(el=>el.readOnly&&el.value==='Mobile fictional customer'));
+   assert.equal(await quoteForm.getByLabel('Saved customer (optional)',{exact:true}).inputValue(),customerId);
+   assert.deepEqual(mutations,['profile','customers']);
+   assert.equal(await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).inputValue(),'Mobile fictional customer');
    await quoteForm.getByRole('textbox',{name:'Service description',exact:true}).fill('Fictional mowing');
    await quoteForm.getByRole('spinbutton',{name:'Quantity',exact:true}).fill('2');
    await quoteForm.getByRole('spinbutton',{name:'Unit price ($)',exact:true}).fill('45');
@@ -548,6 +789,7 @@ try{
    await page.getByRole('button',{name:'Save current quote',exact:true}).click();
    await page.getByText('Quote saved.',{exact:true}).waitFor();
    assert.equal(docs.get('drafts').payload.quotes[0].total,9000);
+   assert.equal(docs.get('drafts').payload.quotes[0].customerId,customerId);
    assert.equal(await page.getByText('No saved quotes yet.',{exact:true}).isVisible(),false);
    assert.ok(await page.getByText('No saved invoices yet.',{exact:true}).isVisible());
    const quoteSearch=page.getByRole('searchbox',{name:'Search saved quotes',exact:true});
@@ -573,8 +815,35 @@ try{
    assert.equal(await savedQuote.isVisible(),false); // the active draft filter still applies after save
    await quoteStatus.selectOption('accepted');
    await savedQuote.waitFor();
+   await page.getByRole('button',{name:'Prepare quote follow-up',exact:true}).click();
+   const followupDraft=page.getByLabel('Review and edit message',{exact:true});
+   assert.match(await followupDraft.inputValue(),/Thank you for confirming quote Q-/);
+   await followupDraft.fill('Fictional reviewed message');
+   assert.equal(await followupDraft.inputValue(),'Fictional reviewed message');
+   await page.getByRole('button',{name:'Close follow-up draft',exact:true}).click();
+   assert.equal(await followupDraft.isVisible(),false);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts']);
+   assert.equal(advisorPosts,0);
+   const prepareJob=page.getByRole('button',{name:'Prepare job from quote',exact:true});
+   await prepareJob.click();
+   await page.getByText(/Unsaved job draft\. Review the copied service title/).waitFor();
+   assert.equal(await page.getByLabel('Job title',{exact:true}).inputValue(),'Fictional mowing');
+   assert.equal(await page.getByLabel('Scheduled date',{exact:true}).inputValue(),'');
+   assert.equal(await page.getByLabel('Job location',{exact:true}).inputValue(),'');
+   assert.equal(await page.getByLabel('Employee instructions',{exact:true}).inputValue(),'');
+   assert.equal(jobs.length,0);
+   await page.getByLabel('Job title',{exact:true}).fill('Custom unsaved job');
+   page.once('dialog',dialog=>dialog.dismiss());await prepareJob.click();
+   assert.equal(await page.getByLabel('Job title',{exact:true}).inputValue(),'Custom unsaved job');
+   page.once('dialog',dialog=>dialog.accept());await prepareJob.click();
+   assert.equal(await page.getByLabel('Job title',{exact:true}).inputValue(),'Fictional mowing');
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts']);
+   assert.equal(advisorPosts,0);
    await page.getByRole('button',{name:'Create invoice draft',exact:true}).click();
    await page.getByText('Invoice draft created. No payment requested or message sent.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.invoices[0].customerId,customerId);
+   assert.ok(await page.getByRole('button',{name:'Create invoice draft',exact:true}).isDisabled());
+   assert.ok(await page.getByRole('button',{name:'Record status',exact:true}).isDisabled());
    const invoiceSearch=page.getByRole('searchbox',{name:'Search saved invoices',exact:true});
    const invoiceStatus=page.getByLabel('Filter invoices by status',{exact:true});
    const invoiceView=page.getByRole('button',{name:'View invoice',exact:true});
@@ -590,6 +859,97 @@ try{
    await invoiceView.waitFor();
    assert.equal(await page.getByText('Issued invoices: $0.00',{exact:true}).isVisible(),true);
    assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts']);
+   await page.getByRole('button',{name:'Open local business briefing',exact:true}).click();
+   await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
+   await page.getByText(/^0 accepted quotes without an invoice; 0 issued invoices with balances/).waitFor();
+   await page.getByText(/^0 due and 0 upcoming within seven days, among 1 saved customer records/).waitFor();
+   await page.getByText(/^1 saved completed-job snapshots: 0 recorded losses; 1 exceeded estimated paid hours/).waitFor();
+   await page.getByRole('button',{name:'Review completed-job performance',exact:true}).click();
+   await page.getByRole('heading',{name:'Recorded job performance',exact:true}).waitFor();
+   assert.equal(advisorPosts,0);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts']);
+   await fit(page,'Local briefing '+label);
+   // Existing manual payment flow, entirely intercepted: no provider or actual charge.
+   await page.getByLabel('Invoice payment due date',{exact:true}).fill('2020-01-01');
+   page.once('dialog',dialog=>dialog.accept());
+   await page.getByRole('button',{name:'Record invoice as issued',exact:true}).click();
+   await page.getByText('Invoice details saved. No message sent.',{exact:true}).waitFor();
+   await invoiceStatus.selectOption('issued');
+   const originalInvoice=structuredClone(docs.get('drafts').payload.invoices[0]);
+   const voidButton=page.getByRole('button',{name:'Void unpaid invoice',exact:true});
+   page.once('dialog',dialog=>dialog.dismiss());await voidButton.click();
+   assert.deepEqual(docs.get('drafts').payload.invoices[0],originalInvoice);
+   page.once('dialog',dialog=>dialog.accept());await voidButton.click();
+   await page.getByText('Invoice voided. No money moved or message sent.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.invoices[0].status,'void');
+   await invoiceStatus.selectOption('void');
+   await page.getByRole('button',{name:'View invoice',exact:true}).click();
+   await page.getByText(/VOID — no payment due/).waitFor();
+   assert.equal(await page.getByRole('button',{name:'Record payment',exact:true}).count(),0);
+   assert.equal(await page.getByRole('button',{name:'Prepare invoice follow-up',exact:true}).count(),0);
+   await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
+   await page.getByText(/^1 accepted quotes without an invoice; 0 issued invoices with balances/).waitFor();
+   await page.getByRole('button',{name:'Create invoice draft',exact:true}).click();
+   await page.getByText('Invoice draft created. No payment requested or message sent.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.invoices.length,2);
+   assert.ok(await page.getByRole('button',{name:'Create invoice draft',exact:true}).isDisabled());
+   await invoiceStatus.selectOption('draft');
+   await page.getByLabel('Invoice payment due date',{exact:true}).fill('2020-01-01');
+   page.once('dialog',dialog=>dialog.accept());
+   await page.getByRole('button',{name:'Record invoice as issued',exact:true}).click();
+   await page.getByText('Invoice details saved. No message sent.',{exact:true}).waitFor();
+   await invoiceStatus.selectOption('issued');
+   await page.getByLabel('Payment amount in dollars',{exact:true}).fill('30');
+   page.once('dialog',dialog=>dialog.accept());
+   await page.getByRole('button',{name:'Record payment',exact:true}).click();
+   await page.getByText('Payment recorded.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.invoices[1].paidCents,3000);
+   assert.equal(docs.get('drafts').payload.invoices[1].payments.length,1);
+   await page.getByRole('button',{name:'Prepare invoice follow-up',exact:true}).click();
+   assert.match(await followupDraft.inputValue(),/remaining balance of \$60\.00/);
+   assert.equal(advisorPosts,0);
+   const reportSection=page.locator('details').filter({has:page.getByText('Financial reports',{exact:true})}).first();
+   await reportSection.locator('summary').first().click();
+   await reportSection.getByRole('button',{name:'Refresh report',exact:true}).click();
+   await reportSection.locator('dt').filter({hasText:'Recorded payments'}).locator('xpath=following-sibling::dd[1]').filter({hasText:'$30.00'}).waitFor();
+   await reportSection.locator('dt').filter({hasText:'Outstanding invoices'}).locator('xpath=following-sibling::dd[1]').filter({hasText:'$60.00'}).waitFor();
+   await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
+   await page.getByText(/^0 accepted quotes without an invoice; 1 issued invoices with balances, 1 past a recorded due date. Outstanding: \$60\.00/).waitFor();
+   assert.equal(advisorPosts,0);
+
+   // Confirm/cancel clerical correction without deleting the original manual payment.
+   const originalPayment=structuredClone(docs.get('drafts').payload.invoices[1].payments[0]);
+   await page.getByText('Payment history (1)',{exact:true}).click();
+   const correct=page.getByRole('button',{name:'Correct mistaken payment',exact:true});
+   page.once('dialog',dialog=>dialog.dismiss());
+   await correct.click();
+   assert.equal(docs.get('drafts').payload.invoices[1].paidCents,3000);
+   page.once('dialog',dialog=>dialog.accept());
+   await correct.click();
+   await page.getByText('Mistaken payment corrected in the records. No money moved.',{exact:true}).waitFor();
+   assert.equal(await followupDraft.isVisible(),false);
+   assert.equal(await followupDraft.inputValue(),'');
+   await page.getByRole('button',{name:'Prepare invoice follow-up',exact:true}).click();
+   assert.match(await followupDraft.inputValue(),/remaining balance of \$90\.00/);
+   await page.getByRole('button',{name:'Close follow-up draft',exact:true}).click();
+   assert.deepEqual(docs.get('drafts').payload.invoices[1].payments,[originalPayment]);
+   assert.equal(docs.get('drafts').payload.invoices[1].paymentCorrections[0].paymentId,originalPayment.id);
+   assert.equal(docs.get('drafts').payload.invoices[1].paidCents,0);
+   await page.getByText('Payment history (1)',{exact:true}).click();
+   await page.getByText(/^Clerical correction: -\$30\.00/).waitFor();
+   assert.equal(await correct.count(),0);
+   await reportSection.getByRole('button',{name:'Refresh report',exact:true}).click();
+   await reportSection.locator('dt').filter({hasText:'Recorded payments'}).locator('xpath=following-sibling::dd[1]').filter({hasText:'$0.00'}).waitFor();
+   await reportSection.locator('dt').filter({hasText:'Outstanding invoices'}).locator('xpath=following-sibling::dd[1]').filter({hasText:'$90.00'}).waitFor();
+   // A separate correct receipt leaves the original correction visible after reload.
+   await page.getByLabel('Payment amount in dollars',{exact:true}).fill('30');
+   page.once('dialog',dialog=>dialog.accept());
+   await page.getByRole('button',{name:'Record payment',exact:true}).click();
+   await page.getByText('Payment recorded.',{exact:true}).waitFor();
+   assert.equal(docs.get('drafts').payload.invoices[1].paidCents,3000);
+   assert.equal(docs.get('drafts').payload.invoices[1].payments.length,2);
+   assert.equal(docs.get('drafts').payload.invoices[1].paymentCorrections.length,1);
+   assert.equal(advisorPosts,0);
    await fit(page,'Authenticated quote and invoice filters '+label);
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    const month=await page.getByLabel('Schedule month',{exact:true}).inputValue();
@@ -626,11 +986,22 @@ try{
    await statusFilter.selectOption('scheduled');
    await page.getByText('2 job(s) shown.',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Clear job filters',exact:true}).click();
-   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job','job']);
+   assert.deepEqual(mutations,['profile','customers',...Array(10).fill('drafts'),'job','job']);
+   await page.getByRole('button',{name:'Open local business briefing',exact:true}).click();
+   await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
+   await page.getByText(/^2 active jobs in /).waitFor();
+   await page.getByRole('button',{name:'Review upcoming work',exact:true}).click();
+   await page.getByRole('heading',{name:'Job scheduling',exact:true}).waitFor();
+   assert.deepEqual(mutations,['profile','customers',...Array(10).fill('drafts'),'job','job']);
+   assert.equal(advisorPosts,0);
    await fit(page,'Authenticated calendar and job filters '+label);
    await page.reload();
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
+   assert.equal(await page.getByLabel('Business stage (optional)',{exact:true}).inputValue(),'team');
+   assert.equal(await page.getByLabel('Biggest challenge (optional)',{exact:true}).inputValue(),'finances');
+   assert.equal(await page.getByLabel('Desired outcome (optional)',{exact:true}).inputValue(),'');
+   await page.getByText(/^Based on your saved optional answers: Record your first financial activity/).waitFor();
    await page.getByRole('button',{name:'Open customers',exact:true}).click();
    await page.getByText('Mobile fictional customer · active · Fictional mowing',{exact:false}).first().waitFor();
    await page.getByText('1 customer',{exact:true}).waitFor();
@@ -638,7 +1009,9 @@ try{
    await page.getByText('Saved quotes',{exact:true}).click();
    await page.getByText(/^Q-[A-Z0-9-]+ · Mobile fictional customer · \$90\.00/).waitFor();
    await page.getByText('Saved invoices',{exact:true}).click();
-   await page.getByText(/^INV-[A-Z0-9-]+ · Mobile fictional customer · \$90\.00/).waitFor();
+   await page.getByText(/^INV-[A-Z0-9-]+ · Mobile fictional customer · \$90\.00 · issued/).waitFor();
+   await page.getByText('Payment history (2)',{exact:true}).click();
+   await page.getByText(/^Clerical correction: -\$30\.00/).waitFor();
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    await page.getByRole('heading',{name:'Mobile fictional job',exact:true}).waitFor();
    await page.getByRole('heading',{name:'Fictional exterior repair',exact:true}).waitFor();
@@ -662,12 +1035,17 @@ try{
    assert.equal(await page.getByRole('button',{name:'Download JSON',exact:true}).isEnabled(),false);
    assert.deepEqual(privacyActions,['request_deletion','cancel_deletion','request_deletion']);
    await fit(page,'Authenticated privacy controls '+label);
-   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts','job','job']);
+   assert.deepEqual(mutations,['profile','customers',...Array(10).fill('drafts'),'job','job']);
    // Owner-only growth workspace: persisted goals and approvals, no provider calls.
    await page.getByRole('button',{name:'Open Health Dashboard',exact:true}).click();
    const gr=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Business Autopilot',exact:true})});
    await gr.getByRole('heading',{name:'Insufficient data',exact:true}).waitFor();
    await gr.getByRole('heading',{name:'AI Advisor',exact:true}).waitFor();
+   await gr.getByRole('heading',{name:'Completed-job evidence (not scored)',exact:true}).waitFor();
+   await gr.getByText(/1 saved completed-job snapshots\. 0 recorded a loss, 1 exceeded estimated paid hours/).waitFor();
+   await gr.getByLabel('Advisor focus',{exact:true}).selectOption('operations');
+   await gr.getByText(/Review completed-job profitability · 7 days/).waitFor();
+   assert.equal(advisorPosts,0);
    await gr.getByLabel('Advisor focus',{exact:true}).selectOption('customers');
    await gr.getByRole('button',{name:'Prepare AI Advisor review',exact:true}).click();
    assert.equal(advisorPosts,0);
@@ -712,12 +1090,31 @@ try{
    assert.equal(docs.get('website').payload.headline,'Fictional dependable service');assert.equal(docs.get('website').payload.layout,'local');
    assert.ok(await wb.getByRole('button',{name:'Download website HTML',exact:true}).isEnabled());
    await page.getByRole('button',{name:'Refresh saved progress',exact:true}).click();
-   await page.getByText('6 of 7 saved milestones complete.',{exact:true}).waitFor();
+   await page.getByText('7 of 7 saved milestones complete.',{exact:true}).waitFor();
    await fit(page,'Authenticated growth and website '+label);
    assert.deepEqual(mutations.slice(-7),['growth','growth','growth','growth','growth','growth','website']);
+   const floating=page.getByRole('button',{name:'Open BusinessCheck AI assistant',exact:true});
+   assert.equal(await floating.isVisible(),false);
+   await page.getByLabel('Floating AI assistant',{exact:true}).check();
+   await page.getByRole('button',{name:'Save workspace preferences',exact:true}).click();
+   await floating.waitFor();
+   assert.equal(docs.get('preferences').payload.floatingAI,true);
+   const previousAdvisorPosts=advisorPosts;
+   await floating.click();
+   assert.equal(await page.getByRole('textbox',{name:'Question for BusinessCheck AI'}).evaluate(el=>el===document.activeElement),true);
+   assert.equal(advisorPosts,previousAdvisorPosts);
+   await fit(page,'Opt-in floating assistant '+label);
+   await page.reload();
+   await floating.waitFor();
+   await page.getByLabel('Floating AI assistant',{exact:true}).uncheck();
+   await page.getByRole('button',{name:'Save workspace preferences',exact:true}).click();
+   await floating.waitFor({state:'hidden'});
+   assert.equal(docs.get('preferences').payload.floatingAI,false);
+   assert.equal(advisorPosts,previousAdvisorPosts);
    console.log('PASS: connected health, advisor, roadmap, Business Autopilot and website draft ownership workflow '+label);
    console.log('PASS: fictional authenticated owner '+label+' — profile, customers, quote, job, reload persistence and privacy response guards.');
 
   }finally{await context.close();}
  }
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
+
