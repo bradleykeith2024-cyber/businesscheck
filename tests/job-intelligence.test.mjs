@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
+import {summarizeCompletedJobs,compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
 import {validEstimatePayload} from '../server-preparation/estimate-validation.js';
 const base={sections:[{length:20,width:30}],crewSize:2,productivity:100,hourlyLaborCost:25,setupHours:0.5,price:500,otherCosts:20};
 test('rectangular sections return combined area and sum of individual perimeters',()=>{
@@ -95,4 +95,37 @@ test('completed snapshots validate and remain independent of saved estimates',()
  assert.equal(validEstimatePayload({estimates:[],completedJobs:[report,report]}),false);
  assert.equal(validEstimatePayload({estimates:[],completedJobs:Array.from({length:51},(_,i)=>({...report,id:'r'+i}))}),false);
  assert.equal(validEstimatePayload({estimates:[],completedJobs:null}),false);
+});
+
+const completed=(id,updatedAt,actual)=>({id,updatedAt,input:{...base,materials:[]},actual});
+test('history weights margins by revenue and finds repeated overruns without inventing missing evidence',()=>{
+ const reports=[completed('r1',1,actual),completed('r2',2,{revenue:100,labor:200,materials:0,other:0,hours:8})];
+ const before=structuredClone(reports),r=summarizeCompletedJobs(reports);
+ assert.equal(r.revenue,58000);
+ assert.equal(r.costs,46000);
+ assert.equal(r.profit,12000);
+ assert.equal(r.plannedProfit,61000);
+ assert.equal(r.profitChange,-49000);
+ assert.ok(Math.abs(r.margin-12000/58000*100)<1e-8);
+ assert.equal(r.hours,17);assert.equal(r.plannedHours,14);assert.equal(r.hoursOverJobs,2);
+ assert.equal(r.lossJobs,1);
+ assert.equal(r.profitPerHour,706);
+ assert.deepEqual(r.drivers.map(d=>[d.label,d.count,d.amount]),[['Revenue below estimate',2,42000],['Labor above estimate',2,7500]]);
+ assert.equal(r.latest,null);
+ assert.deepEqual(reports,before);
+});
+test('history compares latest three saves with the preceding three, independent of list order',()=>{
+ const rows=Array.from({length:6},(_,i)=>completed('r'+i,i,i>=3?{...actual,revenue:520,hours:7}:actual));
+ const r=summarizeCompletedJobs(rows.reverse());
+ assert.equal(r.latest.revenue,156000);assert.equal(r.previous.revenue,144000);
+ assert.equal(r.latest.hours,21);assert.equal(r.previous.hours,27);
+ assert.ok(r.latest.margin>r.previous.margin);
+});
+test('empty history, zero revenue or hours, duplicate IDs and invalid totals are handled',()=>{
+ const empty=summarizeCompletedJobs([]);assert.equal(empty.count,0);assert.equal(empty.margin,null);assert.equal(empty.profitPerHour,null);
+ const row=completed('r1',1,{...actual,revenue:0,hours:0});
+ assert.equal(summarizeCompletedJobs([row]).margin,null);
+ assert.equal(summarizeCompletedJobs([row,completed('r2',2,actual)]).profitPerHour,null);
+ assert.throws(()=>summarizeCompletedJobs([row,row]));
+ assert.throws(()=>summarizeCompletedJobs([completed('r1',1,{...actual,labor:-1})]));
 });
