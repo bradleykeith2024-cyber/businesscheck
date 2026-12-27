@@ -697,10 +697,12 @@ try{
    assert.equal(await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).inputValue(),'Mobile fictional customer');
    await quoteForm.getByLabel('Saved customer (optional)',{exact:true}).selectOption('');
    await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Unsaved manual customer');
-   page.once('dialog',dialog=>dialog.dismiss());await crmQuote.click();
-   await crmQuote.waitFor({state:'visible'});
+   const cancelledCustomer=page.waitForEvent('dialog').then(async dialog=>{assert.match(dialog.message(),/Use the selected customer/);await dialog.dismiss();});
+   await Promise.all([cancelledCustomer,crmQuote.click()]);
+   await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(el=>el.textContent==='Prepare customer quote'&&!el.disabled));
    assert.equal(await quoteForm.getByRole('textbox',{name:'Customer name',exact:true}).inputValue(),'Unsaved manual customer');
-   page.once('dialog',dialog=>dialog.accept());await crmQuote.click();
+   const confirmedCustomer=page.waitForEvent('dialog').then(async dialog=>{assert.match(dialog.message(),/Use the selected customer/);await dialog.accept();});
+   await Promise.all([confirmedCustomer,crmQuote.click()]);
    await page.waitForFunction(()=>[...document.querySelectorAll('input')].some(el=>el.readOnly&&el.value==='Mobile fictional customer'));
    assert.equal(await quoteForm.getByLabel('Saved customer (optional)',{exact:true}).inputValue(),customerId);
    assert.deepEqual(mutations,['profile','customers']);
