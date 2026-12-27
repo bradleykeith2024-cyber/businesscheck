@@ -79,11 +79,18 @@ test('external pilot sign-in fails closed if local safety prerequisites or optio
  const origin='https://businesscheck-staging.pages.dev',request=new Request(origin+'/api/auth-callback');
  const env={DB:{prepare(){throw Error('must not read marker for invalid configuration')}},CUSTOMER_AUTH_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',CUSTOMER_PILOT_ENABLED:'true',CUSTOMER_PILOT_EMAILS:'["internal@example.test"]',CUSTOMER_EXTERNAL_PILOT_ENABLED:'true',CUSTOMER_EXTERNAL_PILOT_EMAILS:'["external@example.test"]',PAYMENT_SANDBOX_ORIGIN:origin,OIDC_REDIRECT_URI:origin+'/api/auth-callback',WORKSPACE_PRIVACY_ENABLED:'true'};
  const identity={email:'external@example.test',emailVerified:true};
- const flags=['CUSTOMER_AI_ENABLED','PROTOTYPE_AI_ENABLED','WEBSITE_LEADS_ENABLED','WEBSITE_BOOKING_ENABLED','BOOKING_EMAIL_ENABLED','LEAD_EMAIL_ENABLED','PAYMENT_SANDBOX_ENABLED','PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED','PAYMENT_SANDBOX_INSPECTION_ENABLED','PAYMENT_SANDBOX_ADMIN_ENABLED','PAYMENT_SANDBOX_TIPS','PAYMENT_SANDBOX_RECOVERY_ENABLED'];
+ const flags=['CUSTOMER_AI_ENABLED','PROTOTYPE_AI_ENABLED','WEBSITE_LEADS_ENABLED','WEBSITE_BOOKING_ENABLED','BOOKING_EMAIL_ENABLED','LEAD_EMAIL_ENABLED','PAYMENT_SANDBOX_ENABLED','PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED','PAYMENT_SANDBOX_INSPECTION_ENABLED','PAYMENT_SANDBOX_ADMIN_ENABLED','PAYMENT_SANDBOX_TIPS','REFUND_RESERVE_SANDBOX_ENABLED','PAYMENT_SANDBOX_RECOVERY_ENABLED'];
  for(const flag of flags){
   const invalid={...env,[flag]:'true'};
   assert.equal(externalPilotConfiguration(invalid,origin).optionalServicesPaused,false,flag);
   assert.equal(await verifiedPilotAdmission(identity,invalid,request),false,flag);
+ }
+ for(const [flag,key] of [['AUTOPILOT_STAGING_ENABLED','autopilotPaused'],['PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED','diagnosticsPaused']]){
+  const invalid={...env,[flag]:'true'};
+  assert.equal(externalPilotConfiguration(invalid,origin)[key],false,flag);
+  assert.equal(externalPilotConfiguration(invalid,origin).admissionConfigured,false,flag);
+  assert.equal(await verifiedPilotAdmission(identity,invalid,request),false,flag);
+  assert.equal(await verifiedPilotAdmission({email:'internal@example.test',emailVerified:true},invalid,request),true,flag);
  }
  for(const patch of [{WORKSPACE_PRIVACY_ENABLED:'false'},{CUSTOMER_AUTH_ENABLED:'false'},{CUSTOMER_PILOT_ENABLED:'false'},{OIDC_LOGIN_ENABLED:'false'},{PAYMENT_SANDBOX_ORIGIN:'https://other.example.test'},{OIDC_REDIRECT_URI:origin+'/wrong'},{PILOT_FEEDBACK_ENABLED:'true'},{PILOT_FEEDBACK_ENABLED:'true',PILOT_FEEDBACK_ADMIN_ACCOUNTS:'[null]'}]){
   assert.equal(externalPilotConfiguration({...env,...patch},origin).admissionConfigured,false);

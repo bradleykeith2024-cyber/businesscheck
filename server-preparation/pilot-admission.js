@@ -24,7 +24,7 @@ export function pilotFeedbackAdminConfigured(env){
  return Array.isArray(entries)&&entries.length>0&&entries.every(v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v));
 }
 export function pilotOptionalServiceFlags(env){
- return {customerAI:env.CUSTOMER_AI_ENABLED==='true',prototypeAI:env.PROTOTYPE_AI_ENABLED==='true',websiteLeads:env.WEBSITE_LEADS_ENABLED==='true',websiteBooking:env.WEBSITE_BOOKING_ENABLED==='true',bookingEmail:env.BOOKING_EMAIL_ENABLED==='true',leadEmail:env.LEAD_EMAIL_ENABLED==='true',paymentSandbox:env.PAYMENT_SANDBOX_ENABLED==='true',paymentWebhookReconciliation:env.PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED==='true',paymentWebhookReceipt:sandboxWebhookGateEnabled(env),paymentInspection:env.PAYMENT_SANDBOX_INSPECTION_ENABLED==='true',paymentAdmin:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true',paymentTips:env.PAYMENT_SANDBOX_TIPS==='true',recovery:env.PAYMENT_SANDBOX_RECOVERY_ENABLED==='true'};
+ return {customerAI:env.CUSTOMER_AI_ENABLED==='true',prototypeAI:env.PROTOTYPE_AI_ENABLED==='true',websiteLeads:env.WEBSITE_LEADS_ENABLED==='true',websiteBooking:env.WEBSITE_BOOKING_ENABLED==='true',bookingEmail:env.BOOKING_EMAIL_ENABLED==='true',leadEmail:env.LEAD_EMAIL_ENABLED==='true',paymentSandbox:env.PAYMENT_SANDBOX_ENABLED==='true',paymentWebhookReconciliation:env.PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED==='true',paymentWebhookReceipt:sandboxWebhookGateEnabled(env),paymentInspection:env.PAYMENT_SANDBOX_INSPECTION_ENABLED==='true',paymentAdmin:env.PAYMENT_SANDBOX_ADMIN_ENABLED==='true',paymentTips:env.PAYMENT_SANDBOX_TIPS==='true',refundReserve:env.REFUND_RESERVE_SANDBOX_ENABLED==='true',recovery:env.PAYMENT_SANDBOX_RECOVERY_ENABLED==='true'};
 }
 export function externalPilotConfiguration(env,origin){
  const emails=externalPilotEmailList(env);
@@ -34,8 +34,11 @@ export function externalPilotConfiguration(env,origin){
  const privacyControlsEnabled=env.WORKSPACE_PRIVACY_ENABLED==='true';
  const feedbackSafe=env.PILOT_FEEDBACK_ENABLED!=='true'||pilotFeedbackAdminConfigured(env);
  const optionalServicesPaused=Object.values(pilotOptionalServiceFlags(env)).every(v=>v===false);
+ // Isolated maintenance may run only before, never during, external admission.
+ const autopilotPaused=env.AUTOPILOT_STAGING_ENABLED!=='true';
+ const diagnosticsPaused=env.PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED!=='true';
  const allowlistConfigured=!!emails?.length;
- return {enabled,allowlistValid:emails!==null,allowlistConfigured,invitedEmailCount:emails?.length??0,limit:EXTERNAL_PILOT_LIMIT,stagingOriginConfigured,identityEnabled,privacyControlsEnabled,feedbackSafe,optionalServicesPaused,admissionConfigured:enabled&&allowlistConfigured&&stagingOriginConfigured&&identityEnabled&&privacyControlsEnabled&&feedbackSafe&&optionalServicesPaused};
+ return {enabled,allowlistValid:emails!==null,allowlistConfigured,invitedEmailCount:emails?.length??0,limit:EXTERNAL_PILOT_LIMIT,stagingOriginConfigured,identityEnabled,privacyControlsEnabled,feedbackSafe,optionalServicesPaused,autopilotPaused,diagnosticsPaused,admissionConfigured:enabled&&allowlistConfigured&&stagingOriginConfigured&&identityEnabled&&privacyControlsEnabled&&feedbackSafe&&optionalServicesPaused&&autopilotPaused&&diagnosticsPaused};
 }
 export function pilotAllowsIdentity(identity,env){
  if(env.CUSTOMER_PILOT_ENABLED!=='true'||identity?.emailVerified!==true)return false;

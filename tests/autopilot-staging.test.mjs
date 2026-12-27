@@ -28,7 +28,7 @@ test('bounded staging review persists once per UTC day, never changes tasks or o
 });
 test('fails closed for kill switch, wrong origin/marker, optional services or stale scheduler',async()=>{
  const {sql,env,read}=fixture();try{
-  for(const flags of [{AUTOPILOT_STAGING_ENABLED:'false'},{PAYMENT_SANDBOX_ORIGIN:'https://businesscheckai.com'},{CUSTOMER_AI_ENABLED:'true'},{WEBSITE_LEADS_ENABLED:'true'},{CUSTOMER_EXTERNAL_PILOT_ENABLED:'true'},{PAYMENT_SANDBOX_ENABLED:'true'}])assert.equal((await runStagingReviews({...env,...flags},time,time)).enabled,false);
+  for(const flags of [{AUTOPILOT_STAGING_ENABLED:'false'},{PAYMENT_SANDBOX_ORIGIN:'https://businesscheckai.com'},{CUSTOMER_AI_ENABLED:'true'},{WEBSITE_LEADS_ENABLED:'true'},{CUSTOMER_EXTERNAL_PILOT_ENABLED:'true'},{PAYMENT_SANDBOX_ENABLED:'true'},{REFUND_RESERVE_SANDBOX_ENABLED:'true'}])assert.equal((await runStagingReviews({...env,...flags},time,time)).enabled,false);
   assert.equal((await runStagingReviews(env,time,time+86400000)).enabled,false);
   sql.exec('DELETE FROM payment_sandbox_environment');assert.equal((await runStagingReviews(env,time,time)).enabled,false);assert.equal(read().revision,1);
  }finally{sql.close();}
