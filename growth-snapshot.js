@@ -4,7 +4,7 @@ import {validEstimatePayload} from './server-preparation/estimate-validation.js'
 import {summarizeFinances} from './financial-summary.js';
 import {validDay,validMonth,previousMonth,customerSignals,retentionSignals,campaignSignals} from './growth-engine.js';
 const latest=(months,today)=>[...new Set(months)].filter(m=>validMonth(m)&&m<=today.slice(0,7)).sort().pop()||null;
-function completedJobSignals(estimates){
+export function completedJobSignals(estimates){
  if(!estimates||!validEstimatePayload(estimates.payload))return null;
  try{
   const x=summarizeCompletedJobs(estimates.payload.completedJobs||[]);
