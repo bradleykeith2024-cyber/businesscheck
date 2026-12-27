@@ -1,4 +1,4 @@
-import {summarizeCompletedJobs,compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
+import {completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
 import {industryEstimateStarter} from './onboarding-personalization.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
@@ -14,8 +14,9 @@ export function mountJobEstimator(root,workspace){
  const sectionRows=[],materialRows=[];
  const savedPanel=el('section'),savedList=el('ul'),savedStatus=el('p'),refresh=el('button','Refresh saved estimates'),recordName=el('input'),saveRecord=el('button','Save estimate'),newRecord=el('button','New estimate');
  refresh.type=saveRecord.type=newRecord.type='button';recordName.maxLength=160;savedStatus.setAttribute('role','status');saveRecord.disabled=true;let records=[],completedJobs=[],revision=0,ready=false,busy=false,current=null,calculated=null;
- const completedList=el('ul'),completedSummary=el('section');
- savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,savedList,field('Estimate name',recordName),saveRecord,newRecord,el('h3','Saved completed jobs'),completedSummary,completedList);
+ const completedList=el('ul'),completedSummary=el('section'),exportCompleted=el('button','Download completed jobs CSV');
+ exportCompleted.type='button';exportCompleted.disabled=true;
+ savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,savedList,field('Estimate name',recordName),saveRecord,newRecord,el('h3','Saved completed jobs'),completedSummary,exportCompleted,el('p','Downloads saved job names and figures to your device. Keep the file private. No records are sent or changed.'),completedList);
  const addSection=el('button','Add rectangular section'),addMaterial=el('button','Add material'),calculate=el('button','Calculate estimate');
  addSection.type=addMaterial.type='button';calculate.type='submit';
  function row(container,rows,fields,read){
@@ -170,7 +171,7 @@ export function mountJobEstimator(root,workspace){
    row.append(load,remove);savedList.append(row);
   }
  }
- function syncControls(){refresh.disabled=newRecord.disabled=busy;saveRecord.disabled=busy||!ready||!calculated;renderSaved();}
+ function syncControls(){exportCompleted.disabled=busy||!ready||!completedJobs.length;refresh.disabled=newRecord.disabled=busy;saveRecord.disabled=busy||!ready||!calculated;renderSaved();}
  function openRecord(record){
   current=record?.id??null;recordName.value=record?.name??'';form.reset();sections.replaceChildren();materials.replaceChildren();sectionRows.length=materialRows.length=0;
   if(record){
@@ -208,6 +209,16 @@ export function mountJobEstimator(root,workspace){
  };
  newRecord.onclick=()=>{if(!busy&&window.confirm('Clear current estimate inputs?'))openRecord(null);};
  refresh.onclick=()=>{if(!busy&&window.confirm('Refresh saved estimates and clear current inputs?'))void loadSaved();};
+ exportCompleted.onclick=()=>{
+  if(busy||!ready||!root.isConnected||!completedJobs.length)return;
+  try{
+   const blob=new Blob([completedJobsCSV(completedJobs)],{type:'text/csv;charset=utf-8'});
+   const url=URL.createObjectURL(blob),link=el('a');
+   link.href=url;link.download='businesscheck-completed-jobs.csv';
+   try{document.body.append(link);link.click();}finally{link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+   savedStatus.textContent='Completed jobs CSV prepared.';
+  }catch{savedStatus.textContent='Unable to export saved job results.';}
+ };
  void loadSaved();
  return {setIndustry(profile,role){
   const starter=industryEstimateStarter(profile,role);

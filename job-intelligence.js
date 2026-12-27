@@ -148,3 +148,25 @@ export function summarizeCompletedJobs(reports){
  const previous=ordered.length>=6?group(ordered.slice(3,6)):null;
  return {...group(rows),drivers,latest,previous};
 }
+
+
+// Private, user-initiated spreadsheet export. Values are derived from the same
+// saved snapshots as the on-screen comparison; no invoice or bank records.
+export function completedJobsCSV(reports){
+ summarizeCompletedJobs(reports);
+ const cell=value=>{
+  let s=String(value??'');
+  if(typeof value==='string'&&/^[\s\uFEFF]*[=+\-@]/u.test(s))s="'"+s;
+  return '"'+s.replace(/"/g,'""')+'"';
+ };
+ const rows=[['Job name','Saved at (UTC)','Estimated revenue (USD)','Recorded revenue (USD)','Estimated costs (USD)','Recorded costs (USD)','Estimated profit (USD)','Recorded profit (USD)','Profit difference (USD)','Estimated paid worker-hours','Recorded paid worker-hours','Recorded margin (%)','Profit per paid worker-hour (USD)']];
+ for(const r of [...reports].sort((a,b)=>b.updatedAt-a.updatedAt||a.id.localeCompare(b.id))){
+  const name=label(r.name,'job name'),date=new Date(r.updatedAt);
+  if(!Number.isFinite(date.getTime()))throw Error('Invalid saved date');
+  const p=estimateJob(r.input),a=compareCompletedJob(r.input,r.actual);
+  rows.push([name,date.toISOString(),...[
+   p.revenueCents,cents(r.actual.revenue),p.totalCostCents,a.costCents,p.profitCents,a.profitCents,a.profitChangeCents
+  ].map(v=>v/100),p.paidWorkerHours,r.actual.hours,a.marginPercent,a.profitPerHourCents===null?'':a.profitPerHourCents/100]);
+ }
+ return rows.map(row=>row.map(cell).join(',')).join('\r\n')+'\r\n';
+}

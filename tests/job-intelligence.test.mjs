@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {summarizeCompletedJobs,compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
+import {completedJobsCSV,summarizeCompletedJobs,compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
 import {validEstimatePayload} from '../server-preparation/estimate-validation.js';
 const base={sections:[{length:20,width:30}],crewSize:2,productivity:100,hourlyLaborCost:25,setupHours:0.5,price:500,otherCosts:20};
 test('rectangular sections return combined area and sum of individual perimeters',()=>{
@@ -128,4 +128,26 @@ test('empty history, zero revenue or hours, duplicate IDs and invalid totals are
  assert.equal(summarizeCompletedJobs([row,completed('r2',2,actual)]).profitPerHour,null);
  assert.throws(()=>summarizeCompletedJobs([row,row]));
  assert.throws(()=>summarizeCompletedJobs([completed('r1',1,{...actual,labor:-1})]));
+});
+
+
+test('completed jobs CSV exports saved comparisons in descending save order without mutation',()=>{
+ const rows=[{...completed('a',1,actual),name:'Fictional "Job", A'},{...completed('b',2,{...actual,revenue:0,hours:0}),name:' =SUM(1,2)'}];
+ const before=structuredClone(rows),csv=completedJobsCSV(rows),lines=csv.split('\r\n');
+ assert.match(lines[0],/Estimated profit \(USD\)/);
+ assert.ok(lines[1].startsWith('"\'=SUM(1,2)","1970-01-01T00:00:00.002Z"'));
+ assert.ok(lines[1].includes('"-260"'));
+ assert.ok(lines[1].endsWith(',"",""'));
+ assert.ok(lines[2].startsWith('"Fictional ""Job"", A","1970-01-01T00:00:00.001Z"'));
+ assert.match(lines[2],/"500","480","195","260","305","220","-85","7","9"/);
+ assert.deepEqual(rows,before);
+});
+test('job CSV guards formula prefixes and rejects invalid saved snapshots',()=>{
+ for(const name of ['+1','-1','@SUM(1)','\t=1','\uFEFF=1']){
+  const row={...completed('a',1,actual),name};
+  assert.ok(completedJobsCSV([row]).split('\r\n')[1].startsWith('"\''+name.trim()+'"'));
+ }
+ assert.throws(()=>completedJobsCSV([{...completed('a',1,actual),name:''}]));
+ assert.throws(()=>completedJobsCSV([{...completed('a',Number.MAX_SAFE_INTEGER,actual),name:'Invalid date'}]));
+ assert.equal(completedJobsCSV([]).split('\r\n').length,2);
 });

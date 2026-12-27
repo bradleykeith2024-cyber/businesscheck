@@ -562,6 +562,15 @@ try{
     await job.getByRole('heading',{name:'Recorded job performance'}).waitFor();
     await job.getByText('1 saved completed job(s). Based on entered amounts only, separate from financial reports and taxes.',{exact:true}).waitFor();
     assert.equal(await job.getByText('Recent saved jobs compared with prior saved jobs',{exact:true}).count(),0);
+    const downloadButton=job.getByRole('button',{name:'Download completed jobs CSV',exact:true});
+    const downloadPromise=page.waitForEvent('download');
+    await downloadButton.click();
+    const download=await downloadPromise;
+    assert.equal(download.suggestedFilename(),'businesscheck-completed-jobs.csv');
+    const csv=await readFile(await download.path(),'utf8');
+    assert.match(csv,/Recorded margin \(%\)/);
+    assert.match(csv,/"Fictional completed job"/);
+    assert.match(csv,/"220","200","120","160","100","40","-60","4","5"/);
     await fit(page,'Saved job performance '+label);
     assert.deepEqual(mutations,[]);
     assert.equal(advisorPosts,0);
