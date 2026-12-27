@@ -542,6 +542,10 @@ try{
     await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
     await toggle.click();
     await job.getByText('Fictional completed job',{exact:true}).waitFor();
+    await job.getByRole('heading',{name:'Recorded job performance'}).waitFor();
+    await job.getByText('1 saved completed job(s). Based on entered amounts only, separate from financial reports and taxes.',{exact:true}).waitFor();
+    assert.equal(await job.getByText('Recent saved jobs compared with prior saved jobs',{exact:true}).count(),0);
+    await fit(page,'Saved job performance '+label);
     assert.deepEqual(mutations,[]);
     assert.equal(advisorPosts,0);
     await toggle.click();
