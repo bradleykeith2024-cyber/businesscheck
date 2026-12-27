@@ -107,3 +107,44 @@ export function compareCompletedJob(input,actual){
   largestGap:largest?{label:largest[0],cents:largest[1]}:null
  };
 }
+
+// Summaries describe only the explicitly saved completed-job snapshots.
+export function summarizeCompletedJobs(reports){
+ if(!Array.isArray(reports)||reports.length>50)throw Error('Invalid completed jobs');
+ const ids=new Set();
+ const rows=reports.map(r=>{
+  if(!r||typeof r.id!=='string'||ids.has(r.id)||!Number.isSafeInteger(r.updatedAt)||r.updatedAt<0)throw Error('Invalid completed job');
+  ids.add(r.id);
+  const p=estimateJob(r.input),a=r.actual;
+  compareCompletedJob(r.input,a);
+  return {id:r.id,savedAt:r.updatedAt,plan:p,actual:{revenue:cents(a.revenue),labor:cents(a.labor),materials:cents(a.materials),other:cents(a.other),hours:a.hours}};
+ });
+ function total(values){
+  let n=0;for(const v of values){n+=v;if(!Number.isSafeInteger(n))throw Error('Completed job totals exceed supported range');}return n;
+ }
+ function group(entries){
+  const revenue=total(entries.map(r=>r.actual.revenue));
+  const plannedRevenue=total(entries.map(r=>r.plan.revenueCents));
+  const costs=total(entries.map(r=>total([r.actual.labor,r.actual.materials,r.actual.other])));
+  const plannedCosts=total(entries.map(r=>r.plan.totalCostCents));
+  const profit=total([revenue,-costs]),plannedProfit=total([plannedRevenue,-plannedCosts]);
+  const hours=entries.reduce((n,r)=>n+r.actual.hours,0),plannedHours=entries.reduce((n,r)=>n+r.plan.paidWorkerHours,0);
+  if(!Number.isFinite(hours)||!Number.isFinite(plannedHours))throw Error('Completed job hours exceed supported range');
+  return {count:entries.length,revenue,costs,profit,plannedProfit,profitChange:total([profit,-plannedProfit]),
+   margin:revenue?profit/revenue*100:null,plannedMargin:plannedRevenue?plannedProfit/plannedRevenue*100:null,hours,plannedHours,
+   profitPerHour:hours&&entries.every(r=>r.actual.hours>0)?Math.round(profit/hours):null,
+   lossJobs:entries.filter(r=>r.actual.revenue<r.actual.labor+r.actual.materials+r.actual.other).length,
+   hoursOverJobs:entries.filter(r=>r.actual.hours-r.plan.paidWorkerHours>0.0005).length};
+ }
+ const drivers=[
+  ['Revenue below estimate',r=>r.plan.revenueCents-r.actual.revenue,'Review scope changes and customer pricing.'],
+  ['Labor above estimate',r=>r.actual.labor-r.plan.laborCents,'Review crew hours, setup time and loaded labor rates.'],
+  ['Materials above estimate',r=>r.actual.materials-r.plan.materialCents,'Review measured quantities, packaging, waste and supplier prices.'],
+  ['Other costs above estimate',r=>r.actual.other-r.plan.otherCents,'Review travel, equipment and overhead assumptions.']
+ ].map(([label,delta,advice])=>({label,count:rows.filter(r=>delta(r)>0).length,amount:total(rows.map(r=>Math.max(0,delta(r)))),advice}))
+  .filter(d=>d.count>=2).sort((a,b)=>b.count-a.count||b.amount-a.amount);
+ const ordered=[...rows].sort((a,b)=>b.savedAt-a.savedAt||a.id.localeCompare(b.id));
+ const latest=ordered.length>=6?group(ordered.slice(0,3)):null;
+ const previous=ordered.length>=6?group(ordered.slice(3,6)):null;
+ return {...group(rows),drivers,latest,previous};
+}
