@@ -1,6 +1,8 @@
 // Read-only business partner. Uses verified saved documents, never prompts a provider,
 // writes records, sends messages or includes customer names/contact details in its output.
 import {localDay,validDay,validGrowthState,previousMonth,campaignSignals} from './growth-engine.js';
+import {completedJobSignals} from './growth-snapshot.js';
+import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 import {summarizeFinances} from './financial-summary.js';
 import {validFinancialPayload,validExpensePayload} from './server-preparation/financial-validation.js';
 
@@ -9,7 +11,7 @@ const recordList=(payload,limit)=>Array.isArray(payload?.records)&&payload.recor
 const isManager=role=>['owner','admin'].includes(role);
 export async function loadBusinessBriefing(workspace,role,read,today=localDay()){
  if(!isManager(role)||typeof workspace!=='string'||!workspace||!validDay(today))return null;
- const keys=['customers','drafts','performance','campaigns',...(role==='owner'?['growth']:[])];
+ const keys=['customers','drafts','performance','campaigns','estimates',...(role==='owner'?['growth']:[])];
  const entries=await Promise.all(keys.map(async key=>{
   try{const doc=await read(workspace,key);if(!Number.isSafeInteger(doc?.revision)||doc.revision<1)return [key,null];return [key,doc.payload];}
   catch{return [key,null];}
@@ -60,6 +62,16 @@ export function businessBriefing(docs,role,today){
   }catch{/* No reliable period comparison. */}
 
  }
+ const jobs=completedJobSignals({payload:docs?.estimates});
+ if(jobs){
+  const adverse=jobs.lossJobs>0||jobs.hoursOverJobs>0||jobs.profitChange<0;
+  const evidence=jobs.count+' saved completed-job snapshots: '+jobs.lossJobs+' recorded losses; '+jobs.hoursOverJobs+' exceeded estimated paid hours. Total job profit difference versus estimates: '+money(jobs.profitChange)+'. Job snapshots may overlap financial records and do not establish overall business profit.';
+  const action=adverse?'Review the saved job comparisons and adjust one scope, pricing or crew assumption before estimating similar work.':'Review saved comparisons before repeating pricing or crew assumptions on similar work.';
+  if(adverse)signals.splice(Math.min(2,signals.length),0,{tool:'estimate',title:'Completed-job performance',evidence,action});
+  else item('estimate','Completed-job performance',evidence,action);
+ }else if(validEstimatePayload(docs?.estimates)&&!(docs.estimates.completedJobs||[]).length){
+  item('estimate','Completed-job performance','No completed-job snapshots are saved.','Compare a completed job with its estimate to record actual costs and paid hours.');
+ }else missing.push('Completed-job performance');
  if(role==='owner'){
   if(validGrowthState(docs?.growth)){
    const goal=docs.growth.goal;
