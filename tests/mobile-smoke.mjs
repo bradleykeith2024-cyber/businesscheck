@@ -659,10 +659,19 @@ try{
    const customerForm=page.locator('form').filter({has:page.getByRole('button',{name:'Add customer',exact:true})});
    await customerForm.getByRole('textbox',{name:'Customer name',exact:true}).fill('Mobile fictional customer');
    await customerForm.getByRole('textbox',{name:'Service',exact:true}).fill('Fictional mowing');
+   await customerForm.getByLabel('Next scheduled service',{exact:true}).fill('2000-01-01');
    await fit(page,'Authenticated customer form '+label);
    await customerForm.getByRole('button',{name:'Add customer',exact:true}).click();
    await page.getByText('Customer saved.',{exact:true}).waitFor();
    assert.equal(docs.get('customers').payload.records[0].name,'Mobile fictional customer');
+   await page.getByText('1 past recorded next service dates; 0 today; 0 in the next seven days; 0 later; 0 missing; 0 invalid.',{exact:true}).waitFor();
+   const serviceDateFilter=page.getByLabel('Filter by recorded next service date',{exact:true});
+   await serviceDateFilter.selectOption('today');
+   await page.getByText('No matching customers.',{exact:true}).waitFor();
+   await serviceDateFilter.selectOption('past');
+   await page.getByRole('button',{name:'Prepare customer quote',exact:true}).waitFor();
+   await serviceDateFilter.selectOption('');
+   assert.deepEqual(mutations,['profile','customers']);
    // Core local follow-up drafting never requests a provider or mutates records.
    await page.getByRole('button',{name:'Draft follow-up',exact:true}).click();
    const localFollowup=page.getByRole('textbox',{name:'Follow-up draft',exact:true});
