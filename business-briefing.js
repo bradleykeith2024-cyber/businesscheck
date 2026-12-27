@@ -9,14 +9,43 @@ import {validFinancialPayload,validExpensePayload} from './server-preparation/fi
 const money=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
 const recordList=(payload,limit)=>Array.isArray(payload?.records)&&payload.records.length<=limit&&payload.records.every(r=>r&&typeof r==='object'&&typeof r.id==='string'&&r.id.length>0)&&new Set(payload.records.map(r=>r.id)).size===payload.records.length?payload.records:null;
 const isManager=role=>['owner','admin'].includes(role);
-export async function loadBusinessBriefing(workspace,role,read,today=localDay()){
+function scheduleWindow(today){
+ const end=new Date(today+'T12:00:00Z');end.setUTCDate(end.getUTCDate()+7);
+ const through=end.toISOString().slice(0,10);
+ return {through,months:[...new Set([today.slice(0,7),through.slice(0,7)])]};
+}
+// Read only complete authorized month pages. A truncated or malformed page cannot prove zero jobs.
+export function scheduledJobSignals(pages,today){
+ if(!validDay(today)||!Array.isArray(pages))return null;
+ const {through,months}=scheduleWindow(today);
+ if(pages.length!==months.length)return null;
+ const seen=new Set(),ids=new Set(),active=[];
+ for(const page of pages){
+  if(!page||!months.includes(page.month)||seen.has(page.month)||page.result?.truncated!==false||!Array.isArray(page.result.jobs)||page.result.jobs.length>200)return null;
+  seen.add(page.month);
+  for(const j of page.result.jobs){
+   if(!j||typeof j.id!=='string'||!j.id||j.id.length>128||ids.has(j.id)||!validDay(j.scheduled_date)||!j.scheduled_date.startsWith(page.month+'-')||!['scheduled','in_progress','completed','cancelled'].includes(j.status)||!(j.assigned_account_id===null||typeof j.assigned_account_id==='string'&&j.assigned_account_id.length>0&&j.assigned_account_id.length<=128))return null;
+   ids.add(j.id);
+   if(['scheduled','in_progress'].includes(j.status))active.push(j);
+  }
+ }
+ const upcoming=active.filter(j=>j.scheduled_date>=today&&j.scheduled_date<=through);
+ return {monthActive:active.filter(j=>j.scheduled_date.slice(0,7)===today.slice(0,7)).length,today:upcoming.filter(j=>j.scheduled_date===today).length,
+  upcoming:upcoming.filter(j=>j.scheduled_date>today).length,pastThisMonth:active.filter(j=>j.scheduled_date<today).length,unassigned:upcoming.filter(j=>j.assigned_account_id===null).length,through};
+}
+async function readSchedule(workspace,today,readJobs){
+ if(typeof readJobs!=='function')return null;
+ try{return await Promise.all(scheduleWindow(today).months.map(async month=>({month,result:await readJobs(workspace,month)})));}
+ catch{return null;}
+}
+export async function loadBusinessBriefing(workspace,role,read,today=localDay(),readJobs=null){
  if(!isManager(role)||typeof workspace!=='string'||!workspace||!validDay(today))return null;
  const keys=['customers','drafts','performance','campaigns','estimates',...(role==='owner'?['growth']:[])];
- const entries=await Promise.all(keys.map(async key=>{
+ const [entries,schedule]=await Promise.all([Promise.all(keys.map(async key=>{
   try{const doc=await read(workspace,key);if(!Number.isSafeInteger(doc?.revision)||doc.revision<1)return [key,null];return [key,doc.payload];}
   catch{return [key,null];}
- }));
- return businessBriefing(Object.fromEntries(entries),role,today);
+ })),readSchedule(workspace,today,readJobs)]);
+ return businessBriefing({...Object.fromEntries(entries),schedule},role,today);
 }
 export function businessBriefing(docs,role,today){
  if(!isManager(role)||!validDay(today))return null;
@@ -86,10 +115,17 @@ export function businessBriefing(docs,role,today){
    campaigns.noConversion||campaigns.belowSpend?'Verify attribution and entered costs before deciding whether to change campaign spending.':'Review channels and results before planning a new campaign.');
   if(campaigns.count)drafts.push({title:'Marketing draft',text:'Need help with [service]? [Business name] serves [service area]. Contact us for [verified offer or estimate details]. [Approved contact method]'});
  }else missing.push('Marketing activity');
+ const schedule=scheduledJobSignals(docs?.schedule,today);
+ if(schedule){
+  const evidence=schedule.monthActive+' active jobs in '+month+'; '+schedule.today+' scheduled for today; '+schedule.upcoming+' due in the next seven days (through '+schedule.through+'); '+schedule.pastThisMonth+' past their recorded date this month; '+schedule.unassigned+' unassigned today or in the next seven days. Only scheduled or in-progress jobs count.';
+  const action=schedule.pastThisMonth?'Review jobs past their recorded date this month and verify whether work is complete or needs rescheduling.':schedule.unassigned?'Review upcoming assignments and confirm crew availability.':schedule.today||schedule.upcoming?'Review the next jobs and confirm crew, timing and supplies.':'Review the schedule before booking new work.';
+  const signal={tool:'jobs',title:'Upcoming work',evidence,action};
+  if(schedule.today||schedule.pastThisMonth||schedule.unassigned)signals.unshift(signal);else signals.push(signal);
+ }else missing.push('Job schedule');
  return {today,signals,missing,drafts};
 }
 
-export function mountBusinessBriefing(root,{workspace,role,read,targets}){
+export function mountBusinessBriefing(root,{workspace,role,read,readJobs,targets}){
  if(!isManager(role))return {dispose(){}};
  const el=(tag,value)=>{const node=document.createElement(tag);if(value!==undefined)node.textContent=value;return node;};
  const title=el('h2','Daily business briefing'),help=el('p','Local, rule-based guidance from saved workspace records. No AI provider, messages, or changes to financial records. Refresh to review a new snapshot.');
@@ -99,7 +135,7 @@ export function mountBusinessBriefing(root,{workspace,role,read,targets}){
  async function reload(){
   if(disposed||refresh.disabled)return;const ticket=++generation;refresh.disabled=true;body.replaceChildren();status.textContent='Loading saved business signals…';
   try{
-   const result=await loadBusinessBriefing(workspace,role,read);
+   const result=await loadBusinessBriefing(workspace,role,read,localDay(),readJobs);
    if(disposed||ticket!==generation||!root.isConnected||!result)return;
    status.textContent='Snapshot for '+result.today+'. '+(result.missing.length?'Not verified: '+result.missing.join(', ')+'.':'Reviewed available saved records.');
    if(!result.signals.length)body.append(el('p','No verified business signals yet. Open your tools to start recording business activity.'));
