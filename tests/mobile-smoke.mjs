@@ -603,6 +603,13 @@ try{
    await invoiceView.waitFor();
    assert.equal(await page.getByText('Issued invoices: $0.00',{exact:true}).isVisible(),true);
    assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts']);
+   await page.getByRole('button',{name:'Open local business briefing',exact:true}).click();
+   await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
+   await page.getByText(/^0 accepted quotes without an invoice; 0 issued invoices with balances/).waitFor();
+   await page.getByText(/^0 due and 0 upcoming within seven days, among 1 saved customer records/).waitFor();
+   assert.equal(advisorPosts,0);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts']);
+   await fit(page,'Local briefing '+label);
    await fit(page,'Authenticated quote and invoice filters '+label);
    await page.getByRole('button',{name:'Open jobs',exact:true}).click();
    const month=await page.getByLabel('Schedule month',{exact:true}).inputValue();

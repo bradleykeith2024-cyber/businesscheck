@@ -34,6 +34,7 @@ export const publicFiles=Object.freeze([
  "campaign-tracker.js",
  "contract-tracking.js",
  "business-growth.js",
+ "business-briefing.js",
  "growth-engine.js",
  "growth-preview.js",
  "growth-adapters.js",
