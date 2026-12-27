@@ -169,6 +169,7 @@ try{
    await page.route('**/api/chat',route=>route.fulfill({status:200,contentType:'application/json',body:'{"prototypeAvailable":false}'}));
    await page.goto(origin+'/index.html');
    await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
+   assert.equal(await page.locator('#home .bc-promise').textContent(),'Grow Your Business. Understand It. Improve It.');
    assert.equal(await page.locator('#bcOverviewPeriod').textContent(),'No monthly figures saved yet. Add them in Business Insights.');
    assert.equal(await page.locator('#overviewProfit').textContent(),'$0.00');
    assert.match(await page.locator('#bcGuideProgress').textContent(),/0 of 3/);
@@ -240,7 +241,8 @@ try{
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
    const page=await context.newPage(),label=viewport.width+'x'+viewport.height;
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
+   await page.getByRole('heading',{name:'Grow Your Business. Understand It. Improve It.'}).waitFor();
+   assert.equal(await page.title(),'BusinessCheck AI | Grow Your Business. Understand It. Improve It.');
    assert.equal(await page.getByRole('link',{name:'How it works',exact:true}).getAttribute('href'),'#workflow');
    assert.equal(await page.locator('#workflow li').count(),4);
    assert.equal(await page.locator('#workflow').getByRole('link',{name:'Try the fictional quote calculator.',exact:true}).getAttribute('href'),'#sample-quote');
@@ -365,7 +367,8 @@ try{
    await page.unroute('**/api/chat');
    console.log('PASS: disabled preview AI '+label+' — honest availability, no password prompt, no chat request, draft preserved.');
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
+   await page.getByRole('heading',{name:'Grow Your Business. Understand It. Improve It.'}).waitFor();
+   assert.equal(await page.title(),'BusinessCheck AI | Grow Your Business. Understand It. Improve It.');
    assert.ok(await page.getByText(/Early development preview/).isVisible());
    await page.locator('#demo-hours').fill('4');
    await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='$15.00');
@@ -472,6 +475,7 @@ try{
    });
    await page.goto(origin+'/account.html');
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
+   assert.equal(await page.locator('.bc-promise').textContent(),'Grow Your Business. Understand It. Improve It.');
    // The tour is voluntary, device-local, and navigates only visible sections.
    const startTour=page.getByRole('button',{name:'Start tour',exact:true});
    const restartTour=page.getByRole('button',{name:'Restart tour',exact:true});

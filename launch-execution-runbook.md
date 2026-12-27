@@ -1,6 +1,6 @@
 # BusinessCheck AI — controlled launch execution runbook
 
-**Your business. Understood. Improved. Growing.**
+**Grow Your Business. Understand It. Improve It.**
 
 This is an internal execution checklist, not a claim of production readiness or an instruction to enable paid services. Tracking issue: #64; workstreams #57–#63. The [December 26 owner roadmap and customer-protection checkpoint](server-preparation/ROADMAP-2026-12-26.md) extends these launch gates; it does not authorize activation.
 
@@ -26,7 +26,7 @@ This is an internal execution checklist, not a claim of production readiness or 
 
 ## Release communication drafts (not sent)
 
-**Landing-page headline:** Your business. Understood. Improved. Growing.
+**Landing-page headline:** Grow Your Business. Understand It. Improve It.
 
 **Supporting copy:** A clearer view of your small service business. Track customers, finances, opportunities and a practical growth plan in one workspace. Review recommendations, decide what to improve and build your business website.
 
@@ -42,7 +42,7 @@ The pilot includes business-management tools, a health dashboard with explainabl
 
 If you would like to be considered, reply to support@businesscheckai.com. We will confirm eligibility and access details before onboarding.
 
-BusinessCheck AI | Your business. Understood. Improved. Growing.
+BusinessCheck AI | Grow Your Business. Understand It. Improve It.
 
 **Follow-up draft (only for approved recipients and where appropriate):** We wanted to check whether you were interested in trying the limited BusinessCheck AI pilot. If not, no action is needed. Reply if you would like details or would prefer not to receive a follow-up.
 
@@ -82,7 +82,7 @@ Before an isolated scheduled execution is approved, verify the physical staging 
 
 **Free channel checklist:** Owner-reviewed educational posts about follow-ups, service pricing and record quality; a fictional screenshot demo of the health dashboard; a business website checklist; appropriate local business group participation under its rules. No claimed results, fake testimonials, unsolicited bulk messaging or paid ads.
 
-**Social draft:** Your business. Understood. Improved. Growing. BusinessCheck AI is building practical tools for small service businesses: organize records, review business health, plan improvements and create a private website draft. We are preparing a controlled no-charge pilot. Contact support@businesscheckai.com to learn more; invitations are individually reviewed.
+**Social draft:** Grow Your Business. Understand It. Improve It. BusinessCheck AI is building practical tools for small service businesses: organize records, review business health, plan improvements and create a private website draft. We are preparing a controlled no-charge pilot. Contact support@businesscheckai.com to learn more; invitations are individually reviewed.
 
 **Qualification rubric:** Small service business with an owner who wants to improve record-keeping, follow-up or website clarity; willing to test with fictional data first and provide voluntary feedback. No minimum revenue claims or automatic enrollment. Ask for consent before collecting any contact information or using feedback publicly. Store only approved contact channel, stage, next action and consent status in private authorized storage; never commit names or emails to GitHub.
 
