@@ -98,3 +98,19 @@ test('schedule evidence spans a month boundary and never reveals job or staff de
  assert.equal(await loadBusinessBriefing('w','member',async()=>{throw Error('Unexpected document read');},day,readJobs),null);
  assert.deepEqual(months,[]);
 });
+
+test('partial financial documents cannot imply zero receipts, expenses, or invoice balances',()=>{
+ for(const drafts of [{},{quotes:[]},{invoices:[]}]){
+  const result=businessBriefing({...docs,drafts},'owner',day);
+  assert.ok(result.missing.includes('Quotes and invoices'));
+  assert.ok(result.missing.includes('Goal progress'));
+  assert.ok(!result.signals.some(s=>s.tool==='quotes'||s.tool==='reports'));
+ }
+ const result=businessBriefing({...docs,performance:{}},'owner',day);
+ assert.ok(result.missing.includes('Expenses'));
+ assert.ok(!result.signals.some(s=>s.tool==='finances'||s.tool==='reports'));
+ const explicit=businessBriefing({...docs,drafts:{quotes:[],invoices:[]},performance:{expenses:[]}},'owner',day);
+ assert.ok(!explicit.missing.includes('Quotes and invoices'));
+ assert.ok(!explicit.missing.includes('Expenses'));
+ assert.match(explicit.signals.find(s=>s.title==='Recorded cash-flow snapshot').evidence,/\$0\.00 payments less \$0\.00 expenses/);
+});

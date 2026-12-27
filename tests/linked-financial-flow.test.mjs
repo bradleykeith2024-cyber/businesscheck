@@ -147,3 +147,24 @@ test('new linked manual payments reject future timestamps and batches for an inv
  assert.deepEqual(linkedFinancialChange(boundary,second,now),[]);
  assert.equal(summarizeFinances(second,{},'2026-12').received,4000);
 });
+
+test('linked calendar metadata rejects impossible dates and immutable issuance rewrites',()=>{
+ const now=Date.parse('2026-12-27T12:00:00.000Z');
+ for(const value of ['2027-02-29','2026-11-31','2026-12-30T00:00:00Z',42]){
+  assert.equal(linkedFinancialChange({}, {quotes:[{...quote,validThrough:value}]},now),null);
+  assert.equal(linkedFinancialChange(invoiced,{...issued,invoices:[{...issued.invoices[0],dueDate:value}]},now),null);
+ }
+ assert.equal(linkedFinancialChange(draft,{quotes:[{...quote,status:'unknown'}]},now),null);
+ assert.ok(linkedFinancialChange({}, {quotes:[{...quote,validThrough:'2028-02-29'}]},now));
+ const dated={...issued,invoices:[{...issued.invoices[0],dueDate:'2028-02-29',issuedAt:'2026-12-27T11:00:00.000Z'}]};
+ assert.deepEqual(linkedFinancialChange(invoiced,dated,now),[]);
+ for(const issuedAt of ['2026-12-27T12:00:00.001Z','2026-12-25T00:00:00Z','2026-02-30T00:00:00Z']){
+  assert.equal(linkedFinancialChange(invoiced,{...issued,invoices:[{...issued.invoices[0],issuedAt}]},now),null);
+ }
+ assert.equal(linkedFinancialChange(accepted,{...invoiced,invoices:[{...invoice,issuedAt:'2026-12-27T11:00:00.000Z'}]},now),null);
+ for(const issuedAt of [null,'2026-12-27T11:30:00.000Z'])assert.equal(linkedFinancialChange(dated,{...dated,invoices:[{...dated.invoices[0],issuedAt}]},now),null);
+ const cleared={...dated,invoices:[{...dated.invoices[0],dueDate:null}]};
+ assert.deepEqual(linkedFinancialChange(dated,cleared,now),[]);
+ const legacy={...issued,invoices:[{...issued.invoices[0],dueDate:'invalid-import'}]};
+ assert.deepEqual(linkedFinancialChange(legacy,legacy,now),[]);
+});

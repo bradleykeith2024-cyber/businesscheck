@@ -61,7 +61,7 @@ export function businessBriefing(docs,role,today){
   if(due)drafts.push({title:'Customer follow-up draft',text:'Hi [customer name], I wanted to check in about [service or previous conversation]. Is there anything you need help with? Let me know what timing works for you. — [business name]'});
  }else missing.push('Customer follow-ups');
  let invoiceSummary=null,expenseSummary=null;
- if(validFinancialPayload(docs?.drafts)){
+ if(validFinancialPayload(docs?.drafts)&&Array.isArray(docs.drafts.quotes)&&Array.isArray(docs.drafts.invoices)){
   try{
    const data=docs.drafts;invoiceSummary=summarizeFinances(data,{},month);
    const invoices=data.invoices||[],quotes=data.quotes||[],converted=new Set(invoices.filter(i=>i.status!=='void').map(i=>i.quoteId));
@@ -72,7 +72,7 @@ export function businessBriefing(docs,role,today){
    if(outstanding)drafts.push({title:'Invoice follow-up draft',text:'Hi [customer name], I am checking in on invoice [reference]. Please let me know if you have questions or if our payment record needs updating. Thank you. — [business name]'});
   }catch{invoiceSummary=null;missing.push('Quotes and invoices');}
  }else missing.push('Quotes and invoices');
- if(validExpensePayload(docs?.performance)){
+ if(validExpensePayload(docs?.performance)&&Array.isArray(docs.performance.expenses)){
   try{expenseSummary=summarizeFinances({},docs.performance,month);
    const largest=Object.entries(expenseSummary.categories).sort((a,b)=>b[1]-a[1])[0];
    item('finances','Recorded expenses',money(expenseSummary.expenses)+' in '+month+' expenses.'+(largest?' Largest recorded category: '+largest[0]+' ('+money(largest[1])+').':''),largest?'Review this category for waste, switching costs, and quality impact before making changes.':'Check whether all relevant expenses are recorded.');
@@ -152,3 +152,4 @@ export function mountBusinessBriefing(root,{workspace,role,read,readJobs,targets
  }
  refresh.onclick=reload;void reload();return {dispose(){disposed=true;++generation;root.replaceChildren();}};
 }
+

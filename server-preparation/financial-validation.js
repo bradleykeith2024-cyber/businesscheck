@@ -58,6 +58,17 @@ function linkedPaymentsValid(invoice){
 function sameSnapshot(a,b){
  return a.customer===b.customer&&a.subtotal===b.subtotal&&a.taxCents===b.taxCents&&a.total===b.total&&Array.isArray(a.items)&&Array.isArray(b.items)&&a.items.length===b.items.length&&a.items.every((item,i)=>item.description===b.items[i].description&&item.quantity===b.items[i].quantity&&item.price===b.items[i].price);
 }
+// Validate newly supplied calendar fields; unchanged legacy imports remain readable.
+function optionalDayChange(before,after,key){
+ return (before&&before[key]===after[key])||after[key]===undefined||after[key]===null||validDate(after[key]);
+}
+function linkedIssuanceChange(before,after,now){
+ if(before?.issuedAt!==undefined&&before.issuedAt!==null)return before.issuedAt===after.issuedAt;
+ if(after.issuedAt===undefined||after.issuedAt===null)return true;
+ if(after.status!=='issued'||!validLinkedTime(after.issuedAt))return false;
+ const at=Date.parse(after.issuedAt);
+ return at>=Date.parse(after.createdAt)&&(now===null||Number.isFinite(now)&&at<=now);
+}
 export function linkedFinancialChange(previous,next,now=null){
  if(!validFinancialPayload(next))return null;
  const oldQuotes=new Map((Array.isArray(previous?.quotes)?previous.quotes:[]).filter(q=>q?.id).map(q=>[q.id,q]));
@@ -96,11 +107,14 @@ export function linkedFinancialChange(previous,next,now=null){
  const added=[];
  for(const q of quotes.values())if(q.customerId){
   const previousQuote=oldQuotes.get(q.id);
+  if(!['draft','sent','accepted','declined'].includes(q.status)&&previousQuote?.status!==q.status)return null;
+  if(!optionalDayChange(previousQuote,q,'validThrough'))return null;
   if(!previousQuote){if(q.status!=='draft')return null;added.push({id:q.customerId,name:q.customer});}
   else if(previousQuote.customerId!==q.customerId)return null;
  }
  for(const i of invoices.values())if(i.customerId){
   const previousInvoice=oldInvoices.get(i.id);
+  if(!optionalDayChange(previousInvoice,i,'dueDate')||!linkedIssuanceChange(previousInvoice,i,now))return null;
   if(previousInvoice){if(previousInvoice.customerId!==i.customerId)return null;}
   else if(oldQuotes.get(i.quoteId)?.status!=='accepted'||i.status!=='draft'||i.paidCents!==0||[...oldInvoices.values()].some(prior=>prior.quoteId===i.quoteId&&prior.status!=='void'))return null;
  }
@@ -110,3 +124,4 @@ export function linkedCustomersExist(links,payload){
  if(!Array.isArray(links)||!Array.isArray(payload?.records)||payload.records.length>500)return false;
  return links.every(link=>{const matches=payload.records.filter(r=>r?.id===link.id);return matches.length===1&&typeof matches[0].name==='string'&&matches[0].name.trim()===link.name;});
 }
+
