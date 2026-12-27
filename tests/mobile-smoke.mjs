@@ -424,7 +424,7 @@ try{
    await page.unroute('**/api/**');
    const workspace='mobile-fixture';
    const docs=new Map([['chats',{revision:1,payload:{remember:true,messages:[{role:'user',content:'PRIVATE_FIXTURE_HISTORY'}]}}]]);
-   let advisorPosts=0;
+   let advisorPosts=0,followupPosts=0;
    const jobs=[];
    const mutations=[];
    let pendingPrivacy=null,badPrivacyConfirmation=false;
@@ -436,6 +436,7 @@ try{
     const scoped=url.searchParams.get('workspace')===workspace;
     if(url.pathname==='/api/session'&&method==='GET')ok({account:{id:'owner-fixture'}});
     else if(url.pathname==='/api/workspaces'&&method==='GET')ok({workspaces:[{id:workspace,name:'Mobile fixture business',role:'owner'}]});
+    else if(url.pathname==='/api/chat'&&method==='POST'&&req.postDataJSON().message.startsWith('Draft a concise, friendly customer follow-up')){const data=req.postDataJSON();followupPosts++;assert.equal(data.workspace,workspace);assert.deepEqual(data.history,[]);assert.equal(data.useBusinessProfile,false);assert.equal(data.webSearch,false);assert.doesNotMatch(data.message,/Mobile fictional customer|Fictional mowing|PRIVATE_FIXTURE_HISTORY/);status=503;body={error:'Fictional AI unavailable'};}
     else if(url.pathname==='/api/chat'&&method==='POST'){const data=req.postDataJSON();advisorPosts++;assert.equal(data.workspace,workspace);assert.deepEqual(data.history,[]);assert.equal(data.useBusinessProfile,false);assert.equal(data.webSearch,false);assert.doesNotMatch(data.message,/PRIVATE_FIXTURE_HISTORY|Mobile fictional customer|Fictional completed job/);assert.match(data.message,/Saved completed-job evidence: 1 snapshots/);ok({response:'Fictional mock Advisor response'});}
     else if(url.pathname==='/api/team'&&scoped&&method==='GET')ok({members:[]});
     else if(url.pathname==='/api/documents'&&scoped){
@@ -618,6 +619,26 @@ try{
    await customerForm.getByRole('button',{name:'Add customer',exact:true}).click();
    await page.getByText('Customer saved.',{exact:true}).waitFor();
    assert.equal(docs.get('customers').payload.records[0].name,'Mobile fictional customer');
+   // Core local follow-up drafting never requests a provider or mutates records.
+   await page.getByRole('button',{name:'Draft follow-up',exact:true}).click();
+   const localFollowup=page.getByRole('textbox',{name:'Follow-up draft',exact:true});
+   await localFollowup.waitFor();
+   assert.match(await localFollowup.inputValue(),/\[customer name\]/);
+   assert.doesNotMatch(await localFollowup.inputValue(),/Mobile fictional customer|Fictional mowing/);
+   await page.getByText(/^Local template — no AI provider used/).waitFor();
+   await fit(page,'Local customer follow-up '+label);
+   assert.equal(followupPosts,0);
+   const localText=await localFollowup.inputValue();
+   await page.getByRole('button',{name:'Customize follow-up with AI',exact:true}).click();
+   await page.getByText('Customer AI is not enabled. Local template retained; no message sent.',{exact:true}).waitFor();
+   assert.equal(followupPosts,1);
+   assert.equal(await localFollowup.inputValue(),localText);
+   await page.getByRole('button',{name:'Close draft',exact:true}).click();
+   assert.equal(await localFollowup.count(),0);
+   await page.getByRole('button',{name:'Draft inactive customer campaign',exact:true}).click();
+   await page.getByText('No inactive customers found.',{exact:true}).waitFor();
+   assert.equal(advisorPosts,0);
+   assert.deepEqual(mutations,['profile','customers']);
    await page.getByRole('button',{name:'Open quotes',exact:true}).click();
    await page.getByText('Saved quotes',{exact:true}).click();
    await page.getByText('No saved quotes yet.',{exact:true}).waitFor();
@@ -965,3 +986,4 @@ try{
   }finally{await context.close();}
  }
 }finally{if(browser)await browser.close();await new Promise(resolve=>server.close(resolve));}
+
