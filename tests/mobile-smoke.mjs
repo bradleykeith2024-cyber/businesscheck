@@ -424,7 +424,7 @@ try{
     const scoped=url.searchParams.get('workspace')===workspace;
     if(url.pathname==='/api/session'&&method==='GET')ok({account:{id:'owner-fixture'}});
     else if(url.pathname==='/api/workspaces'&&method==='GET')ok({workspaces:[{id:workspace,name:'Mobile fixture business',role:'owner'}]});
-    else if(url.pathname==='/api/chat'&&method==='POST'){const data=req.postDataJSON();advisorPosts++;assert.equal(data.workspace,workspace);assert.deepEqual(data.history,[]);assert.equal(data.useBusinessProfile,false);assert.equal(data.webSearch,false);assert.doesNotMatch(data.message,/PRIVATE_FIXTURE_HISTORY|Mobile fictional customer/);ok({response:'Fictional mock Advisor response'});}
+    else if(url.pathname==='/api/chat'&&method==='POST'){const data=req.postDataJSON();advisorPosts++;assert.equal(data.workspace,workspace);assert.deepEqual(data.history,[]);assert.equal(data.useBusinessProfile,false);assert.equal(data.webSearch,false);assert.doesNotMatch(data.message,/PRIVATE_FIXTURE_HISTORY|Mobile fictional customer|Fictional completed job/);assert.match(data.message,/Saved completed-job evidence: 1 snapshots/);ok({response:'Fictional mock Advisor response'});}
     else if(url.pathname==='/api/team'&&scoped&&method==='GET')ok({members:[]});
     else if(url.pathname==='/api/documents'&&scoped){
      const key=url.searchParams.get('key'),previous=docs.get(key);
@@ -797,6 +797,11 @@ try{
    const gr=page.locator('.bc-growth-tool').filter({has:page.getByRole('button',{name:'Business Autopilot',exact:true})});
    await gr.getByRole('heading',{name:'Insufficient data',exact:true}).waitFor();
    await gr.getByRole('heading',{name:'AI Advisor',exact:true}).waitFor();
+   await gr.getByRole('heading',{name:'Completed-job evidence (not scored)',exact:true}).waitFor();
+   await gr.getByText(/1 saved completed-job snapshots\. 0 recorded a loss, 1 exceeded estimated paid hours/).waitFor();
+   await gr.getByLabel('Advisor focus',{exact:true}).selectOption('operations');
+   await gr.getByText(/Review completed-job profitability · 7 days/).waitFor();
+   assert.equal(advisorPosts,0);
    await gr.getByLabel('Advisor focus',{exact:true}).selectOption('customers');
    await gr.getByRole('button',{name:'Prepare AI Advisor review',exact:true}).click();
    assert.equal(advisorPosts,0);
