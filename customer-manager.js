@@ -1,4 +1,5 @@
-import {validDay} from './growth-engine.js';
+import {validDay,customerServiceCategory,customerServiceDateCounts,customerServiceDraft} from './growth-engine.js';
+export {customerServiceCategory,customerServiceDateCounts};
 import {validCustomerLinkId} from './server-preparation/financial-validation.js';
 import {customerRequest,customerDocument,saveCustomerDocument} from './customer-api.js';
 // Fixed local templates. They contain placeholders only and never accept
@@ -18,28 +19,12 @@ export function localReactivationCampaign(records){
  if(!Array.isArray(records)||!records.some(record=>record?.status==='inactive'))return null;
  return 'Subject: Checking in from [business name]\n\n'+localCustomerFollowup('inactive');
 }
-// Classify only explicit active/prospective customer records, using calendar days.
-// A past recorded date does not prove that a service was missed or is overdue.
-export function customerServiceCategory(record,today){
- if(!validDay(today)||!record||!['active','prospective'].includes(record.status))return 'excluded';
- const date=record.nextService;
- if(date===undefined||date===null||date==='')return 'missing';
- if(!validDay(date))return 'invalid';
- const days=(Date.parse(date)-Date.parse(today))/86400000;
- return days<0?'past':days===0?'today':days<=7?'soon':'later';
-}
-export function customerServiceDateCounts(records,today){
- if(!validDay(today)||!Array.isArray(records)||records.length>500)return null;
- const counts={past:0,today:0,soon:0,later:0,missing:0,invalid:0,excluded:0};
- for(const record of records)counts[customerServiceCategory(record,today)]++;
- return counts;
-}
 const localDraftNotice='Local template — no AI provider used. Replace placeholders, verify details and contact consent before sending. Nothing has been sent.';
 const aiDraftNotice='AI draft — review accuracy, replace placeholders and verify contact consent before sending. Nothing has been sent.';
 function unavailableDraftNotice(error){
  return (error?.status===429?'AI allowance reached.':error?.status===503?'Customer AI is not enabled.':'AI draft unavailable.')+' Local template retained; no message sent.';
 }
-export function mountCustomerManager(root,workspace,{onPrepareQuote}={}){
+export function mountCustomerManager(root,workspace,{onPrepareQuote,onPrepareJob}={}){
  const heading=document.createElement('h2');heading.textContent='Customers';
  const status=document.createElement('p');status.setAttribute('role','status');
  const form=document.createElement('form'),fields={};
@@ -114,6 +99,19 @@ export function mountCustomerManager(root,workspace,{onPrepareQuote}={}){
    finally{if(li.isConnected)quote.disabled=false;}
   };
   li.append(quote);
+ }
+ if(typeof onPrepareJob==='function'){
+  const prepare=document.createElement('button');prepare.type='button';prepare.textContent='Prepare service job';
+  prepare.disabled=!customerServiceDraft(record,day);
+  prepare.onclick=()=>{
+   if(prepare.disabled||busy||loading||!ready||!li.isConnected)return;
+   const current=records.find(r=>r.id===record.id),draft=customerServiceDraft(current,today());
+   if(!draft)return;
+   const result=onPrepareJob(draft);
+   if(result==='prepared')status.textContent='Service copied into an unsaved job draft. No job scheduled.';
+   else if(result==='unavailable')status.textContent='Job preparation unavailable. Refresh the schedule and try again.';
+  };
+  li.append(prepare);
  }
  li.append(history);list.append(li);}if(!list.children.length){const li=document.createElement('li');li.textContent='No matching customers.';list.append(li);}}
  search.oninput=render;filter.onchange=scheduleFilter.onchange=render;dueOnly.onchange=render;

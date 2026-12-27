@@ -670,6 +670,14 @@ try{
    await page.getByText('No matching customers.',{exact:true}).waitFor();
    await serviceDateFilter.selectOption('past');
    await page.getByRole('button',{name:'Prepare customer quote',exact:true}).waitFor();
+   await page.getByRole('button',{name:'Prepare service job',exact:true}).click();
+   const serviceJobForm=page.locator('form').filter({has:page.getByRole('button',{name:'Schedule job',exact:true})});
+   await serviceJobForm.getByLabel('Job title',{exact:true}).waitFor();
+   assert.equal(await serviceJobForm.getByLabel('Job title',{exact:true}).inputValue(),'Fictional mowing');
+   assert.equal(await serviceJobForm.getByLabel('Scheduled date',{exact:true}).inputValue(),'');
+   assert.equal(await serviceJobForm.getByLabel('Job location',{exact:true}).inputValue(),'');
+   assert.equal(await serviceJobForm.getByLabel('Employee instructions',{exact:true}).inputValue(),'');
+   await serviceJobForm.getByLabel('Job title',{exact:true}).fill('');
    await serviceDateFilter.selectOption('');
    assert.deepEqual(mutations,['profile','customers']);
    // Core local follow-up drafting never requests a provider or mutates records.

@@ -114,3 +114,15 @@ test('partial financial documents cannot imply zero receipts, expenses, or invoi
  assert.ok(!explicit.missing.includes('Expenses'));
  assert.match(explicit.signals.find(s=>s.title==='Recorded cash-flow snapshot').evidence,/\$0\.00 payments less \$0\.00 expenses/);
 });
+
+
+test('daily briefing shares CRM date counts without assuming booked or missed jobs',()=>{
+ const records=[{id:'a',status:'active',name:'PRIVATE_SERVICE_CUSTOMER',nextService:'2026-12-25'},{id:'b',status:'prospective',nextService:day},{id:'c',status:'active',nextService:'2027-01-02'},{id:'d',status:'former',nextService:day},{id:'e',status:'active',nextService:'bad'},{id:'f',status:'active'}];
+ const result=businessBriefing({...docs,customers:{records}},'owner',day);
+ const signal=result.signals.find(s=>s.title==='Customer service dates');
+ assert.match(signal.evidence,/1 past recorded next service dates, 1 today, 1 in the next seven days, 0 later; 1 missing and 1 invalid/);
+ assert.match(signal.evidence,/not scheduled jobs or proof of missed services/);
+ assert.match(signal.action,/Review past or invalid/);
+ assert.doesNotMatch(JSON.stringify(result),/PRIVATE_SERVICE_CUSTOMER/);
+ assert.ok(!businessBriefing({...docs,customers:null},'admin',day).signals.some(s=>s.title==='Customer service dates'));
+});

@@ -188,3 +188,33 @@ export function localAdvisorPlan(result,focus='general'){
  const actions=result.actions.filter(a=>own(growthActions,a.action)).map(a=>a.action);
  return [...new Set(actions)].sort((a,b)=>(priority.includes(a)?priority.indexOf(a):100)-(priority.includes(b)?priority.indexOf(b):100)).slice(0,3).map(action=>({title:growthActions[action][0],measure:growthActions[action][2],days:growthActions[action][1]}));
 }
+
+// Classify only explicit active/prospective customer records, using calendar days.
+// A past recorded date does not prove that a service was missed or is overdue.
+export function customerServiceCategory(record,today){
+ if(!validDay(today)||!record||!['active','prospective'].includes(record.status))return 'excluded';
+ const date=record.nextService;
+ if(date===undefined||date===null||date==='')return 'missing';
+ if(!validDay(date))return 'invalid';
+ const days=(Date.parse(date)-Date.parse(today))/86400000;
+ return days<0?'past':days===0?'today':days<=7?'soon':'later';
+}
+export function customerServiceDateCounts(records,today){
+ if(!validDay(today)||!Array.isArray(records)||records.length>500)return null;
+ const counts={past:0,today:0,soon:0,later:0,missing:0,invalid:0,excluded:0};
+ for(const record of records)counts[customerServiceCategory(record,today)]++;
+ return counts;
+}
+
+// A CRM service draft is a private suggestion, never a scheduled job.
+// A past, invalid or absent date is intentionally left blank for owner review.
+export function customerServiceDraft(record,today){
+ if(!validDay(today)||!record||!['active','prospective'].includes(record.status)||typeof record.service!=='string')return null;
+ const title=record.service.trim().replace(/\s+/g,' ');
+ const date=validDay(record.nextService)&&record.nextService>=today?record.nextService:'';
+ const draft={title,date};
+ return validCustomerServiceDraft(draft,today)?draft:null;
+}
+export function validCustomerServiceDraft(draft,today){
+ return validDay(today)&&exact(draft,['title','date'])&&text(draft.title,160,1)&&draft.title.trim()===draft.title&&!!draft.title&&(draft.date===''||validDay(draft.date)&&draft.date>=today);
+}

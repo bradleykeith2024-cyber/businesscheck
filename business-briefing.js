@@ -1,6 +1,6 @@
 // Read-only business partner. Uses verified saved documents, never prompts a provider,
 // writes records, sends messages or includes customer names/contact details in its output.
-import {localDay,validDay,validGrowthState,previousMonth,campaignSignals,repeatedJobDriver} from './growth-engine.js';
+import {localDay,validDay,validGrowthState,previousMonth,campaignSignals,repeatedJobDriver,customerServiceDateCounts} from './growth-engine.js';
 import {completedJobSignals} from './growth-snapshot.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 import {summarizeFinances} from './financial-summary.js';
@@ -116,6 +116,12 @@ export function businessBriefing(docs,role,today){
    campaigns.noConversion||campaigns.belowSpend?'Verify attribution and entered costs before deciding whether to change campaign spending.':'Review channels and results before planning a new campaign.');
   if(campaigns.count)drafts.push({title:'Marketing draft',text:'Need help with [service]? [Business name] serves [service area]. Contact us for [verified offer or estimate details]. [Approved contact method]'});
  }else missing.push('Marketing activity');
+ const serviceDates=customerServiceDateCounts(customers,today);
+ if(serviceDates){
+  const evidence=serviceDates.past+' past recorded next service dates, '+serviceDates.today+' today, '+serviceDates.soon+' in the next seven days, '+serviceDates.later+' later; '+serviceDates.missing+' missing and '+serviceDates.invalid+' invalid. Active/prospective CRM records only; these are not scheduled jobs or proof of missed services.';
+  const action=serviceDates.past||serviceDates.invalid?'Review past or invalid customer service dates and verify whether to update the record.':serviceDates.today||serviceDates.soon?'Confirm upcoming customer service plans against the job schedule.':'Review missing dates only where a future service is relevant.';
+  item('customers','Customer service dates',evidence,action);
+ }
  const schedule=scheduledJobSignals(docs?.schedule,today);
  if(schedule){
   const evidence=schedule.monthActive+' active jobs in '+month+'; '+schedule.today+' scheduled for today; '+schedule.upcoming+' due in the next seven days (through '+schedule.through+'); '+schedule.pastThisMonth+' past their recorded date this month; '+schedule.unassigned+' unassigned today or in the next seven days. Only scheduled or in-progress jobs count.';

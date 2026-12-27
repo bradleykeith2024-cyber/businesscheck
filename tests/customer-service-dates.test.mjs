@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {customerServiceCategory,customerServiceDateCounts} from '../customer-manager.js';
+import {customerServiceDraft,validCustomerServiceDraft} from '../growth-engine.js';
 const day='2026-12-28',record=(nextService,status='active')=>({nextService,status,name:'PRIVATE_NAME'});
 test('service dates use calendar-day boundaries across months and years',()=>{
  for(const [date,expected] of [['2026-12-27','past'],['2026-12-28','today'],['2026-12-29','soon'],['2027-01-04','soon'],['2027-01-05','later']])assert.equal(customerServiceCategory(record(date),day),expected);
@@ -20,4 +21,14 @@ test('summary counts only records for review, omits names, and keeps unavailable
  assert.equal(customerServiceDateCounts(null,day),null);
  assert.equal(customerServiceDateCounts(rows,'bad'),null);
  assert.equal(customerServiceDateCounts(Array(501).fill(record(day)),day),null);
+});
+
+
+test('customer service drafts copy only title and safe future or today dates',()=>{
+ const customer={status:'active',service:'  Fictional   mowing ',nextService:'2027-01-02',name:'PRIVATE_NAME',email:'PRIVATE_EMAIL',notes:'PRIVATE_NOTES'};
+ assert.deepEqual(customerServiceDraft(customer,day),{title:'Fictional mowing',date:'2027-01-02'});
+ for(const date of [day,'2026-12-27','invalid',''])assert.deepEqual(customerServiceDraft({...customer,nextService:date},day),{title:'Fictional mowing',date:date===day?day:''});
+ for(const status of ['inactive','former',''])assert.equal(customerServiceDraft({...customer,status},day),null);
+ for(const service of ['',null,'x'.repeat(161)])assert.equal(customerServiceDraft({...customer,service},day),null);
+ for(const draft of [{title:'Fictional',date:'2026-12-27'},{title:'Fictional',date:'bad'},{title:'Fictional',date:'',customer:'PRIVATE'},{title:' ',date:''}])assert.equal(validCustomerServiceDraft(draft,day),false);
 });

@@ -72,7 +72,12 @@ export async function mountCustomerDashboard(root){
  const result=quoteController.prepareEstimateDraft(draft);
  if(result==='prepared'){quoteSection.open=true;quoteSection.scrollIntoView({block:'start'});quoteController.focusDraft();}
  return result;
-}});const workspaceRoot=document.createElement('div');customerBody.replaceChildren(workspaceRoot);customerSection.hidden=false;mountCustomerManager(workspaceRoot,active,{onPrepareQuote:async id=>{
+}});const workspaceRoot=document.createElement('div');customerBody.replaceChildren(workspaceRoot);customerSection.hidden=false;mountCustomerManager(workspaceRoot,active,{onPrepareJob:draft=>{
+ if(ticket!==generation||jobSection.hidden||!jobController)return 'unavailable';
+ const result=jobController.prepareServiceDraft(draft);
+ if(result==='prepared'){jobSection.open=true;jobSection.scrollIntoView({block:'start'});jobController.focusDraft();}
+ return result;
+},onPrepareQuote:async id=>{
  if(ticket!==generation||quoteSection.hidden||!quoteController)return 'unavailable';
  const result=await quoteController.prepareCustomerDraft(id);
  if(ticket!==generation||quoteSection.hidden)return 'unavailable';

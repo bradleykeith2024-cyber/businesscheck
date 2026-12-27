@@ -1,3 +1,4 @@
+import {localDay,validCustomerServiceDraft} from './growth-engine.js';
 import {customerRequest} from './customer-api.js';
 import {renderJobCalendar,localMonth} from './job-calendar.js';
 
@@ -93,6 +94,12 @@ export function mountJobManager(root,workspace,role){
   if((editing||title.value||date.value||location.value||instructions.value||assignee.value)&&!window.confirm('Replace the unsaved job form with a new quote-based draft? No saved job will change.'))return 'cancelled';
   resetEdit();title.value=draft.title;draftNotice.hidden=false;
   draftNotice.textContent='Unsaved job draft. Review the copied service title for confidential details, choose a date, and add only information appropriate for the assigned crew. The quote stays separate.';
+  return 'prepared';
+ },prepareServiceDraft(draft){
+  if(!manager||!root.isConnected||busy||!loaded||!validCustomerServiceDraft(draft,localDay()))return 'unavailable';
+  if((editing||title.value||date.value||location.value||instructions.value||assignee.value)&&!window.confirm('Replace the unsaved job form with this customer service draft? No saved job will change.'))return 'cancelled';
+  resetEdit();title.value=draft.title;date.value=draft.date;draftNotice.hidden=false;
+  draftNotice.textContent='Unsaved customer service draft. Review the service title and date, then add only appropriate crew instructions. The customer record stays separate; no job has been scheduled.';
   return 'prepared';
  },focusDraft(){if(manager&&root.isConnected&&!busy)title.focus({preventScroll:true});}};
 }
