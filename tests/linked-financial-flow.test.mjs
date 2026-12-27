@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validFinancialPayload,linkedFinancialChange,linkedCustomersExist} from '../server-preparation/financial-validation.js';
+import {financialTransactionsCSV} from '../financial-export.js';
 import {summarizeFinances} from '../financial-summary.js';
 const quote={id:'q1',customerId:'crm-customer-1',customer:'Fictional Client',status:'draft',createdAt:'2026-12-26T10:00:00Z',items:[{description:'Example service',quantity:2,price:4500}],subtotal:9000,taxCents:0,total:9000};
 const draft={quotes:[quote]},accepted={quotes:[{...quote,status:'accepted'}]};
@@ -55,4 +56,39 @@ test('linked records retain their own creation dates across edits',()=>{
   changed[key][0].createdAt='2027-01-01T00:00:00Z';
   assert.equal(linkedFinancialChange(paid,changed),null);
  }
+});
+
+test('issued linked invoice with no payment history can be voided and separately replaced',()=>{
+ const when='2026-12-26T12:00:00.000Z',now=Date.parse(when);
+ const voidInvoice={...issued.invoices[0],status:'void',voidedAt:when};
+ const voided={...accepted,invoices:[voidInvoice]};
+ assert.deepEqual(linkedFinancialChange(issued,voided,now),[]);
+ assert.equal(summarizeFinances(voided,{}).outstanding,0);
+ assert.equal(summarizeFinances(voided,{}).received,0);
+ assert.match(financialTransactionsCSV(voided,{},'2026-12'),/"Invoice void".*"i1","0"/);
+ const replacement={...invoice,id:'i2',createdAt:when};
+ const replaced={...accepted,invoices:[voidInvoice,replacement]};
+ assert.deepEqual(linkedFinancialChange(voided,replaced,now),[]);
+ assert.equal(summarizeFinances(replaced,{}).outstanding,0);
+ const newIssued={...accepted,invoices:[voidInvoice,{...replacement,status:'issued'}]};
+ assert.deepEqual(linkedFinancialChange(replaced,newIssued,now),[]);
+ assert.equal(summarizeFinances(newIssued,{}).outstanding,9000);
+ assert.equal(linkedFinancialChange(issued,replaced,now),null);
+ assert.equal(linkedFinancialChange(newIssued,{...newIssued,invoices:[...newIssued.invoices,{...replacement,id:'i3'}]},now),null);
+ for(const bad of [
+  {...voidInvoice,voidedAt:'2026-02-30T00:00:00.000Z'},
+  {...voidInvoice,voidedAt:'2026-12-26T09:59:00.000Z'},
+  {...voidInvoice,voidedAt:'2026-12-26T12:01:00.000Z'},
+  {...voidInvoice,dueDate:'2027-01-01'}
+ ])assert.equal(linkedFinancialChange(issued,{...voided,invoices:[bad]},now),null);
+ for(const bad of [{...voidInvoice,voidedAt:'2026-12-26T12:01:00.000Z'},issued.invoices[0]])
+  assert.equal(linkedFinancialChange(voided,{...voided,invoices:[bad]},now),null);
+ assert.equal(linkedFinancialChange(voided,{...accepted,invoices:[]},now),null);
+ assert.equal(linkedFinancialChange(invoiced,voided,now),null);
+ assert.equal(linkedFinancialChange(paid,voided,now),null);
+ const corrected={...paid,invoices:[{...paid.invoices[0],paidCents:0,paymentCorrections:[{id:'c1',paymentId:'p1',recordedAt:when}]}]};
+ assert.equal(linkedFinancialChange(paid,corrected,now)?.length,0);
+ assert.equal(linkedFinancialChange(corrected,voided,now),null);
+ const unlinked={...voidInvoice};delete unlinked.customerId;
+ assert.equal(validFinancialPayload({...voided,invoices:[unlinked]}),false);
 });
