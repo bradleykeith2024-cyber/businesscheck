@@ -12,8 +12,9 @@ export function mountJobEstimator(root,workspace){
  notice.setAttribute('role','status');
  const sectionRows=[],materialRows=[];
  const savedPanel=el('section'),savedList=el('ul'),savedStatus=el('p'),refresh=el('button','Refresh saved estimates'),recordName=el('input'),saveRecord=el('button','Save estimate'),newRecord=el('button','New estimate');
- refresh.type=saveRecord.type=newRecord.type='button';recordName.maxLength=160;savedStatus.setAttribute('role','status');saveRecord.disabled=true;let records=[],revision=0,ready=false,busy=false,current=null,calculated=null;
- savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,savedList,field('Estimate name',recordName),saveRecord,newRecord);
+ refresh.type=saveRecord.type=newRecord.type='button';recordName.maxLength=160;savedStatus.setAttribute('role','status');saveRecord.disabled=true;let records=[],completedJobs=[],revision=0,ready=false,busy=false,current=null,calculated=null;
+ const completedList=el('ul');
+ savedPanel.append(el('h3','Saved estimates'),refresh,savedStatus,savedList,field('Estimate name',recordName),saveRecord,newRecord,el('h3','Saved completed jobs'),completedList);
  const addSection=el('button','Add rectangular section'),addMaterial=el('button','Add material'),calculate=el('button','Calculate estimate');
  addSection.type=addMaterial.type='button';calculate.type='submit';
  function row(container,rows,fields,read){
@@ -81,7 +82,7 @@ export function mountJobEstimator(root,workspace){
   const panel=el('details'),entry=el('form'),output=el('div'),fields={};
   panel.append(el('summary','Compare a completed job with this estimate'),
    el('p','Use the same scope and exclude sales tax. Include all crew members’ paid hours. Two workers for three hours equals six worker-hours.'),
-   el('p','This comparison clears when you change or recalculate the estimate. Only the original estimate can be saved.'));
+   el('p','Save a named completed-job snapshot to review later. Unsaved results clear when the estimate changes. These records are separate from invoices and financial reports.'));
   entry.autocomplete='off';
   for(const [key,label] of Object.entries({revenue:'Actual revenue ($)',labor:'Actual loaded labor cost ($)',materials:'Actual materials ($)',other:'Other costs including overhead ($)',hours:'Actual paid worker-hours'})){
    fields[key]=numeric('',0,1e9,key==='hours'?'any':0.01);
@@ -90,11 +91,21 @@ export function mountJobEstimator(root,workspace){
   const compare=el('button','Compare actual results');
   compare.type='submit';
   output.setAttribute('role','status');
-  entry.append(compare);
-  entry.oninput=()=>output.replaceChildren();
+  const name=el('input'),saveCompleted=el('button','Save completed job');
+  name.maxLength=160;name.required=false;saveCompleted.type='button';saveCompleted.disabled=true;
+  let pending=null;
+  entry.append(compare,field('Completed job name (for saving)',name),saveCompleted);
+  saveCompleted.onclick=async()=>{
+   if(!pending||calculated!==input||busy||!ready)return;
+   const label=name.value.trim();if(!label){savedStatus.textContent='Enter a completed job name.';name.focus();return;}
+   const report={id:crypto.randomUUID(),name:label,updatedAt:Date.now(),input:structuredClone(input),actual:structuredClone(pending)};
+   saveCompleted.disabled=true;pending=null;
+   await persist(records,current,[report,...completedJobs]);
+  };
+  entry.oninput=event=>{if(event.target===name)return;pending=null;saveCompleted.disabled=true;output.replaceChildren();};
   entry.onsubmit=event=>{
    event.preventDefault();
-   output.replaceChildren();
+   output.replaceChildren();pending=null;saveCompleted.disabled=true;
    try{
     const values=Object.fromEntries(Object.entries(fields).map(([key,node])=>[key,node.valueAsNumber]));
     const x=compareCompletedJob(input,values),dl=el('dl');
@@ -106,6 +117,7 @@ export function mountJobEstimator(root,workspace){
     line(dl,'Profit per paid worker-hour',x.profitPerHourCents===null?'No paid hours':dollars(x.profitPerHourCents));
     line(dl,'Paid hours compared with estimate',Math.abs(x.hoursChange)<0.0005?'On estimate':fmt.format(Math.abs(x.hoursChange))+(x.hoursChange>0?' over':' under'));
     output.append(dl);
+    pending=values;saveCompleted.disabled=!ready||busy;
     if(x.largestGap)output.append(el('p',x.largestGap.label+' of '+dollars(x.largestGap.cents)+' was the largest unfavorable difference. Review this item before pricing similar work.'));
    }catch(error){output.textContent=error.message;}
   };
@@ -113,7 +125,16 @@ export function mountJobEstimator(root,workspace){
   return panel;
  }
  function renderSaved(){
-  savedList.replaceChildren();
+  savedList.replaceChildren();completedList.replaceChildren();
+  for(const report of completedJobs){
+   const row=el('li'),r=compareCompletedJob(report.input,report.actual),remove=el('button','Delete completed job');
+   remove.type='button';remove.disabled=busy;
+   const dollars=c=>currency.format(c/100);
+   row.append(el('strong',report.name),el('p','Recorded costs '+dollars(r.costCents)+' · Job profit '+dollars(r.profitCents)+' · Profit change '+dollars(r.profitChangeCents)+' · Paid worker-hours '+fmt.format(report.actual.hours)),remove);
+   remove.setAttribute('aria-label','Delete completed job '+report.name);
+   remove.onclick=()=>{if(!busy&&window.confirm('Delete completed job '+report.name+'?'))void persist(records,current,completedJobs.filter(x=>x.id!==report.id));};
+   completedList.append(row);
+  }
   for(const record of records){
    const row=el('li'),load=el('button',record.name),remove=el('button','Delete');load.type=remove.type='button';load.disabled=remove.disabled=busy;
    load.onclick=()=>{if(busy)return;if(calculated&&!window.confirm('Replace current estimate inputs?'))return;openRecord(record);};
@@ -136,20 +157,20 @@ export function mountJobEstimator(root,workspace){
   try{
    let doc;try{doc=await customerDocument(workspace,'estimates');}catch(error){if(error.status!==404)throw error;doc={payload:{estimates:[]},revision:0};}
    if(!validEstimatePayload(doc.payload)||!Number.isSafeInteger(doc.revision)||doc.revision<0)throw Error('Invalid saved estimates');
-   records=doc.payload.estimates;revision=doc.revision;ready=true;
+   records=doc.payload.estimates;completedJobs=doc.payload.completedJobs||[];revision=doc.revision;ready=true;
    // Reloading never silently refreshes the revision of an existing edited record.
    openRecord(null);savedStatus.textContent=records.length+' saved estimate(s).';
-  }catch{records=[];savedStatus.textContent='Saved estimates unavailable.';}
+  }catch{records=[];completedJobs=[];savedStatus.textContent='Saved estimates unavailable.';}
   finally{busy=false;syncControls();}
  }
- async function persist(next,nextCurrent){
+ async function persist(next,nextCurrent,nextCompleted=completedJobs){
   if(busy||!ready)return;
-  if(!validEstimatePayload({estimates:next})){savedStatus.textContent='Invalid estimate or 50-record limit reached.';return;}
+  if(!validEstimatePayload({estimates:next,completedJobs:nextCompleted})){savedStatus.textContent='Invalid estimate or 50-record limit reached.';return;}
   busy=true;syncControls();
   try{
-   const saved=await saveCustomerDocument(workspace,'estimates',{estimates:next},revision);
+   const saved=await saveCustomerDocument(workspace,'estimates',{estimates:next,completedJobs:nextCompleted},revision);
    if(!Number.isSafeInteger(saved.revision)||saved.revision!==revision+1)throw Error('Unconfirmed revision');
-   records=next;revision=saved.revision;current=nextCurrent;savedStatus.textContent='Saved estimates updated.';
+   records=next;completedJobs=nextCompleted;revision=saved.revision;current=nextCurrent;savedStatus.textContent='Saved estimates updated.';
   }catch{ready=false;savedStatus.textContent='Save not confirmed. Refresh saved estimates before retrying.';}
   finally{busy=false;syncControls();}
  }
