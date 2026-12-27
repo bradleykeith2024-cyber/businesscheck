@@ -637,6 +637,15 @@ try{
    assert.equal(await savedQuote.isVisible(),false); // the active draft filter still applies after save
    await quoteStatus.selectOption('accepted');
    await savedQuote.waitFor();
+   await page.getByRole('button',{name:'Prepare quote follow-up',exact:true}).click();
+   const followupDraft=page.getByLabel('Review and edit message',{exact:true});
+   assert.match(await followupDraft.inputValue(),/Thank you for confirming quote Q-/);
+   await followupDraft.fill('Fictional reviewed message');
+   assert.equal(await followupDraft.inputValue(),'Fictional reviewed message');
+   await page.getByRole('button',{name:'Close follow-up draft',exact:true}).click();
+   assert.equal(await followupDraft.isVisible(),false);
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts']);
+   assert.equal(advisorPosts,0);
    const prepareJob=page.getByRole('button',{name:'Prepare job from quote',exact:true});
    await prepareJob.click();
    await page.getByText(/Unsaved job draft\. Review the copied service title/).waitFor();
@@ -699,6 +708,7 @@ try{
    await page.getByRole('button',{name:'View invoice',exact:true}).click();
    await page.getByText(/VOID — no payment due/).waitFor();
    assert.equal(await page.getByRole('button',{name:'Record payment',exact:true}).count(),0);
+   assert.equal(await page.getByRole('button',{name:'Prepare invoice follow-up',exact:true}).count(),0);
    await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
    await page.getByText(/^1 accepted quotes without an invoice; 0 issued invoices with balances/).waitFor();
    await page.getByRole('button',{name:'Create invoice draft',exact:true}).click();
@@ -717,6 +727,9 @@ try{
    await page.getByText('Payment recorded.',{exact:true}).waitFor();
    assert.equal(docs.get('drafts').payload.invoices[1].paidCents,3000);
    assert.equal(docs.get('drafts').payload.invoices[1].payments.length,1);
+   await page.getByRole('button',{name:'Prepare invoice follow-up',exact:true}).click();
+   assert.match(await followupDraft.inputValue(),/remaining balance of \$60\.00/);
+   assert.equal(advisorPosts,0);
    const reportSection=page.locator('details').filter({has:page.getByText('Financial reports',{exact:true})}).first();
    await reportSection.locator('summary').first().click();
    await reportSection.getByRole('button',{name:'Refresh report',exact:true}).click();
@@ -736,6 +749,11 @@ try{
    page.once('dialog',dialog=>dialog.accept());
    await correct.click();
    await page.getByText('Mistaken payment corrected in the records. No money moved.',{exact:true}).waitFor();
+   assert.equal(await followupDraft.isVisible(),false);
+   assert.equal(await followupDraft.inputValue(),'');
+   await page.getByRole('button',{name:'Prepare invoice follow-up',exact:true}).click();
+   assert.match(await followupDraft.inputValue(),/remaining balance of \$90\.00/);
+   await page.getByRole('button',{name:'Close follow-up draft',exact:true}).click();
    assert.deepEqual(docs.get('drafts').payload.invoices[1].payments,[originalPayment]);
    assert.equal(docs.get('drafts').payload.invoices[1].paymentCorrections[0].paymentId,originalPayment.id);
    assert.equal(docs.get('drafts').payload.invoices[1].paidCents,0);
