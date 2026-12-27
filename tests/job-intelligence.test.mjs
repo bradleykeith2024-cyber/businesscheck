@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
+import {compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
 const base={sections:[{length:20,width:30}],crewSize:2,productivity:100,hourlyLaborCost:25,setupHours:0.5,price:500,otherCosts:20};
 test('rectangular sections return combined area and sum of individual perimeters',()=>{
  const result=estimateMeasurements([{length:20,width:30},{length:10,width:5}]);
@@ -48,4 +48,36 @@ test('target pricing rounds up to meet desired margin, not markup',()=>{
  assert.equal(priceForMargin(1234,0).priceCents,1234);
  assert.throws(()=>priceForMargin(100,100));
  assert.throws(()=>priceForMargin(100,25.001));
+});
+
+const actual={revenue:480,labor:225,materials:10,other:25,hours:9};
+test('completed job compares paid crew hours and costs without changing the estimate',()=>{
+ const original=structuredClone(base);
+ const r=compareCompletedJob(base,actual);
+ assert.equal(r.costCents,26000);
+ assert.equal(r.profitCents,22000);
+ assert.equal(r.profitChangeCents,-8500);
+ assert.equal(r.hoursChange,2);
+ assert.equal(r.profitPerHourCents,2444);
+ assert.deepEqual(r.largestGap,{label:'Extra labor cost',cents:5000});
+ assert.deepEqual(base,original);
+});
+test('zero denominators are unavailable and losses remain visible',()=>{
+ const r=compareCompletedJob(base,{...actual,revenue:0,hours:0});
+ assert.equal(r.profitCents,-26000);
+ assert.equal(r.marginPercent,null);
+ assert.equal(r.profitPerHourCents,null);
+ assert.equal(r.largestGap.label,'Revenue shortfall');
+});
+test('better results do not invent unfavorable costs',()=>{
+ const r=compareCompletedJob(base,{revenue:510.01,labor:175,materials:0,other:20,hours:7});
+ assert.equal(r.profitChangeCents,1001);
+ assert.equal(r.hoursChange,0);
+ assert.equal(r.largestGap,null);
+});
+test('missing or invalid actuals never default to zero',()=>{
+ for(const key of Object.keys(actual)){
+  for(const bad of [undefined,null,'',NaN,Infinity,-1,0.0001])
+   assert.throws(()=>compareCompletedJob(base,{...actual,[key]:bad}));
+ }
 });
