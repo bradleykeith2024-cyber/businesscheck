@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {compareCompletedJob,estimateMeasurements,estimateJob,compareCrews,priceForMargin} from '../job-intelligence.js';
+import {validEstimatePayload} from '../server-preparation/estimate-validation.js';
 const base={sections:[{length:20,width:30}],crewSize:2,productivity:100,hourlyLaborCost:25,setupHours:0.5,price:500,otherCosts:20};
 test('rectangular sections return combined area and sum of individual perimeters',()=>{
  const result=estimateMeasurements([{length:20,width:30},{length:10,width:5}]);
@@ -80,4 +81,18 @@ test('missing or invalid actuals never default to zero',()=>{
   for(const bad of [undefined,null,'',NaN,Infinity,-1,0.0001])
    assert.throws(()=>compareCompletedJob(base,{...actual,[key]:bad}));
  }
+});
+
+test('completed snapshots validate and remain independent of saved estimates',()=>{
+ const report={id:'r1',name:'Fictional completed job',updatedAt:1,input:{...base,materials:[]},actual};
+ assert.equal(validEstimatePayload({estimates:[]}),true);
+ assert.equal(validEstimatePayload({estimates:[],completedJobs:[report]}),true);
+ for(const bad of [
+  {...report,id:'bad/id'}, {...report,updatedAt:-1}, {...report,actual:{...actual,hours:-1}},
+  {...report,actual:{...actual,labor:0.123}}, {...report,actual:{...actual,extra:1}},
+  {...report,profitCents:90000}, {...report,input:{...report.input,crewSize:0}}
+ ]) assert.equal(validEstimatePayload({estimates:[],completedJobs:[bad]}),false);
+ assert.equal(validEstimatePayload({estimates:[],completedJobs:[report,report]}),false);
+ assert.equal(validEstimatePayload({estimates:[],completedJobs:Array.from({length:51},(_,i)=>({...report,id:'r'+i}))}),false);
+ assert.equal(validEstimatePayload({estimates:[],completedJobs:null}),false);
 });
