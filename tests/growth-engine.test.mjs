@@ -67,3 +67,26 @@ test('local Advisor decisions use fixed action catalog, not personal record text
  assert.throws(()=>growthAdvisorRequest('fictional',''));
  assert.equal(validGrowthState({...state,scheduledReview:'true'}),false);
 });
+
+test('repeat-service opportunities use dated active records only without changing score weights',async()=>{
+ const {retentionSignals}=await import('../growth-engine.js');
+ const records=[
+  {status:'active',lastService:'2026-09-23',name:'PRIVATE_NAME'},
+  {status:'active',lastService:'2026-08-01',nextService:'2026-12-23'},
+  {status:'active',lastService:'2026-12-21'},
+  {status:'active',lastService:'2027-01-01'},
+  {status:'former',lastService:'2026-01-01'},
+  {status:'active',lastService:'invalid'},
+  {status:'active',lastService:'2026-01-01',nextService:'bad'}
+ ];
+ const retention=retentionSignals(records,today);
+ assert.deepEqual(retention,{active:6,dated:4,candidates:1});
+ const snapshot={period:'2026-11',revenue:100000,expenses:30000,priorPeriod:'2026-10',priorRevenue:90000,customerCount:7,tracked:2,due:1};
+ const before=evaluateGrowth(snapshot,emptyGrowth(),today),after=evaluateGrowth({...snapshot,retention},emptyGrowth(),today);
+ assert.equal(before.score,after.score);assert.equal(before.coverage,after.coverage);assert.deepEqual(before.dimensions,after.dimensions);
+ const candidate=after.actions.find(a=>a.action==='retention');assert.ok(candidate);assert.match(candidate.reason,/does not establish churn/);
+ assert.doesNotMatch(growthAiPrompt(after,emptyGrowth(),'customers'),/PRIVATE_NAME/);
+ assert.ok(validGrowthState(approveGrowthAction(emptyGrowth(),candidate,now,today)));
+ assert.equal(evaluateGrowth({...snapshot,retention:{active:1,dated:1,candidates:2}},emptyGrowth(),today).actions.some(a=>a.action==='retention'),false);
+ assert.equal(retentionSignals(null,today),null);
+});

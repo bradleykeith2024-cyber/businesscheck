@@ -25,3 +25,24 @@ export function onboardingRecommendation(profile,role,available){
  const allowed=['customers','quotes','finances','jobs',...(role==='owner'?['website','growth']:[])];
  return candidates.find(key=>allowed.includes(key)&&available.includes(key))||null;
 }
+
+// Service-first starter routes for common industries. These are navigation
+// suggestions to existing tools, not claims that specialist automation exists.
+const servicePresets=[
+ {name:'Cleaning',match:/^(cleaning|house cleaning|commercial cleaning|janitorial|residential cleaning)( services?)?$/,tools:['quotes','jobs','customers']},
+ {name:'Lawn care & landscaping',match:/^(lawn care|landscaping|lawn care and landscaping|lawn care & landscaping|lawn mowing)$/,tools:['estimate','jobs','quotes']},
+ {name:'Contracting',match:/^(contractor|contractors|general contractor|construction|handyman|home repair)$/,tools:['estimate','contracts','quotes']},
+ {name:'Auto detailing',match:/^(detailing|auto detailing|car detailing|mobile detailing)$/,tools:['customers','quotes','jobs']},
+ {name:'HVAC',match:/^(hvac|heating and cooling|heating and air|heating & air)$/,tools:['jobs','estimate','quotes']},
+ {name:'Salon & personal services',match:/^(salon|hair salon|barber|barbershop|beauty salon|nail salon|personal services)$/,tools:['jobs','customers','campaigns']},
+ {name:'Freelance services',match:/^(freelance|freelancer|consultant|consulting|creative services|professional services)$/,tools:['quotes','contracts','reports']}
+];
+const existingToolNames=Object.freeze({quotes:'Quotes & invoices',jobs:'Jobs & scheduling',customers:'Customer Manager',estimate:'Job Intelligence',contracts:'Contracts & document templates',campaigns:'Campaign performance',reports:'Financial reports'});
+export function industryStarterTools(profile,role,available){
+ if(!['owner','admin'].includes(role)||typeof profile?.industry!=='string')return null;
+ const industry=profile.industry.trim().toLowerCase().replace(/\s+/g,' ');
+ const preset=servicePresets.find(p=>p.match.test(industry));
+ if(!preset)return null;
+ const tools=preset.tools.filter(key=>available.includes(key)).map(key=>({key,label:existingToolNames[key]}));
+ return tools.length?{name:preset.name,tools}:null;
+}

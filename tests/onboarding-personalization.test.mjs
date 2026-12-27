@@ -29,3 +29,14 @@ test('suggestions stay within authorized visible tools and never require answers
  for(const role of ['member','viewer','unknown'])assert.equal(onboardingRecommendation({biggestChallenge:'jobs'},role,all),null);
  assert.equal(onboardingRecommendation({biggestChallenge:'invalid',businessStage:'team'},'owner',all),null);
 });
+
+test('service industry starters use existing role-visible tools, with honest generic fallback',async()=>{
+ const {industryStarterTools}=await import('../onboarding-personalization.js');
+ const tools=['quotes','jobs','customers','estimate','contracts','campaigns','reports'];
+ const examples=[['Cleaning','quotes'],['Lawn care','estimate'],['Contractor','estimate'],['Mobile detailing','customers'],['HVAC','jobs'],['Hair salon','jobs'],['Freelancer','quotes']];
+ for(const [industry,first] of examples)assert.equal(industryStarterTools({industry},'owner',tools).tools[0].key,first);
+ assert.deepEqual(industryStarterTools({industry:'  Lawn Care '},'admin',['quotes']),{name:'Lawn care & landscaping',tools:[{key:'quotes',label:'Quotes & invoices'}]});
+ for(const industry of ['Retail','Restaurant','Ecommerce','Unknown business',''])assert.equal(industryStarterTools({industry},'owner',tools),null);
+ for(const role of ['member','viewer','unknown'])assert.equal(industryStarterTools({industry:'Cleaning'},role,tools),null);
+ assert.equal(industryStarterTools({industry:'HVAC'},'owner',[]),null);
+});

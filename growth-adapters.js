@@ -1,6 +1,6 @@
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
 import {snapshotFromDocuments} from './growth-snapshot.js';
-import {emptyGrowth,validGrowthState,validMonth,previousMonth,customerSignals,localDay} from './growth-engine.js';
+import {emptyGrowth,validGrowthState,validMonth,previousMonth,customerSignals,retentionSignals,localDay} from './growth-engine.js';
 import {emptyWebsite,validWebsiteDraft} from './website-builder-core.js';
 async function read(workspace,key){
  try{const doc=await customerDocument(workspace,key);if(!Number.isSafeInteger(doc.revision)||doc.revision<1)throw Error('Invalid saved revision');return doc;}catch(e){if(e.status===404)return null;throw e;}
@@ -19,7 +19,7 @@ function previewSnapshot(today){
  if(!data||typeof data!=='object'||Array.isArray(data)||!Array.isArray(records))throw Error('Invalid preview records');
  const valid=(m,r)=>validMonth(m)&&r?.month===m&&[r.revenue,r.expenses].every(v=>Number.isSafeInteger(v)&&v>=0);
  const period=latest(Object.keys(data).filter(m=>valid(m,data[m])),today),prior=period?previousMonth(period):null;
- return {...customerSignals(records,today),period,revenue:period?data[period].revenue:null,expenses:period?data[period].expenses:null,priorPeriod:prior&&valid(prior,data[prior])?prior:null,priorRevenue:prior&&valid(prior,data[prior])?data[prior].revenue:null};
+ return {...customerSignals(records,today),retention:retentionSignals(records,today),period,revenue:period?data[period].revenue:null,expenses:period?data[period].expenses:null,priorPeriod:prior&&valid(prior,data[prior])?prior:null,priorRevenue:prior&&valid(prior,data[prior])?data[prior].revenue:null};
 }
 async function cloudSnapshot(workspace,today){
  const [customers,financial,costs]=await Promise.all(['customers','drafts','performance'].map(k=>read(workspace,k)));

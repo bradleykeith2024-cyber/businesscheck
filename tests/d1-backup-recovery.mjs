@@ -10,6 +10,8 @@ import {checkFixtureSessions} from '../scripts/recovery-remote-drill-core.mjs';
 import {fictionalSeedSql} from '../scripts/recovery-remote-fixture.mjs';
 import {onRequestGet as session} from '../functions/api/session.js';
 import {onRequestGet as documents} from '../functions/api/documents.js';
+import {summarizeFinances} from '../financial-summary.js';
+import {validFinancialPayload} from '../server-preparation/financial-validation.js';
 import {onRequestGet as feedback} from '../functions/api/pilot-feedback.js';
 
 const install=process.env.D1_TOOL_ROOT;
@@ -71,6 +73,17 @@ try{
  assert.equal((await session(request(DB,'/api/session',token))).status,200);
  assert.equal((await session(request(DB,'/api/session',blockedToken))).status,401);
  assert.equal((await session(request(DB,'/api/session',token2))).status,200);
+ // Extend only this disposable local source; the reviewed remote fixture remains unchanged.
+ const profile={name:'Fictional B',industry:'Cleaning',services:'Office cleaning',businessStage:'team',biggestChallenge:'finances',desiredOutcome:'jobs',customerCountBand:'11-50'};
+ const linkedCustomer={id:'fixture-b',name:'Fictional client B',status:'active'};
+ const quote={id:'fixture-quote',customerId:linkedCustomer.id,customer:linkedCustomer.name,status:'accepted',createdAt:'2026-12-26T10:00:00Z',items:[{description:'Fictional service',quantity:2,price:4500}],subtotal:9000,taxCents:0,total:9000};
+ const linkedDraft={quotes:[quote],invoices:[{...quote,id:'fixture-invoice',quoteId:quote.id,status:'issued',paidCents:3000,payments:[{id:'fixture-payment',amountCents:3000,recordedAt:quote.createdAt}]}]};
+ assert.ok(validFinancialPayload(linkedDraft));
+ await DB.batch([
+  DB.prepare("UPDATE workspace_documents SET payload=?,revision=revision+1 WHERE workspace_id='wb' AND document_key='customers'").bind(JSON.stringify({records:[linkedCustomer]})),
+  DB.prepare("INSERT INTO workspace_documents(workspace_id,document_key,payload,revision) VALUES('wb','profile',?,2)").bind(JSON.stringify(profile)),
+  DB.prepare("INSERT INTO workspace_documents(workspace_id,document_key,payload,revision) VALUES('wb','drafts',?,5)").bind(JSON.stringify(linkedDraft))
+ ]);
  const expected=await snapshot(DB);
  // Exercise the remote drill guard against the actual migrated fixture before export.
  checkFixtureSessions(await rows(DB,'SELECT account_id,revoked_at FROM account_sessions'),
@@ -101,6 +114,15 @@ try{
  assert.equal(doc.revision,3);
  assert.deepEqual(doc.payload,[{name:'Fictional client A'}]);
  assert.equal((await documents(request(DB,docPath,token2))).status,404);
+ for(const [key,payload,revision] of [['profile',profile,2],['drafts',linkedDraft,5],['customers',{records:[linkedCustomer]},3]]){
+  const path='/api/documents?workspace=wb&key='+key;
+  assert.equal((await documents(request(DB,path,token))).status,404);
+  const response=await documents(request(DB,path,token2));assert.equal(response.status,200);
+  assert.deepEqual(await response.json(),{payload,revision});
+ }
+ const restoredReport=summarizeFinances(linkedDraft,{},'2026-12');
+ assert.equal(restoredReport.received,3000);assert.equal(restoredReport.outstanding,6000);
+
  // New privacy-sensitive pilot records must survive recovery and remain isolated.
  const feedbackRequest=(workspace,t)=>{const ctx=request(DB,'/api/pilot-feedback?workspace='+workspace,t);return {...ctx,env:{...ctx.env,CUSTOMER_PILOT_ENABLED:'true',PILOT_FEEDBACK_ENABLED:'true'}};};
  const ownFeedback=await feedback(feedbackRequest('wa',token));
@@ -126,7 +148,7 @@ try{
  cli(restored,['migrations','apply','DB','--persist-to',restored.state]);
  DB=await connect(restored);
  assert.deepEqual((await rows(DB,'SELECT name FROM d1_migrations ORDER BY id')).map(r=>r.name),files);
- assert.equal((await rows(DB,'SELECT COUNT(*) AS n FROM workspace_documents'))[0].n,2);
+ assert.equal((await rows(DB,'SELECT COUNT(*) AS n FROM workspace_documents'))[0].n,4);
  console.log('PASS: full logical backup, separate local D1 restore, schema/data/migration comparison, workspace and feedback isolation, deletion-request history/constraints, reviewed fraud restrictions and audit history, preservation of records, session invalidation and repeat migration.');
 }finally{
  await close();
