@@ -66,13 +66,20 @@ export function financialFollowupDraft(record,kind){
  const cents=record.total-record.paidCents,formatted='$'+Math.floor(cents/100).toLocaleString('en-US')+'.'+String(cents%100).padStart(2,'0');
  return greeting+'Our records show a remaining balance of '+formatted+' on invoice '+ref+'. If you have already paid or have questions about the invoice, please let me know so I can check our records.\n\nThank you,\n[business name]';
 }
+// Revalidate the latest same-workspace CRM response before linking an unsaved quote.
+// The picker receives only verified opaque IDs and customer display names.
+export function quoteCustomerChoices(doc){
+ const list=doc?.payload?.records;
+ if(!Number.isSafeInteger(doc?.revision)||doc.revision<1||!Array.isArray(list)||list.length>500||new Set(list.map(r=>r?.id)).size!==list.length)throw Error('Invalid customers');
+ return new Map(list.filter(r=>validCustomerLinkId(r?.id)&&typeof r.name==='string'&&r.name.trim()&&r.name.trim().length<=250).map(r=>[r.id,r.name.trim()]));
+}
 export function mountQuoteBuilder(root,profile={},workspace=null,{onPrepareJob}={}){
 const heading=document.createElement('h2');heading.textContent='Create a quote';
 const form=document.createElement('form'),fields={};
 for(const [key,label,type] of [['customer','Customer name','text'],['description','Service description','text'],['quantity','Quantity','number'],['price','Unit price ($)','number'],['tax','Tax rate (%)','number']]){
 const l=document.createElement('label'),i=document.createElement('input');l.style.display='block';l.textContent=label+' ';i.type=type;i.required=true;if(type==='number'){i.min=key==='quantity'?'0.01':'0';i.max=key==='tax'?'100':'1000000';i.step='0.01';i.value=key==='quantity'?'1':'0';}else i.maxLength=250;l.append(i);form.append(l);fields[key]=i;}
 // A link is explicit. Keep manual quote creation available when the CRM is empty/unavailable.
-let linkedId='',linkedRecords=new Map(),clearCustomerSelection=()=>{},canPrepare=()=>false;
+let linkedId='',linkedRecords=new Map(),clearCustomerSelection=()=>{},canPrepare=()=>false,prepareSavedCustomer=async()=> 'unavailable';
 if(workspace){
  const customerLabel=document.createElement('label'),picker=document.createElement('select'),reload=document.createElement('button'),customerStatus=document.createElement('p');
  customerLabel.textContent='Saved customer (optional) ';picker.setAttribute('aria-label','Saved customer (optional)');picker.add(new Option('Enter customer name manually',''));picker.style.maxWidth='100%';customerLabel.append(picker);
@@ -84,9 +91,7 @@ if(workspace){
   if(reload.disabled)return;reload.disabled=picker.disabled=true;customerStatus.textContent='Loading saved customers…';
   try{
    const doc=await customerDocument(workspace,'customers');if(!root.isConnected)return;
-   const list=doc.payload?.records;if(!Number.isSafeInteger(doc.revision)||doc.revision<1||!Array.isArray(list)||list.length>500||new Set(list.map(r=>r?.id)).size!==list.length)throw Error('Invalid customers');
-   const safe=list.filter(r=>validCustomerLinkId(r?.id)&&typeof r.name==='string'&&r.name.trim()&&r.name.trim().length<=250);
-   linkedRecords=new Map(safe.map(r=>[r.id,r.name.trim()]));
+   linkedRecords=quoteCustomerChoices(doc);
    picker.replaceChildren(new Option('Enter customer name manually',''));for(const [id,name] of linkedRecords)picker.add(new Option(name,id));
    if(linkedId&&linkedRecords.has(linkedId)){picker.value=linkedId;fields.customer.value=linkedRecords.get(linkedId);form.oninput();}
    else if(linkedId){linkedId='';fields.customer.readOnly=false;form.oninput();}
@@ -98,6 +103,22 @@ if(workspace){
    customerStatus.textContent=error.status===404?'No saved customers yet. Enter a name manually.':'Saved customers could not be verified. Refresh or enter a name manually.';
   }finally{if(root.isConnected)reload.disabled=picker.disabled=false;}
  }
+ prepareSavedCustomer=async id=>{
+  if(!validCustomerLinkId(id)||reload.disabled||!root.isConnected||!canPrepare())return 'unavailable';
+  reload.disabled=picker.disabled=true;
+  try{
+   const choices=quoteCustomerChoices(await customerDocument(workspace,'customers'));
+   if(!root.isConnected||!canPrepare()||!choices.has(id))return 'unavailable';
+   const name=choices.get(id);
+   if((linkedId&&linkedId!==id||fields.customer.value.trim()&&fields.customer.value.trim()!==name)&&!window.confirm('Use the selected customer for this quote entry? Other fields will stay as entered. Review them before saving.'))return 'cancelled';
+   linkedRecords=choices;picker.replaceChildren(new Option('Enter customer name manually',''));
+   for(const [key,value] of linkedRecords)picker.add(new Option(value,key));
+   picker.value=id;picker.onchange();
+   customerStatus.textContent='Saved customer selected. Review the service, price and tax before saving.';
+   return 'prepared';
+  }catch{return 'unavailable';}
+  finally{if(root.isConnected)reload.disabled=picker.disabled=false;}
+ };
  reload.onclick=loadCustomers;void loadCustomers();
 }
 const expiryLabel=document.createElement('label'),expiry=document.createElement('input');expiryLabel.textContent='Quote valid through (optional) ';expiry.type='date';expiry.max='2200-12-31';expiryLabel.append(expiry);form.append(expiryLabel);function localDate(){const d=new Date();return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');}expiry.min=localDate();const extras=document.createElement('div'),extraRows=[];const add=document.createElement('button');add.type='button';add.textContent='Add service or material';form.append(extras,add);add.onclick=()=>{if(extraRows.length>=49)return;const row=document.createElement('fieldset'),inputs={};for(const [key,label,type] of [['description','Description','text'],['quantity','Quantity','number'],['price','Unit price ($)','number']]){const l=document.createElement('label'),i=document.createElement('input');l.textContent=label+' ';i.type=type;i.required=true;if(type==='number'){i.min=key==='quantity'?'0.01':'0';i.max='1000000';i.step='0.01';i.value=key==='quantity'?'1':'0';}else i.maxLength=250;l.append(i);row.append(l);inputs[key]=i;}const remove=document.createElement('button');remove.type='button';remove.textContent='Remove line';remove.onclick=()=>{extraRows.splice(extraRows.indexOf(inputs),1);row.remove();form.oninput();add.disabled=false;};row.append(remove);extraRows.push(inputs);extras.append(row);add.disabled=extraRows.length>=49;form.oninput();};const output=document.createElement('section');output.setAttribute('aria-live','polite');const preview=document.createElement('button');preview.type='submit';preview.textContent='Preview quote';form.append(preview);
@@ -158,6 +179,8 @@ list.append(li);}quoteFilter.refresh(records);invoiceFilter.refresh(Array.isArra
    fields.tax.value='';expiry.value='';extraRows.length=0;extras.replaceChildren();add.disabled=false;form.oninput();
    return 'prepared';
   },
+  prepareCustomerDraft(id){return prepareSavedCustomer(id);},
+  focusServiceDraft(){if(root.isConnected)fields.description.focus({preventScroll:true});},
   focusDraft(){if(root.isConnected)fields.customer.focus({preventScroll:true});}
  };
 }
