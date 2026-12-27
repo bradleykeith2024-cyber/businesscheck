@@ -6,6 +6,7 @@ export const growthActions=Object.freeze({
  followup:['Review customer follow-ups',3,'Measure: review due records and decide which customers to contact. No messages are sent.'],
  followupdates:['Schedule customer follow-ups',7,'Measure: add appropriate follow-up dates to customer records.'],
  retention:['Review possible repeat-service opportunities',7,'Measure: review dated active customer records that have not recorded a service for at least 90 days; account for seasonality, bookings and contact consent.'],
+ jobprofit:['Review completed-job profitability',7,'Measure: review the saved jobs with losses, lower profit or excess paid hours; adjust one scope, crew or pricing assumption before the next estimate.'],
  competitors:['Research three competitors',14,'Measure: collect three dated, public observations; do not guess prices or reviews.'],
  offer:['Refine a service offer',30,'Measure: choose one verified differentiator and draft an offer for review.'],
  goal:['Set a measurable revenue goal',14,'Measure: save a monthly revenue target and target date.'],
@@ -61,6 +62,7 @@ export function retentionSignals(records,today){
  return {active:active.length,dated:dated.length,candidates};
 }
 function validRetention(r){return !!r&&[r.active,r.dated,r.candidates].every(safeInt)&&r.active<=500&&r.candidates<=r.dated&&r.dated<=r.active;}
+function validJobSignals(j){return exact(j,['count','lossJobs','hoursOverJobs','profitChange'])&&safeInt(j.count)&&j.count>0&&j.count<=50&&safeInt(j.lossJobs)&&j.lossJobs<=j.count&&safeInt(j.hoursOverJobs)&&j.hoursOverJobs<=j.count&&Number.isSafeInteger(j.profitChange);}
 const clamp=(v,min=0,max=100)=>Math.max(min,Math.min(max,v));
 export function evaluateGrowth(snapshot,state,today){
  if(!validGrowthState(state)||!validDay(today))throw Error('Invalid growth data.');
@@ -82,6 +84,7 @@ export function evaluateGrowth(snapshot,state,today){
  const coverage=dimensions.reduce((sum,d)=>sum+(d.score===null?0:d.weight),0);
  const score=knownFinance&&coverage>=60?Math.round(dimensions.reduce((sum,d)=>sum+(d.score===null?0:d.score*d.weight),0)/coverage):null;
  const retention=validRetention(p.retention)?p.retention:null;
+ const jobs=validJobSignals(p.jobs)?p.jobs:null;
  const actions=[],deferred=(state.deferred||[]).filter(d=>d.until>today);
  const recommend=(action,reason)=>{if(!deferred.some(d=>d.action===action)&&!state.tasks.some(t=>t.action===action&&t.completedAt===null))actions.push({action,title:growthActions[action][0],reason,days:growthActions[action][1],measure:growthActions[action][2],dueDate:addDays(today,growthActions[action][1])});};
  if(!knownFinance)recommend('finances','There is not enough recorded financial information to calculate a meaningful health score.');
@@ -92,13 +95,14 @@ export function evaluateGrowth(snapshot,state,today){
  if(safeInt(p.due)&&p.due>0)recommend('followup',p.due+' recorded customer follow-up'+(p.due===1?' is':'s are')+' due. Review each before contacting anyone.');
  else if(safeInt(p.customerCount)&&p.customerCount>0&&p.tracked===0)recommend('followupdates','Customer records exist, but no valid follow-up dates are recorded.');
  if(retention?.candidates>0)recommend('retention',retention.candidates+' of '+retention.dated+' dated active customer records have no recorded service in at least 90 days and no recorded upcoming service. Verify actual needs and consent before any outreach; this does not establish churn.');
+ if(jobs&&(jobs.lossJobs>0||jobs.hoursOverJobs>0||jobs.profitChange<0))recommend('jobprofit',jobs.lossJobs+' of '+jobs.count+' saved completed jobs recorded a loss and '+jobs.hoursOverJobs+' exceeded estimated paid hours. Total recorded job profit differed from estimates by '+money(jobs.profitChange)+'. Review scope and entered costs; these snapshots are separate from financial reports.');
  if(state.competitors.length<3)recommend('competitors','You have '+state.competitors.length+' of three suggested competitor observations.');
  else recommend('offer','Three or more competitor observations are available. Check their accuracy and choose a real differentiator.');
  if(!state.goal)recommend('goal','A measurable target helps turn opportunities into a roadmap.');
  else if(knownFinance&&state.goal.revenueCents>p.revenue)recommend('growth','The gap from '+p.period+' recorded revenue to your monthly target is '+money(state.goal.revenueCents-p.revenue)+'. This is a target, not a forecast.');
  recommend('website','Check that your website explains what you offer, where you serve, and how customers can reach you.');
  recommend('review','Review completed work and actual business results before choosing the next actions.');
- return {score,coverage,dimensions,actions,deferred,retention,period:knownFinance?p.period:null,customerCount:safeInt(p.customerCount)?p.customerCount:null,goalGap:state.goal&&knownFinance?Math.max(0,state.goal.revenueCents-p.revenue):null};
+ return {score,coverage,dimensions,actions,deferred,retention,jobs,period:knownFinance?p.period:null,customerCount:safeInt(p.customerCount)?p.customerCount:null,goalGap:state.goal&&knownFinance?Math.max(0,state.goal.revenueCents-p.revenue):null};
 }
 export function approveGrowthAction(state,recommendation,now=new Date(),today=localDay(now)){
  if(!validGrowthState(state)||!recommendation||!own(growthActions,recommendation.action)||!text(recommendation.reason,500,1)||state.tasks.length>=150||(state.deferred||[]).some(d=>d.action===recommendation.action&&d.until>today)||state.tasks.some(t=>t.action===recommendation.action&&t.completedAt===null))throw Error('Action is unavailable or already pending.');
@@ -130,7 +134,7 @@ export function recordGrowthReview(state,result,now=new Date(),today=localDay(no
 const advisorFocus=Object.freeze({general:'Prioritize the overall business opportunities.',revenue:'Focus on measurable revenue and margin improvements, without forecasting or inventing numbers.',customers:'Focus on customer follow-up and retention; propose drafts only.',marketing:'Focus on marketing, public competitor research and website conversion ideas; never invent observations.',operations:'Focus on scheduling, workflows, repeatable internal tasks and operational efficiency.'});
 export function growthAiPrompt(result,state,focus='general'){
  if(!own(advisorFocus,focus))throw Error('Unknown advisor focus.');
- const dims=result.dimensions.map(d=>d.name+': '+d.detail).join('; ')+(validRetention(result.retention)?'; Repeat-service evidence: '+result.retention.candidates+' of '+result.retention.dated+' dated active customer records are candidates for review, not a churn estimate':'');
+ const dims=result.dimensions.map(d=>d.name+': '+d.detail).join('; ')+(validRetention(result.retention)?'; Repeat-service evidence: '+result.retention.candidates+' of '+result.retention.dated+' dated active customer records are candidates for review, not a churn estimate':'')+(validJobSignals(result.jobs)?'; Saved completed-job evidence: '+result.jobs.count+' snapshots, '+result.jobs.lossJobs+' recorded losses, '+result.jobs.hoursOverJobs+' above estimated paid hours, aggregate job profit difference versus estimates $'+(result.jobs.profitChange/100).toFixed(2)+'. These snapshots do not establish overall business profit or actual cash receipts':'');
  return 'Review these aggregate BusinessCheck planning signals as advisory only. Health score: '+(result.score===null?'insufficient data':result.score+'/100')+'; evidence coverage '+result.coverage+'%. '+dims+'. Owner target: '+(state.goal?'$'+(state.goal.revenueCents/100).toFixed(2)+' monthly by '+state.goal.date:'not set')+'. Approved internal tasks: '+state.tasks.filter(t=>!t.completedAt).length+' pending, '+state.tasks.filter(t=>!!t.completedAt).length+' completed. Suggested actions: '+result.actions.map(a=>a.title).join('; ')+'. '+advisorFocus[focus]+' Explain uncertainties and propose a prioritized 30/60/90-day plan with measurable steps. Do not invent competitors, promise results, contact anyone, or perform actions.';
 }
 
@@ -142,7 +146,7 @@ export function growthAdvisorRequest(workspace,message){
 }
 export function localAdvisorPlan(result,focus='general'){
  if(!own(advisorFocus,focus)||!Array.isArray(result?.actions))throw Error('Invalid advisor review.');
- const priority={general:[],revenue:['finances','cash','trend','goal','growth'],customers:['followup','retention','followupdates'],marketing:['competitors','offer','website'],operations:['review','followup','finances']}[focus];
+ const priority={general:[],revenue:['finances','cash','jobprofit','trend','goal','growth'],customers:['followup','retention','followupdates'],marketing:['competitors','offer','website'],operations:['jobprofit','review','followup','finances']}[focus];
  const actions=result.actions.filter(a=>own(growthActions,a.action)).map(a=>a.action);
  return [...new Set(actions)].sort((a,b)=>(priority.includes(a)?priority.indexOf(a):100)-(priority.includes(b)?priority.indexOf(b):100)).slice(0,3).map(action=>({title:growthActions[action][0],measure:growthActions[action][2],days:growthActions[action][1]}));
 }
