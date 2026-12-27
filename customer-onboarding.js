@@ -1,4 +1,4 @@
-import {onboardingRecommendation,industryStarterTools} from './onboarding-personalization.js';
+import {onboardingRecommendation,industryStarterGuide} from './onboarding-personalization.js';
 import {validGrowthState,localDay} from './growth-engine.js';
 import {normalizeWebsite} from './website-builder-core.js';
 import {validFinancialPayload,validExpensePayload} from './server-preparation/financial-validation.js';
@@ -52,12 +52,12 @@ export function mountOnboarding(root,{profile,role,targets,milestones={},refresh
  const personalized=state.profileReady?onboardingRecommendation(profile,role,available):null;
  if(personalized){const step=state.steps.find(s=>s.key===personalized);next.textContent='Based on your saved optional answers: '+step.label+'. '+step.description;}
  root.append(next);
- const industry=industryStarterTools(profile,role,Object.keys(targets).filter(key=>targets[key]?.isConnected&&!targets[key].hidden));
+ const industry=industryStarterGuide(profile,role,Object.keys(targets).filter(key=>targets[key]?.isConnected&&!targets[key].hidden));
  if(industry){
   const starter=document.createElement('div'),heading=document.createElement('h3');heading.textContent=industry.name+' starter tools';starter.append(heading);
-  const help=document.createElement('p');help.textContent='Optional shortcuts to existing workspace tools.';starter.append(help);
+  const help=document.createElement('p');help.textContent='Suggested workflow using the tools already available in this workspace. Adjust these steps for your actual services.';starter.append(help);
   for(const tool of industry.tools){const target=targets[tool.key],button=document.createElement('button');button.type='button';button.textContent=tool.label;
-   button.onclick=()=>{if(!target.isConnected||target.hidden)return;if(target.tagName==='DETAILS')target.open=true;target.scrollIntoView({block:'start'});target.querySelector('summary,h2,button')?.focus({preventScroll:true});};starter.append(button);}
+   button.onclick=()=>{if(!target.isConnected||target.hidden)return;if(target.tagName==='DETAILS')target.open=true;target.scrollIntoView({block:'start'});target.querySelector('summary,h2,button')?.focus({preventScroll:true});};const row=document.createElement('div'),description=document.createElement('p');description.textContent=tool.description;row.append(button,description);starter.append(row);}
   root.append(starter);
  }
  if(state.manager&&refresh){const progress=document.createElement('p');progress.setAttribute('role','status');const tracked=state.steps.filter(s=>!['jobs','assistant'].includes(s.key));progress.textContent=tracked.filter(s=>s.complete).length+' of '+tracked.length+' saved milestones complete.'+(tracked.some(s=>s.key!=='profile'&&milestones[s.key]==null)?' Some records could not yet be verified.':'');const reload=document.createElement('button');reload.type='button';reload.textContent='Refresh saved progress';reload.onclick=()=>{reload.disabled=true;refresh();};root.append(progress,reload);}
