@@ -42,3 +42,28 @@ payment fee treatment; refund and dispute costs; and sufficient independent
 cash for the first 14 days. Confirm costs with current official provider terms
 and settlement records. Retain fail-closed caps and local manual alternatives.
 The model must not trigger billing, transfers or provider calls.
+
+## Mixed portfolio and cash timing
+
+The additional offline `comparePortfolioScenarios` helper accepts fictional,
+independent monthly workspace cohorts with the same assumptions schema.
+Different cohorts of the same plan may use different utilization or modeled
+release percentages. Enterprise is excluded because its price and limits
+require a separate quote. No actual customer counts or receipts are inferred.
+
+For example, assume 10 free workspaces and three Professional workspaces,
+all using the amounts in the preceding table. In this hypothetical portfolio,
+$45.00 gross principal and $37.55 modeled costs yield $7.45 illustrative
+contribution before the reserve restriction. The free cohort alone costs $25.70.
+
+| Fictional hold timing | Modeled held | Modeled released | Operating cost | Cash after holds | Independently funded shortfall |
+|---|---:|---:|---:|---:|---:|
+| All paid receipts held | $45.00 | $0.00 | $37.55 | -$37.55 | $37.55 |
+| One held, two released | $15.00 | $30.00 | $37.55 | -$7.55 | $7.55 |
+| All released | $0.00 | $45.00 | $37.55 | $7.45 | $0.00 |
+
+A positive contribution does not cover a funding gap on its own. Even the
+all-released row is not evidence of actual settled, unrestricted cash or an AI
+capacity authorization. The helper rejects unsupported tiers, invalid
+assumptions and unsafe integer arithmetic; it does not take payment, allow
+additional purchases, change subscriptions, release reserves or make calls.
