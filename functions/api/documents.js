@@ -46,6 +46,11 @@ async function writeDocument({request,env},create){
   if(key==='profile'&&!validOnboardingAnswers(data.payload))return reply({error:'Invalid business profile or optional answers.'},400);
   if(key==='contracts'&&!validContractPayload(data.payload))return reply({error:'Invalid document drafts.'},400);
   if(key==='estimates'&&!validEstimatePayload(data.payload))return reply({error:'Invalid job estimates.'},400);
+  if(key==='estimates'&&!create&&!Object.hasOwn(data.payload,'completedJobs')){
+   const doc=await readDocument(env.DB,account,workspace,key);
+   if(!doc||doc.revision!==data.revision)return reply({error:'Document unavailable or revision conflict.'},409);
+   if(JSON.parse(doc.payload)?.completedJobs?.length)return reply({error:'Refresh the Job Intelligence tool before saving.'},409);
+  }
   if(key==='drafts'){
    if(!validFinancialPayload(data.payload))return reply({error:'Invalid financial records.'},400);
    let previous={};
