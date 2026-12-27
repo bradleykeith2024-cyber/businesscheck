@@ -17,7 +17,7 @@ export async function loadSavedMilestones(workspace,role,read,today=localDay()){
  const customers=docs.customers,financial=docs.drafts,expenses=docs.performance,growth=docs.growth,website=docs.website;
  m.customers=customers===null?false:Array.isArray(customers?.records)?customers.records.some(c=>typeof c?.id==='string'&&typeof c?.name==='string'&&!!c.name.trim()):null;
  m.quotes=financial===null?false:validFinancialPayload(financial)?(financial.quotes||[]).length>0:null;
- const payment=validFinancialPayload(financial)?(financial.invoices||[]).some(i=>i.status==='issued'&&(i.payments||[]).some(p=>Number.isFinite(Date.parse(p.recordedAt))&&new Date(p.recordedAt).toISOString().slice(0,10)<=today)):financial===null?false:null;
+ const payment=validFinancialPayload(financial)?(financial.invoices||[]).some(i=>i.status==='issued'&&(i.payments||[]).some(p=>!(i.paymentCorrections||[]).some(c=>c.paymentId===p.id)&&Number.isFinite(Date.parse(p.recordedAt))&&new Date(p.recordedAt).toISOString().slice(0,10)<=today)):financial===null?false:null;
  const expense=validExpensePayload(expenses)?(expenses.expenses||[]).some(e=>e.date<=today):expenses===null?false:null;
  m.finances=payment===true||expense===true?true:payment===false&&expense===false?false:null;
  if(role==='owner'){

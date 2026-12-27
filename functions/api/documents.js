@@ -50,7 +50,7 @@ async function writeDocument({request,env},create){
    if(!validFinancialPayload(data.payload))return reply({error:'Invalid financial records.'},400);
    let previous={};
    if(!create){const doc=await readDocument(env.DB,account,workspace,key);if(!doc||doc.revision!==data.revision)return reply({error:'Document unavailable or revision conflict.'},409);previous=JSON.parse(doc.payload);}
-   const links=linkedFinancialChange(previous,data.payload);
+   const links=linkedFinancialChange(previous,data.payload,Date.now());
    if(!links)return reply({error:'Invalid linked financial record change.'},400);
    if(links.length){
     const customers=await readDocument(env.DB,account,workspace,'customers');

@@ -1,6 +1,32 @@
 export const validCustomerLinkId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(id);
 export function validFinancialRecord(q){return !!q&&typeof q.id==='string'&&q.id.length>0&&typeof q.customer==='string'&&(!Object.hasOwn(q,'customerId')||validCustomerLinkId(q.customerId))&&typeof q.createdAt==='string'&&Number.isFinite(Date.parse(q.createdAt))&&Array.isArray(q.items)&&q.items.length>0&&q.items.length<=50&&q.items.every(i=>i&&typeof i.description==='string'&&Number.isFinite(i.quantity)&&i.quantity>0&&Number.isSafeInteger(i.price)&&i.price>=0)&&['subtotal','taxCents','total'].every(k=>Number.isSafeInteger(q[k])&&q[k]>=0)&&q.subtotal===q.items.reduce((sum,i)=>sum+Math.round(i.quantity*i.price),0)&&q.total===q.subtotal+q.taxCents&&(q.paidCents===undefined||(Number.isSafeInteger(q.paidCents)&&q.paidCents>=0&&q.paidCents<=q.total))&&(q.payments===undefined||(Array.isArray(q.payments)&&q.payments.every(p=>p&&Number.isSafeInteger(p.amountCents)&&p.amountCents>0&&typeof p.recordedAt==='string')));}
-export function validFinancialPayload(payload){if(!payload||typeof payload!=='object'||Array.isArray(payload))return false;for(const key of ['quotes','invoices']){if(!Object.hasOwn(payload,key))continue;const records=payload[key];if(!Array.isArray(records)||records.length>100||!records.every(validFinancialRecord)||new Set(records.map(q=>q.id)).size!==records.length)return false;}const invoices=payload.invoices||[],quotes=new Map((payload.quotes||[]).map(q=>[q.id,q]));return invoices.every(i=>typeof i.quoteId==='string'&&['draft','issued'].includes(i.status)&&Number.isSafeInteger(i.paidCents)&&(!i.payments||i.payments.length<=200)&& (i.payments||[]).reduce((sum,p)=>sum+p.amountCents,0)===i.paidCents)&&new Set(invoices.map(i=>i.quoteId)).size===invoices.length&&invoices.every(i=>{const quote=quotes.get(i.quoteId);return !i.customerId&&!quote?.customerId||!!quote&&quote.status==='accepted'&&i.customerId===quote.customerId&&sameSnapshot(i,quote)&&linkedPaymentsValid(i);});}
+// Manual clerical corrections are not refunds or money movement. The original
+// entry remains immutable; the correction is effective in the original reporting
+// month, but its distinct recorded timestamp remains in the audit history.
+export function paymentAuditEntries(invoice){
+ const payments=invoice.payments||[], corrections=invoice.paymentCorrections||[];
+ const originals=new Map(payments.map(p=>[p.id,p]));
+ return [...payments.map(p=>({id:p.id,paymentId:p.id,recordedAt:p.recordedAt,effectiveAt:p.recordedAt,amountCents:p.amountCents,kind:'payment'})),
+ ...corrections.map(c=>{const p=originals.get(c.paymentId);if(!p)throw Error('Unknown corrected payment');return {id:c.id,paymentId:c.paymentId,recordedAt:c.recordedAt,effectiveAt:p.recordedAt,amountCents:-p.amountCents,kind:'correction'};})];
+}
+function validPaymentCorrections(invoice){
+ if(!Object.hasOwn(invoice,'paymentCorrections'))return true;
+ if(!invoice.customerId||invoice.status!=='issued'||!Array.isArray(invoice.paymentCorrections)||invoice.paymentCorrections.length>200)return false;
+ const payments=invoice.payments||[],originals=new Map(payments.map(p=>[p.id,p])),ids=new Set(originals.keys()),targets=new Set();
+ for(const c of invoice.paymentCorrections){
+  if(!c||typeof c!=='object'||Array.isArray(c)||Object.keys(c).length!==3||!validCustomerLinkId(c.id)||ids.has(c.id)||!validCustomerLinkId(c.paymentId)||targets.has(c.paymentId)||typeof c.recordedAt!=='string')return false;
+  const p=originals.get(c.paymentId),at=Date.parse(c.recordedAt);
+  if(!p||!Number.isFinite(at)||new Date(at).toISOString()!==c.recordedAt||!Number.isFinite(Date.parse(p.recordedAt))||at<Date.parse(p.recordedAt))return false;
+  ids.add(c.id);targets.add(c.paymentId);
+ }
+ return true;
+}
+function netPaymentTotal(invoice){
+ let net=0;
+ for(const entry of paymentAuditEntries(invoice)){net+=entry.amountCents;if(!Number.isSafeInteger(net))return null;}
+ return net;
+}
+export function validFinancialPayload(payload){if(!payload||typeof payload!=='object'||Array.isArray(payload))return false;for(const key of ['quotes','invoices']){if(!Object.hasOwn(payload,key))continue;const records=payload[key];if(!Array.isArray(records)||records.length>100||!records.every(validFinancialRecord)||new Set(records.map(q=>q.id)).size!==records.length)return false;}const invoices=payload.invoices||[],quotes=new Map((payload.quotes||[]).map(q=>[q.id,q]));if([...quotes.values()].some(q=>Object.hasOwn(q,'paymentCorrections')))return false;return invoices.every(i=>typeof i.quoteId==='string'&&['draft','issued'].includes(i.status)&&Number.isSafeInteger(i.paidCents)&&(!i.payments||i.payments.length<=200)&& validPaymentCorrections(i)&&netPaymentTotal(i)===i.paidCents)&&new Set(invoices.map(i=>i.quoteId)).size===invoices.length&&invoices.every(i=>{const quote=quotes.get(i.quoteId);return !i.customerId&&!quote?.customerId||!!quote&&quote.status==='accepted'&&i.customerId===quote.customerId&&sameSnapshot(i,quote)&&linkedPaymentsValid(i);});}
 
 const expenseCategories=new Set(['Fuel and transportation','Materials and supplies','Employee labor','Equipment and maintenance','Advertising and marketing','Insurance','Utilities','Other']);
 function validDate(s){return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;}
@@ -17,7 +43,7 @@ function linkedPaymentsValid(invoice){
 function sameSnapshot(a,b){
  return a.customer===b.customer&&a.subtotal===b.subtotal&&a.taxCents===b.taxCents&&a.total===b.total&&Array.isArray(a.items)&&Array.isArray(b.items)&&a.items.length===b.items.length&&a.items.every((item,i)=>item.description===b.items[i].description&&item.quantity===b.items[i].quantity&&item.price===b.items[i].price);
 }
-export function linkedFinancialChange(previous,next){
+export function linkedFinancialChange(previous,next,now=null){
  if(!validFinancialPayload(next))return null;
  const oldQuotes=new Map((Array.isArray(previous?.quotes)?previous.quotes:[]).filter(q=>q?.id).map(q=>[q.id,q]));
  const oldInvoices=new Map((Array.isArray(previous?.invoices)?previous.invoices:[]).filter(i=>i?.id).map(i=>[i.id,i]));
@@ -31,6 +57,12 @@ export function linkedFinancialChange(previous,next){
   if(!updated||updated.customerId!==i.customerId||updated.quoteId!==i.quoteId||!sameSnapshot(updated,i)||i.status==='issued'&&updated.status!=='issued')return null;
   const entries=updated.payments||[];
   if(entries.length<payments.length||payments.some((p,index)=>JSON.stringify(p)!==JSON.stringify(entries[index]))||entries.length>payments.length&&i.status!=='issued')return null;
+  const before=i.paymentCorrections||[],after=updated.paymentCorrections||[];
+  if(after.length<before.length||before.some((c,index)=>JSON.stringify(c)!==JSON.stringify(after[index]))||after.length>before.length+1)return null;
+  if(after.length>before.length){
+   const correction=after[before.length];
+   if(i.status!=='issued'||entries.length!==payments.length||!payments.some(p=>p.id===correction.paymentId)||now!==null&&(!Number.isFinite(now)||Date.parse(correction.recordedAt)>now))return null;
+  }
  }
  const added=[];
  for(const q of quotes.values())if(q.customerId){

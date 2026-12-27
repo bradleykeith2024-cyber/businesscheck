@@ -7,7 +7,7 @@ export function mountFinancialReport(root,workspace){
  const el=(tag,value)=>{const n=document.createElement(tag);if(value)n.textContent=value;return n;};
  const month=el('input'),label=el('label','Report month (blank = all time) '),reload=el('button','Refresh report'),status=el('p'),results=el('dl'),categories=el('ul');
  month.type='month';label.append(month);reload.type='button';status.setAttribute('role','status');
- const help=el('p','Recorded invoice payments minus recorded expenses. Not verified bank balances, tax profit or a complete accounting statement. Outstanding invoices are current all-time balances. Payment months use UTC.');
+ const help=el('p','Recorded invoice payments minus recorded expenses. Not verified bank balances, tax profit or a complete accounting statement. Outstanding invoices are current all-time balances. Payment months use UTC. Clerical payment corrections reduce the original reporting month and remain visible in the transaction export; no actual refund is made.');
  const exportSummary=el('button','Download summary CSV'),exportTransactions=el('button','Download transactions CSV');
  exportSummary.type=exportTransactions.type='button';exportSummary.disabled=exportTransactions.disabled=true;
  const trends=el('section');
