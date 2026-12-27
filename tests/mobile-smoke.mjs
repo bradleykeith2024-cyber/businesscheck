@@ -229,6 +229,9 @@ try{
    const page=await context.newPage(),label=viewport.width+'x'+viewport.height;
    await page.goto(origin+'/welcome.html');
    await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
+   assert.equal(await page.getByRole('link',{name:'How it works',exact:true}).getAttribute('href'),'#workflow');
+   assert.equal(await page.locator('#workflow li').count(),4);
+   assert.equal(await page.locator('#workflow').getByRole('link',{name:'Try the fictional quote calculator.',exact:true}).getAttribute('href'),'#sample-quote');
    await fit(page,'Keyboard welcome '+label);
    await keyboardReach(page,page.getByRole('link',{name:'Customer sign-in',exact:true}),'Welcome sign-in '+label);
    await page.keyboard.press('Enter');
