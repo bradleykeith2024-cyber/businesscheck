@@ -1,13 +1,11 @@
 // Read-only business partner. Uses verified saved documents, never prompts a provider,
 // writes records, sends messages or includes customer names/contact details in its output.
-import {localDay,validDay,validGrowthState,previousMonth} from './growth-engine.js';
+import {localDay,validDay,validGrowthState,previousMonth,campaignSignals} from './growth-engine.js';
 import {summarizeFinances} from './financial-summary.js';
 import {validFinancialPayload,validExpensePayload} from './server-preparation/financial-validation.js';
 
 const money=cents=>(cents/100).toLocaleString('en-US',{style:'currency',currency:'USD'});
 const recordList=(payload,limit)=>Array.isArray(payload?.records)&&payload.records.length<=limit&&payload.records.every(r=>r&&typeof r==='object'&&typeof r.id==='string'&&r.id.length>0)&&new Set(payload.records.map(r=>r.id)).size===payload.records.length?payload.records:null;
-const validTotal=n=>Number.isSafeInteger(n)&&n>=0;
-const safeSum=(records,key)=>{const value=records.reduce((sum,r)=>sum+r[key],0);return validTotal(value)?value:null;};
 const isManager=role=>['owner','admin'].includes(role);
 export async function loadBusinessBriefing(workspace,role,read,today=localDay()){
  if(!isManager(role)||typeof workspace!=='string'||!workspace||!validDay(today))return null;
@@ -70,14 +68,11 @@ export function businessBriefing(docs,role,today){
    else missing.push('Goal progress');
   }else missing.push('Growth goal');
  }
- const campaigns=recordList(docs?.campaigns,100);
- const campaignKeys=['sent','replies','converted','revenueCents','costCents'];
- if(campaigns&&campaigns.every(r=>campaignKeys.every(k=>validTotal(r[k]))&&r.replies<=r.sent&&r.converted<=r.sent)){
-  const sent=safeSum(campaigns,'sent'),replies=safeSum(campaigns,'replies'),converted=safeSum(campaigns,'converted');
-  if([sent,replies,converted].every(validTotal)){
-   item('campaigns','Marketing review',campaigns.length+' saved campaigns: '+sent+' messages, '+replies+' replies, '+converted+' conversions (all recorded activity, not unique people).','Review channels and results before planning a new campaign.');
-   drafts.push({title:'Marketing draft',text:'Need help with [service]? [Business name] serves [service area]. Contact us for [verified offer or estimate details]. [Approved contact method]'});
-  }else missing.push('Marketing activity');
+ const campaigns=campaignSignals(docs?.campaigns);
+ if(campaigns){
+  item('campaigns','Marketing review',campaigns.count+' saved campaigns: '+campaigns.sent+' messages, '+campaigns.replies+' replies, '+campaigns.converted+' conversions (all recorded activity, not unique people). '+campaigns.noConversion+' campaigns with messages have no recorded conversion; '+campaigns.belowSpend+' recorded revenue below campaign spend; '+campaigns.missingSpend+' missing spend. Counts may overlap; not net profit.',
+   campaigns.noConversion||campaigns.belowSpend?'Verify attribution and entered costs before deciding whether to change campaign spending.':'Review channels and results before planning a new campaign.');
+  if(campaigns.count)drafts.push({title:'Marketing draft',text:'Need help with [service]? [Business name] serves [service area]. Contact us for [verified offer or estimate details]. [Approved contact method]'});
  }else missing.push('Marketing activity');
  return {today,signals,missing,drafts};
 }

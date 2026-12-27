@@ -46,3 +46,11 @@ test('workspace read scope, owner-only goal, missing and stale responses',async(
  assert.equal(await loadBusinessBriefing('fictional-workspace','viewer',read,day),null);
  assert.deepEqual(readKeys,[]);
 });
+
+test('legacy campaigns without saved spend retain counts without assuming zero cost',()=>{
+ const result=businessBriefing({...docs,campaigns:{records:[{id:'legacy',name:'PRIVATE_LEGACY',sent:10,replies:1,converted:0,revenueCents:100}]}},'admin',day);
+ const signal=result.signals.find(s=>s.tool==='campaigns');
+ assert.match(signal.evidence,/1 missing spend/);assert.match(signal.evidence,/0 recorded revenue below campaign spend/);
+ assert.doesNotMatch(JSON.stringify(result),/PRIVATE_LEGACY/);
+ assert.ok(!result.missing.includes('Marketing activity'));
+});

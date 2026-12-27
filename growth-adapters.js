@@ -22,8 +22,8 @@ function previewSnapshot(today){
  return {...customerSignals(records,today),retention:retentionSignals(records,today),period,revenue:period?data[period].revenue:null,expenses:period?data[period].expenses:null,priorPeriod:prior&&valid(prior,data[prior])?prior:null,priorRevenue:prior&&valid(prior,data[prior])?data[prior].revenue:null};
 }
 async function cloudSnapshot(workspace,today){
- const [customers,financial,costs,estimates]=await Promise.all([...['customers','drafts','performance'].map(k=>read(workspace,k)),read(workspace,'estimates').catch(()=>null)]);
- return snapshotFromDocuments(customers,financial,costs,today,estimates);
+ const [customers,financial,costs,estimates,campaigns]=await Promise.all([...['customers','drafts','performance'].map(k=>read(workspace,k)),...['estimates','campaigns'].map(k=>read(workspace,k).catch(()=>null))]);
+ return snapshotFromDocuments(customers,financial,costs,today,estimates,campaigns);
 }
 export const previewGrowth=()=>({...localRecord('bcGrowthV1',emptyGrowth,validGrowthState),snapshot:async(today=localDay())=>previewSnapshot(today)});
 export const cloudGrowth=workspace=>({...cloudRecord(workspace,'growth',emptyGrowth,validGrowthState),snapshot:today=>cloudSnapshot(workspace,today)});
