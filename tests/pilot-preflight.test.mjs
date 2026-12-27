@@ -7,6 +7,7 @@ const expected=new Map([
  ['/api/session',[401,{authenticated:false}]],
  ['/api/workspaces',[401,{error:'Unauthorized.'}]],
  ['/api/documents',[401,{error:'Unauthorized.'}]],
+ ['/api/team-invitations',[401,{error:'Unauthorized.'}]],
  ['/api/workspace-privacy',[401,{error:'Unauthorized.'}]],
  ['/api/pilot-feedback',[401,{error:'Unauthorized.'}]],
  ['/api/payment-sandbox',[503,{error:'Sandbox billing unavailable.'}]],
@@ -24,8 +25,11 @@ function fixture(override=()=>undefined){const calls=[];return {calls,fetcher:as
 }};}
 test('preflight passes only exact reviewed revision and all reviewed anonymous checks',async()=>{
  const {calls,fetcher}=fixture();const r=await pilotPreflight(revision,fetcher);
- assert.equal(r.passed,true);assert.equal(r.results.length,13);assert.equal(calls[0],'/release-info.json');assert.equal(calls.at(-1),'/release-info.json');
+ assert.equal(r.passed,true);assert.equal(r.results.length,16);assert.equal(calls[0],'/release-info.json');assert.equal(calls.at(-1),'/release-info.json');
  assert.equal(calls.filter(s=>s.startsWith('/api/pilot-feedback')).length,2);
+ assert.deepEqual(calls.filter(s=>s.startsWith('/api/team-invitations')),['/api/team-invitations','/api/team-invitations?workspace=pilot-preflight-no-workspace']);
+ assert.deepEqual(calls.filter(s=>s.startsWith('/api/refund-sandbox')),['/api/refund-sandbox','/api/refund-sandbox?admin=true&reserve=true']);
+ assert.equal(new Set(r.results.map(r=>r.label)).size,16);
  assert.equal(calls.some(s=>s.includes('summary=true')),true);assert.equal(calls.some(s=>s.includes('key=customers')&&s.includes('pilot-preflight-no-workspace')),true);
 });
 test('wrong revision or unexpected redirect stops before protected API probes',async()=>{
@@ -50,4 +54,27 @@ test('revision change during probe fails and input cannot redirect to arbitrary 
  const {calls,fetcher}=fixture((u,n)=>u.pathname==='/release-info.json'&&n>1?json({revision:'a'.repeat(40)}):undefined);
  assert.equal((await pilotPreflight(revision,fetcher)).passed,false);
  const n=calls.length;await assert.rejects(pilotPreflight('https://example.test',fetcher),/40-character/);assert.equal(calls.length,n);
+});
+
+test('invitation and refund reserve variants independently reject unsafe responses',async()=>{
+ for(const [path,body,status,label] of [
+  ['/api/team-invitations',{invitations:[{email:'PRIVATE-MARKER'}]},200,'/api/team-invitations (incoming)'],
+  ['/api/team-invitations?workspace=pilot-preflight-no-workspace',{invitations:[]},200,'/api/team-invitations (owner list)'],
+  ['/api/refund-sandbox?admin=true&reserve=true',{error:'Unauthorized.'},401,'/api/refund-sandbox (reserve)'],
+  ['/api/refund-sandbox?admin=true&reserve=true',{testMode:true,reserve:'PRIVATE-MARKER'},200,'/api/refund-sandbox (reserve)']
+ ]){
+  const {fetcher}=fixture(u=>u.pathname+u.search===path?json(body,status):undefined);
+  const result=await pilotPreflight(revision,fetcher);
+  assert.equal(result.passed,false);
+  assert.deepEqual(result.results.filter(r=>!r.passed),[{label,passed:false,reason:'unexpected HTTP status'}]);
+  assert.equal(JSON.stringify(result).includes('PRIVATE-MARKER'),false);
+ }
+});
+test('unexpected response is cancelled without retaining or reporting body',async()=>{
+ let cancelled=false;
+ const response=new Response(new ReadableStream({cancel(){cancelled=true;}}),{status:200,headers:{'Content-Type':'application/json','Cache-Control':'no-store'}});
+ const {fetcher}=fixture(u=>u.pathname==='/api/session'?response:undefined);
+ const result=await pilotPreflight(revision,fetcher);
+ assert.equal(result.passed,false);
+ assert.equal(cancelled,true);
 });

@@ -7,12 +7,15 @@ const unavailable = (error) => ({ error });
 const apiChecks = Object.freeze([
   ['/api/session', 401, { authenticated: false }],
   ['/api/workspaces', 401, unavailable('Unauthorized.')],
-  [`/api/documents?workspace=${workspace}&key=customers`, 401, unavailable('Unauthorized.')],
+  [`/api/documents?workspace=${workspace}&key=customers`, 401, unavailable('Unauthorized.'), ' (customers)'],
+  ['/api/team-invitations', 401, unavailable('Unauthorized.'), ' (incoming)'],
+  [`/api/team-invitations?workspace=${workspace}`, 401, unavailable('Unauthorized.'), ' (owner list)'],
   [`/api/workspace-privacy?workspace=${workspace}`, 401, unavailable('Unauthorized.')],
-  [`/api/pilot-feedback?workspace=${workspace}`, 401, unavailable('Unauthorized.')],
-  ['/api/pilot-feedback?summary=true', 401, unavailable('Unauthorized.')],
+  [`/api/pilot-feedback?workspace=${workspace}`, 401, unavailable('Unauthorized.'), ' (workspace)'],
+  ['/api/pilot-feedback?summary=true', 401, unavailable('Unauthorized.'), ' (summary)'],
   ['/api/payment-sandbox', 503, unavailable('Sandbox billing unavailable.')],
   ['/api/refund-sandbox', 503, unavailable('Sandbox refunds unavailable.')],
+  ['/api/refund-sandbox?admin=true&reserve=true', 503, unavailable('Sandbox refunds unavailable.'), ' (reserve)'],
   ['/api/fraud-sandbox', 503, unavailable('Sandbox administration unavailable.')],
   ['/api/reconciliation-sandbox', 503, unavailable('Reconciliation unavailable.')],
   ['/api/staging-readiness', 503, unavailable('Diagnostics unavailable.')],
@@ -46,11 +49,18 @@ async function readJSON(response) {
   } finally { reader.releaseLock(); }
 }
 const exact = (actual, expected) => actual !== null && typeof actual === 'object' && !Array.isArray(actual) && Object.keys(actual).length === Object.keys(expected).length && Object.entries(expected).every(([k,v]) => Object.hasOwn(actual,k) && actual[k] === v);
+// Cancel before consuming an unexpected response. This keeps potential record
+// bodies out of memory and releases the connection; never expose their content.
+function discard(response) {
+  if (response.body && !response.body.locked) void response.body.cancel().catch(()=>{});
+}
 async function inspect(fetcher, path, status, body, requireNoStore) {
   const response = await fetcher(origin + path, { method:'GET', redirect:'manual', cache:'no-store', credentials:'omit', signal:AbortSignal.timeout(12000) });
-  if (response.status !== status) fail('unexpected HTTP status');
-  if (requireNoStore && !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') || '')) fail('missing no-store');
-  if (!exact(await readJSON(response), body)) fail('unexpected response shape');
+  try {
+    if (response.status !== status) fail('unexpected HTTP status');
+    if (requireNoStore && !/(?:^|,)\s*no-store\s*(?:,|$)/i.test(response.headers.get('cache-control') || '')) fail('missing no-store');
+    if (!exact(await readJSON(response), body)) fail('unexpected response shape');
+  } finally { discard(response); }
 }
 export async function pilotPreflight(expectedRevision, fetcher = fetch) {
   if (typeof expectedRevision !== 'string' || !shaPattern.test(expectedRevision)) throw new Error('Provide the exact reviewed 40-character lowercase commit SHA.');
@@ -67,7 +77,7 @@ export async function pilotPreflight(expectedRevision, fetcher = fetch) {
   };
   if (!await run('reviewed revision before probes','/release-info.json',200,{revision:expectedRevision},false)) return { passed:false, results };
   // Sequential, bounded GETs: no account, provider, webhook or write paths.
-  for (const [path,status,body] of apiChecks) await run(path.split('?')[0] + (path.includes('summary=true') ? ' (summary)' : ''),path,status,body,true);
+  for (const [path,status,body,qualifier=''] of apiChecks) await run(path.split('?')[0] + qualifier,path,status,body,true);
   await run('reviewed revision after probes','/release-info.json',200,{revision:expectedRevision},false);
   return { passed:results.every(r=>r.passed), results };
 }
