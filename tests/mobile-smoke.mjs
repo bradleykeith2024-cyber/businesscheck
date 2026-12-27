@@ -447,10 +447,10 @@ try{
       }
      }
     }else if(url.pathname==='/api/jobs'&&scoped){
-     if(method==='GET')ok({jobs:jobs.filter(job=>job.scheduled_date.startsWith(url.searchParams.get('month')+'-'))});
+     if(method==='GET')ok({jobs:jobs.filter(job=>job.scheduled_date.startsWith(url.searchParams.get('month')+'-')),truncated:false});
      else if(method==='POST'){
       const data=req.postDataJSON();assert.ok(!data.assigned_account_id);
-      const job={...data,id:'job-fixture-'+(jobs.length+1),status:'scheduled',revision:1};jobs.push(job);mutations.push('job');ok(job);
+      const job={...data,id:'job-fixture-'+(jobs.length+1),assigned_account_id:data.assigned_account_id??null,status:'scheduled',revision:1};jobs.push(job);mutations.push('job');ok(job);
      }
     }
     // Any unrecognized write is a failure, not a real request.
@@ -776,6 +776,13 @@ try{
    await page.getByText('2 job(s) shown.',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Clear job filters',exact:true}).click();
    assert.deepEqual(mutations,['profile','customers',...Array(10).fill('drafts'),'job','job']);
+   await page.getByRole('button',{name:'Open local business briefing',exact:true}).click();
+   await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
+   await page.getByText(/^2 active jobs in /).waitFor();
+   await page.getByRole('button',{name:'Review upcoming work',exact:true}).click();
+   await page.getByRole('heading',{name:'Job scheduling',exact:true}).waitFor();
+   assert.deepEqual(mutations,['profile','customers',...Array(10).fill('drafts'),'job','job']);
+   assert.equal(advisorPosts,0);
    await fit(page,'Authenticated calendar and job filters '+label);
    await page.reload();
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
