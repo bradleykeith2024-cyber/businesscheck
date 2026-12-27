@@ -80,6 +80,62 @@ try{
    console.log('PASS: logout during a pending fictional workspace read remains signed out after reload.');
   }finally{releaseWorkspace();await context.close();}
  }
+ // An invitation acceptance response can be lost after the membership is granted.
+ // Verify the real account screen recovers through a read, never a second POST.
+ for(const outcome of ['confirmed','lost-response']){
+  const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1,serviceWorkers:'block'});
+  let joined=false,acceptPosts=0,workspaceReads=0;
+  const unexpected=[];
+  try{
+   await context.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url()),method=request.method();
+    if(url.origin!==origin)return route.abort();
+    if(!url.pathname.startsWith('/api/'))return route.continue();
+    let status=404,body={error:'No fictional record'};
+    if(url.pathname==='/api/session'&&method==='GET'){status=200;body={account:{id:'fictional-invitee'}};}
+    else if(url.pathname==='/api/workspaces'&&method==='GET'){
+     workspaceReads++;status=200;body={workspaces:joined?[{id:'fictional-joined',name:'Fictional invited business',role:'member'}]:[]};
+    }else if(url.pathname==='/api/team-invitations'&&method==='GET'){
+     status=200;body={invitations:joined?[]:[{id:'fictional-invitation',workspace_name:'Fictional invited business',expires_at:Math.floor(Date.now()/1000)+3600}]};
+    }else if(url.pathname==='/api/team-invitations'&&method==='POST'&&url.searchParams.get('action')==='accept'&&url.searchParams.get('id')==='fictional-invitation'){
+     acceptPosts++;joined=true;
+     if(outcome==='lost-response')return route.abort('failed');
+     status=200;body={accepted:true};
+    }else if(!['GET','HEAD'].includes(method)){unexpected.push(method+' '+url.pathname);return route.abort();}
+    await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+   });
+   const page=await context.newPage();
+   await page.goto(origin+'/account.html');
+   await page.getByText('No cloud workspace is available. Contact support or check your team invitations.',{exact:true}).waitFor();
+   await page.locator('summary').filter({hasText:'Your team invitations'}).click();
+   const accept=page.getByRole('button',{name:'Accept invitation for Fictional invited business',exact:true});
+   await accept.waitFor();
+   page.once('dialog',dialog=>dialog.dismiss());
+   await accept.click();
+   await accept.waitFor();
+   assert.equal(acceptPosts,0,'cancel must not submit');
+   page.once('dialog',dialog=>dialog.accept());
+   await accept.click();
+   if(outcome==='lost-response'){
+    await page.getByText('Acceptance could have completed. Reload the workspace list before trying again.',{exact:true}).waitFor();
+    assert.equal(await accept.count(),0,'uncertain acceptance must remove the retry control');
+    assert.equal(await page.getByRole('button',{name:'Refresh invitations',exact:true}).isDisabled(),true);
+    const reload=page.getByRole('button',{name:'Reload workspace list',exact:true});
+    assert.equal(await reload.isEnabled(),true);
+    await fit(page,'Team invitation uncertain acceptance');
+    await reload.click();
+   }
+   await page.locator('option[value="fictional-joined"]').waitFor({state:'attached'});
+   assert.equal(await page.locator('option[value="fictional-joined"]').count(),1);
+   assert.ok(workspaceReads>=2,'reload must re-read workspace memberships');
+   assert.equal(acceptPosts,1,'accept must be submitted only once');
+   await page.reload();
+   await page.locator('option[value="fictional-joined"]').waitFor({state:'attached'});
+   assert.equal(acceptPosts,1,'subsequent reload is read-only');
+   assert.deepEqual(unexpected,[]);
+   console.log('PASS: mobile team invitation '+outcome+' — cancellation, exactly one acceptance and reload recovery.');
+  }finally{await context.close();}
+ }
  // The public calculator promises no sign-in, saved records or payment/provider use.
  // Exercise it in a fresh context, allowing only same-origin static GET resources.
  {
