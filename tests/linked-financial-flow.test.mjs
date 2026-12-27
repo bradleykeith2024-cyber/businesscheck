@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validFinancialPayload,linkedFinancialChange,linkedCustomersExist} from '../server-preparation/financial-validation.js';
+import {jobDraftFromAcceptedQuote} from '../quote-builder.js';
 import {financialTransactionsCSV} from '../financial-export.js';
 import {summarizeFinances} from '../financial-summary.js';
 const quote={id:'q1',customerId:'crm-customer-1',customer:'Fictional Client',status:'draft',createdAt:'2026-12-26T10:00:00Z',items:[{description:'Example service',quantity:2,price:4500}],subtotal:9000,taxCents:0,total:9000};
@@ -91,4 +92,19 @@ test('issued linked invoice with no payment history can be voided and separately
  assert.equal(linkedFinancialChange(corrected,voided,now),null);
  const unlinked={...voidInvoice};delete unlinked.customerId;
  assert.equal(validFinancialPayload({...voided,invoices:[unlinked]}),false);
+});
+
+test('accepted quote prepares only an editable service title for scheduling',()=>{
+ const q=accepted.quotes[0];
+ assert.deepEqual(jobDraftFromAcceptedQuote(q),{title:'Example service'});
+ assert.equal(jobDraftFromAcceptedQuote(quote),null);
+ assert.equal(jobDraftFromAcceptedQuote({...q,total:0}),null);
+ assert.equal(jobDraftFromAcceptedQuote({...q,items:[{...q.items[0],description:'   '}]}),null);
+ const extra={...q,items:[{description:'  Lawn\n service  ',quantity:1,price:4000},{description:'PRIVATE_SECOND_ITEM',quantity:1,price:5000}]};
+ assert.deepEqual(jobDraftFromAcceptedQuote(extra),{title:'Lawn service (+ 1 more line items)'});
+ const long={...q,items:[{...q.items[0],description:'🌱'.repeat(300)}]};
+ const result=jobDraftFromAcceptedQuote(long);
+ assert.ok(result.title.length<=160);
+ assert.equal(result.title,'🌱'.repeat(80));
+ assert.doesNotMatch(JSON.stringify(result),/Fictional Client|crm-customer-1|9000|customerId/);
 });
