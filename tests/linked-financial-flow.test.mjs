@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {validFinancialPayload,linkedFinancialChange,linkedCustomersExist} from '../server-preparation/financial-validation.js';
-import {jobDraftFromAcceptedQuote} from '../quote-builder.js';
+import {jobDraftFromAcceptedQuote,financialFollowupDraft} from '../quote-builder.js';
 import {financialTransactionsCSV} from '../financial-export.js';
 import {summarizeFinances} from '../financial-summary.js';
 const quote={id:'q1',customerId:'crm-customer-1',customer:'Fictional Client',status:'draft',createdAt:'2026-12-26T10:00:00Z',items:[{description:'Example service',quantity:2,price:4500}],subtotal:9000,taxCents:0,total:9000};
@@ -107,4 +107,24 @@ test('accepted quote prepares only an editable service title for scheduling',()=
  assert.ok(result.title.length<=160);
  assert.equal(result.title,'🌱'.repeat(80));
  assert.doesNotMatch(JSON.stringify(result),/Fictional Client|crm-customer-1|9000|customerId/);
+});
+
+test('private financial follow-up drafts use saved status and net balance, never a recipient or payment link',()=>{
+ const sent={...quote,status:'sent'},q=accepted.quotes[0],i=paid.invoices[0];
+ assert.match(financialFollowupDraft(sent,'quote'),/Hi Fictional Client,.*follow up on quote Q-Q1/s);
+ assert.match(financialFollowupDraft(q,'quote'),/Thank you for confirming quote Q-Q1/);
+ assert.doesNotMatch(financialFollowupDraft(q,'quote'),/\$90\.00|crm-customer-1/);
+ assert.equal(financialFollowupDraft(quote,'quote'),null);
+ assert.equal(financialFollowupDraft({...sent,status:'declined'},'quote'),null);
+ const draft=financialFollowupDraft(i,'invoice');
+ assert.match(draft,/remaining balance of \$60\.00 on invoice INV-I1/);
+ assert.match(draft,/If you have already paid/);
+ assert.doesNotMatch(draft,/https?:|crm-customer-1|p1|private@/);
+ assert.equal(financialFollowupDraft({...i,paidCents:9000,payments:[{id:'p1',amountCents:9000,recordedAt:quote.createdAt}]},'invoice'),null);
+ assert.equal(financialFollowupDraft({...i,status:'void',paidCents:0,payments:[]},'invoice'),null);
+ assert.equal(financialFollowupDraft(invoice,'invoice'),null);
+ assert.equal(financialFollowupDraft({...i,paidCents:1000},'invoice'),null);
+ const corrected={...i,paidCents:0,paymentCorrections:[{id:'c1',paymentId:'p1',recordedAt:quote.createdAt}]};
+ assert.match(financialFollowupDraft(corrected,'invoice'),/\$90\.00/);
+ assert.equal(financialFollowupDraft({...i,id:'invalid\nreference'},'invoice'),null);
 });
