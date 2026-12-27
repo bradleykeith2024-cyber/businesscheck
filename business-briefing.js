@@ -35,7 +35,7 @@ export function businessBriefing(docs,role,today){
  if(validFinancialPayload(docs?.drafts)){
   try{
    const data=docs.drafts;invoiceSummary=summarizeFinances(data,{},month);
-   const invoices=data.invoices||[],quotes=data.quotes||[],converted=new Set(invoices.map(i=>i.quoteId));
+   const invoices=data.invoices||[],quotes=data.quotes||[],converted=new Set(invoices.filter(i=>i.status!=='void').map(i=>i.quoteId));
    const accepted=quotes.filter(q=>q.status==='accepted'&&!converted.has(q.id)).length;
    const outstanding=invoices.filter(i=>i.status==='issued'&&i.paidCents<i.total).length;
    const overdue=invoices.filter(i=>i.status==='issued'&&i.paidCents<i.total&&validDay(i.dueDate)&&i.dueDate<today).length;
