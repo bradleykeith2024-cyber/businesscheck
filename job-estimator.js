@@ -1,5 +1,6 @@
 import {summarizeCompletedJobs,compareCompletedJob,estimateJob,compareCrews,priceForMargin} from './job-intelligence.js';
 import {customerDocument,saveCustomerDocument} from './customer-api.js';
+import {industryEstimateStarter} from './onboarding-personalization.js';
 import {validEstimatePayload} from './server-preparation/estimate-validation.js';
 
 export function mountJobEstimator(root,workspace){
@@ -8,7 +9,7 @@ export function mountJobEstimator(root,workspace){
  function numeric(value,min=0,max=1e9,step='any'){const n=el('input');n.type='number';n.min=String(min);n.max=String(max);n.step=step;n.required=true;n.value=String(value);return n;}
  function choice(options){const n=el('select');for(const [value,label] of options)n.add(new Option(label,value));return n;}
  const basisOptions=[['area','Square feet'],['perimeter','Linear feet'],['fixed','Whole job']];
- const form=el('form'),sections=el('div'),materials=el('div'),result=el('section'),notice=el('p');
+ const form=el('form'),sections=el('div'),materials=el('div'),result=el('section'),notice=el('p'),industryPanel=el('section');industryPanel.hidden=true;
  notice.setAttribute('role','status');
  const sectionRows=[],materialRows=[];
  const savedPanel=el('section'),savedList=el('ul'),savedStatus=el('p'),refresh=el('button','Refresh saved estimates'),recordName=el('input'),saveRecord=el('button','Save estimate'),newRecord=el('button','New estimate');
@@ -35,7 +36,7 @@ export function mountJobEstimator(root,workspace){
  }
  const crew=numeric(1,1,1000,'1'),basis=choice(basisOptions),rate=numeric('',0.000001),efficiency=numeric(100,1,100),setup=numeric(0,0,10000),labor=numeric('',0),other=numeric(0),price=numeric('');
  form.append(el('h3','Measurements'),el('p','Use feet. Perimeter is the sum of each rectangle, not the outside boundary of joined sections.'),sections,addSection,el('h3','Labor and crew'),field('Crew size',crew),field('Productivity basis',basis),field('Basis units per worker-hour',rate),field('Expected efficiency (%)',efficiency),field('Setup time for entire crew (hours)',setup),field('Loaded labor cost per worker-hour ($)',labor),el('h3','Materials'),materials,addMaterial,el('h3','Pricing'),field('Other job costs ($)',other),field('Proposed customer price ($)',price),calculate);
- root.replaceChildren(el('h2','Job Intelligence'),el('p','Private planning calculator. Enter your own measured dimensions, production rates and costs. Estimates are not guaranteed outcomes. Records are saved only when requested and are not sent to AI.'),savedPanel,form,notice,result);
+ root.replaceChildren(el('h2','Job Intelligence'),el('p','Private planning calculator. Enter your own measured dimensions, production rates and costs. Estimates are not guaranteed outcomes. Records are saved only when requested and are not sent to AI.'),savedPanel,industryPanel,form,notice,result);
  const currency=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}),fmt=new Intl.NumberFormat('en-US',{maximumFractionDigits:3});
  function line(dl,key,value){dl.append(el('dt',key),el('dd',value));}
  form.addEventListener('input',invalidate);form.addEventListener('change',invalidate);
@@ -208,4 +209,12 @@ export function mountJobEstimator(root,workspace){
  newRecord.onclick=()=>{if(!busy&&window.confirm('Clear current estimate inputs?'))openRecord(null);};
  refresh.onclick=()=>{if(!busy&&window.confirm('Refresh saved estimates and clear current inputs?'))void loadSaved();};
  void loadSaved();
+ return {setIndustry(profile,role){
+  const starter=industryEstimateStarter(profile,role);
+  industryPanel.replaceChildren();industryPanel.hidden=!starter;
+  if(!starter)return;
+  const button=el('button','Use '+(starter.basis==='area'?'square-foot':'whole-job')+' labor basis');button.type='button';
+  industryPanel.append(el('h3',starter.name+' estimating starting point'),el('p',starter.description),button,el('p','Only the labor measurement basis is changed when you choose this option. No production rate, cost or price is assumed.'));
+  button.onclick=()=>{if(busy||!root.isConnected)return;if(basis.value===starter.basis){notice.textContent='This labor basis is already selected.';return;}if(rate.value&&!window.confirm('Change the labor basis and clear the entered productivity rate?'))return;basis.value=starter.basis;rate.value='';invalidate();notice.textContent='Labor basis changed. Enter your own productivity rate before calculating.';};
+ }};
 }
