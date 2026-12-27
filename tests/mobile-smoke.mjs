@@ -637,6 +637,21 @@ try{
    assert.equal(await savedQuote.isVisible(),false); // the active draft filter still applies after save
    await quoteStatus.selectOption('accepted');
    await savedQuote.waitFor();
+   const prepareJob=page.getByRole('button',{name:'Prepare job from quote',exact:true});
+   await prepareJob.click();
+   await page.getByText(/Unsaved job draft\. Review the copied service title/).waitFor();
+   assert.equal(await page.getByLabel('Job title',{exact:true}).inputValue(),'Fictional mowing');
+   assert.equal(await page.getByLabel('Scheduled date',{exact:true}).inputValue(),'');
+   assert.equal(await page.getByLabel('Job location',{exact:true}).inputValue(),'');
+   assert.equal(await page.getByLabel('Employee instructions',{exact:true}).inputValue(),'');
+   assert.equal(jobs.length,0);
+   await page.getByLabel('Job title',{exact:true}).fill('Custom unsaved job');
+   page.once('dialog',dialog=>dialog.dismiss());await prepareJob.click();
+   assert.equal(await page.getByLabel('Job title',{exact:true}).inputValue(),'Custom unsaved job');
+   page.once('dialog',dialog=>dialog.accept());await prepareJob.click();
+   assert.equal(await page.getByLabel('Job title',{exact:true}).inputValue(),'Fictional mowing');
+   assert.deepEqual(mutations,['profile','customers','drafts','drafts']);
+   assert.equal(advisorPosts,0);
    await page.getByRole('button',{name:'Create invoice draft',exact:true}).click();
    await page.getByText('Invoice draft created. No payment requested or message sent.',{exact:true}).waitFor();
    assert.equal(docs.get('drafts').payload.invoices[0].customerId,customerId);
