@@ -429,7 +429,7 @@ try{
     else if(url.pathname==='/api/documents'&&scoped){
      const key=url.searchParams.get('key'),previous=docs.get(key);
      if(method==='GET'){if(previous)ok(previous);}
-     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts','growth','website','preferences'].includes(key)){
+     else if(['POST','PUT'].includes(method)&&['profile','customers','drafts','growth','website','preferences','estimates'].includes(key)){
       const data=req.postDataJSON();
       if(data.revision!==(previous?.revision??0)||method!==(previous?'PUT':'POST')){status=409;body={error:'Revision conflict'};}
       else {const saved={payload:data.payload,revision:data.revision+1};docs.set(key,saved);mutations.push(key);ok(saved);}
@@ -526,6 +526,22 @@ try{
     assert.equal(await job.getByText('-$40.00',{exact:true}).count(),0);
     await job.getByLabel('Proposed customer price').fill('220');
     assert.equal(await job.getByLabel('Actual revenue').count(),0);
+    assert.deepEqual(mutations,[]);
+    await job.getByRole('button',{name:'Calculate estimate',exact:true}).click();
+    await job.getByText('Compare a completed job with this estimate',{exact:true}).click();
+    for(const [key,value] of [['Actual revenue','200'],['Actual loaded labor','150'],['Actual materials','10'],['Other costs including overhead','0'],['Actual paid worker-hours','5']])await job.getByLabel(key).fill(value);
+    await job.getByRole('button',{name:'Compare actual results'}).click();
+    await job.getByLabel('Completed job name (for saving)').fill('Fictional completed job');
+    await job.getByRole('button',{name:'Save completed job',exact:true}).click();
+    await job.getByText('Fictional completed job',{exact:true}).waitFor();
+    assert.deepEqual(mutations.splice(0),['estimates']);
+    assert.equal(docs.get('estimates').payload.completedJobs[0].actual.hours,5);
+    assert.equal(docs.get('estimates').payload.completedJobs[0].input.price,220);
+    assert.deepEqual(docs.get('estimates').payload.estimates,[]);
+    await page.reload();
+    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
+    await toggle.click();
+    await job.getByText('Fictional completed job',{exact:true}).waitFor();
     assert.deepEqual(mutations,[]);
     assert.equal(advisorPosts,0);
     await toggle.click();
