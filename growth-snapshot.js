@@ -19,7 +19,7 @@ export function snapshotFromDocuments(customers,financial,costs,today,estimates=
  if(customers&&!Array.isArray(customers.payload?.records))throw Error('Invalid customer records');
  const months=[...(drafts.invoices||[]).filter(i=>i.status==='issued').flatMap(i=>(i.payments||[]).map(p=>new Date(p.recordedAt).toISOString().slice(0,7))),...(performance.expenses||[]).map(e=>e.date.slice(0,7))];
  const period=latest(months,today),previous=period?previousMonth(period):null,prior=months.includes(previous)?previous:null;
- const financeKnown=!!financial&&Array.isArray(costs?.payload?.expenses);
+ const financeKnown=Array.isArray(financial?.payload?.invoices)&&Array.isArray(costs?.payload?.expenses);
  const summary=period&&financeKnown?summarizeFinances(drafts,performance,period):null;
  return {jobs:completedJobSignals(estimates),campaigns:campaignSignals(campaigns?.payload),...customerSignals(customers?.payload.records??null,today),retention:customers?retentionSignals(customers.payload.records,today):null,period,revenue:summary?.received??null,expenses:summary?.expenses??null,priorPeriod:prior,priorRevenue:prior&&financeKnown?summarizeFinances(drafts,performance,prior).received:null};
 }

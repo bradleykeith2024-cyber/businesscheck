@@ -128,3 +128,22 @@ test('private financial follow-up drafts use saved status and net balance, never
  assert.match(financialFollowupDraft(corrected,'invoice'),/\$90\.00/);
  assert.equal(financialFollowupDraft({...i,id:'invalid\nreference'},'invoice'),null);
 });
+
+test('new linked manual payments reject future timestamps and batches for an invoice',()=>{
+ const now=Date.parse('2026-12-26T12:00:00Z');
+ const future=structuredClone(paid);
+ future.invoices[0].payments[0].recordedAt='2026-12-26T12:00:00.001Z';
+ assert.equal(linkedFinancialChange(issued,future,now),null);
+ const batch=structuredClone(paid);
+ batch.invoices[0].payments.push({id:'p2',amountCents:1000,recordedAt:quote.createdAt});
+ batch.invoices[0].paidCents=4000;
+ assert.equal(linkedFinancialChange(issued,batch,now),null);
+ const boundary=structuredClone(paid);
+ boundary.invoices[0].payments[0].recordedAt=new Date(now).toISOString();
+ assert.deepEqual(linkedFinancialChange(issued,boundary,now),[]);
+ const second=structuredClone(boundary);
+ second.invoices[0].payments.push({id:'p2',amountCents:1000,recordedAt:new Date(now).toISOString()});
+ second.invoices[0].paidCents=4000;
+ assert.deepEqual(linkedFinancialChange(boundary,second,now),[]);
+ assert.equal(summarizeFinances(second,{},'2026-12').received,4000);
+});

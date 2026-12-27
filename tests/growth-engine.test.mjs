@@ -122,7 +122,7 @@ test('missing cloud financial or customer evidence is not a zero amount or a val
  const q={id:'q',customer:'Fictional',status:'accepted',createdAt:'2026-11-01T00:00:00Z',items:[{description:'Example',quantity:1,price:10000}],subtotal:10000,taxCents:0,total:10000};
  const financial={payload:{quotes:[q],invoices:[{...q,id:'i',quoteId:'q',status:'issued',paidCents:10000,payments:[{amountCents:10000,recordedAt:q.createdAt}]}]}};
  const costs={payload:{expenses:[{id:'e',date:'2026-11-02',amountCents:5000,category:'Other',description:'Example',createdAt:'2026-11-02T00:00:00Z'}]}};
- for(const [f,c] of [[financial,null],[null,costs],[financial,{payload:{}}]]){
+ for(const [f,c] of [[financial,null],[null,costs],[financial,{payload:{}}],[{payload:{quotes:[q]}},costs],[{payload:null},costs]]){
   const snapshot=snapshotFromDocuments(customers,f,c,today);
   assert.equal(snapshot.revenue,null);assert.equal(snapshot.expenses,null);
   assert.equal(evaluateGrowth(snapshot,emptyGrowth(),today).score,null);

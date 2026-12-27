@@ -93,6 +93,13 @@ test('linked customer to recorded payment: real handlers, conflict and tenant pr
  const paid={...accepted,invoices:[{...issued.invoices[0],paidCents:3000,payments:[{id:'p1',amountCents:3000,recordedAt:paymentTime}]}]};
  assert.equal((await put('drafts',paid,3)).status,400);
  assert.equal((await put('drafts',issued,3)).status,200);
+ const futurePayment=structuredClone(paid);
+ futurePayment.invoices[0].payments[0].recordedAt=new Date(Date.now()+86400000).toISOString();
+ assert.equal((await put('drafts',futurePayment,4)).status,400);
+ const batched=structuredClone(paid);
+ batched.invoices[0].payments.push({id:'p2',amountCents:1000,recordedAt:paymentTime});
+ batched.invoices[0].paidCents=4000;
+ assert.equal((await put('drafts',batched,4)).status,400);
  assert.equal((await put('drafts',paid,4)).status,200);
  assert.equal((await put('drafts',paid,4)).status,409);
  assert.equal((await put('drafts',issued,5)).status,400); // no deletion or rewriting a payment

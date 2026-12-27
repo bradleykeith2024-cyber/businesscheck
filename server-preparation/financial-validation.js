@@ -79,6 +79,13 @@ export function linkedFinancialChange(previous,next,now=null){
   }
   const entries=updated.payments||[];
   if(entries.length<payments.length||payments.some((p,index)=>JSON.stringify(p)!==JSON.stringify(entries[index]))||entries.length>payments.length&&i.status!=='issued')return null;
+  // New manual entries cannot be future-dated or batched for an invoice.
+  // Previously saved records remain intact, including legacy imports.
+  if(entries.length>payments.length){
+   if(entries.length!==payments.length+1)return null;
+   const at=Date.parse(entries[payments.length].recordedAt);
+   if(now!==null&&(!Number.isFinite(now)||at>now))return null;
+  }
   const before=i.paymentCorrections||[],after=updated.paymentCorrections||[];
   if(after.length<before.length||before.some((c,index)=>JSON.stringify(c)!==JSON.stringify(after[index]))||after.length>before.length+1)return null;
   if(after.length>before.length){
