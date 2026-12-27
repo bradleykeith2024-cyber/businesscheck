@@ -78,3 +78,32 @@ export function priceForMargin(totalCostCents,targetMarginPercent){
  if(price>BigInt(Number.MAX_SAFE_INTEGER))throw Error('Price exceeds supported range');
  return {priceCents:Number(price),profitCents:Number(price)-totalCostCents,marginPercent:price===0n?null:(Number(price)-totalCostCents)/Number(price)*100};
 }
+
+// Compare the same scope of work. Actual amounts are entered separately from forecasts.
+export function compareCompletedJob(input,actual){
+ const plan=estimateJob(input);
+ function amount(key){
+  const value=money(actual?.[key],key);
+  const rounded=cents(value);
+  if(rounded/100!==value)throw Error('Use at most two decimal places for amounts.');
+  return rounded;
+ }
+ const revenue=amount('revenue'),labor=amount('labor'),materials=amount('materials'),other=amount('other');
+ const cost=labor+materials+other,profit=revenue-cost;
+ const hours=number(actual?.hours,'paid worker-hours');
+ if(hours>0&&hours<0.001)throw Error('Enter at least 0.001 hours or zero.');
+ const drivers=[
+  ['Revenue shortfall',plan.revenueCents-revenue],
+  ['Extra labor cost',labor-plan.laborCents],
+  ['Extra material cost',materials-plan.materialCents],
+  ['Extra other costs',other-plan.otherCents]
+ ];
+ const largest=drivers.filter(([,gap])=>gap>0).sort((a,b)=>b[1]-a[1])[0];
+ return {
+  costCents:cost,profitCents:profit,profitChangeCents:profit-plan.profitCents,
+  marginPercent:revenue?100*profit/revenue:null,
+  hoursChange:hours-plan.paidWorkerHours,
+  profitPerHourCents:hours?Math.round(profit/hours):null,
+  largestGap:largest?{label:largest[0],cents:largest[1]}:null
+ };
+}
