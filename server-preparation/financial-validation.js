@@ -11,7 +11,7 @@ export function paymentAuditEntries(invoice){
 }
 function validPaymentCorrections(invoice){
  if(!Object.hasOwn(invoice,'paymentCorrections'))return true;
- if(!invoice.customerId||invoice.status!=='issued'||!Array.isArray(invoice.paymentCorrections)||invoice.paymentCorrections.length>200)return false;
+ if(!invoice.customerId||!['issued','void'].includes(invoice.status)||!Array.isArray(invoice.paymentCorrections)||invoice.paymentCorrections.length>200)return false;
  const payments=invoice.payments||[],originals=new Map(payments.map(p=>[p.id,p])),ids=new Set(originals.keys()),targets=new Set();
  for(const c of invoice.paymentCorrections){
   if(!c||typeof c!=='object'||Array.isArray(c)||Object.keys(c).length!==3||!validCustomerLinkId(c.id)||ids.has(c.id)||!validCustomerLinkId(c.paymentId)||targets.has(c.paymentId)||typeof c.recordedAt!=='string')return false;
@@ -21,12 +21,21 @@ function validPaymentCorrections(invoice){
  }
  return true;
 }
+// Voiding is restricted to issued linked invoices with no payment history.
+export function canVoidInvoice(i){return !!i?.customerId&&i.status==='issued'&&i.paidCents===0&&!(i.payments||[]).length&&!(i.paymentCorrections||[]).length;}
+function validVoid(i){
+ if(i.status!=='void')return !Object.hasOwn(i,'voidedAt');
+ if(!i.customerId||i.paidCents!==0||(i.payments||[]).length||(i.paymentCorrections||[]).length||typeof i.voidedAt!=='string')return false;
+ const at=Date.parse(i.voidedAt);
+ return Number.isFinite(at)&&new Date(at).toISOString()===i.voidedAt&&at>=Date.parse(i.createdAt)&&(!i.issuedAt||validLinkedTime(i.issuedAt)&&at>=Date.parse(i.issuedAt));
+}
+function sameRecord(a,b){return Object.keys(a).length===Object.keys(b).length&&Object.keys(a).every(k=>Object.hasOwn(b,k)&&JSON.stringify(a[k])===JSON.stringify(b[k]));}
 function netPaymentTotal(invoice){
  let net=0;
  for(const entry of paymentAuditEntries(invoice)){net+=entry.amountCents;if(!Number.isSafeInteger(net))return null;}
  return net;
 }
-export function validFinancialPayload(payload){if(!payload||typeof payload!=='object'||Array.isArray(payload))return false;for(const key of ['quotes','invoices']){if(!Object.hasOwn(payload,key))continue;const records=payload[key];if(!Array.isArray(records)||records.length>100||!records.every(validFinancialRecord)||new Set(records.map(q=>q.id)).size!==records.length)return false;}const invoices=payload.invoices||[],quotes=new Map((payload.quotes||[]).map(q=>[q.id,q]));if([...quotes.values()].some(q=>Object.hasOwn(q,'paymentCorrections')))return false;return invoices.every(i=>typeof i.quoteId==='string'&&['draft','issued'].includes(i.status)&&Number.isSafeInteger(i.paidCents)&&(!i.payments||i.payments.length<=200)&& validPaymentCorrections(i)&&netPaymentTotal(i)===i.paidCents)&&new Set(invoices.map(i=>i.quoteId)).size===invoices.length&&invoices.every(i=>{const quote=quotes.get(i.quoteId);return !i.customerId&&!quote?.customerId||!!quote&&quote.status==='accepted'&&i.customerId===quote.customerId&&sameSnapshot(i,quote)&&linkedPaymentsValid(i);});}
+export function validFinancialPayload(payload){if(!payload||typeof payload!=='object'||Array.isArray(payload))return false;for(const key of ['quotes','invoices']){if(!Object.hasOwn(payload,key))continue;const records=payload[key];if(!Array.isArray(records)||records.length>100||!records.every(validFinancialRecord)||new Set(records.map(q=>q.id)).size!==records.length)return false;}const invoices=payload.invoices||[],quotes=new Map((payload.quotes||[]).map(q=>[q.id,q]));if([...quotes.values()].some(q=>Object.hasOwn(q,'paymentCorrections')||Object.hasOwn(q,'voidedAt')))return false;return invoices.every(i=>typeof i.quoteId==='string'&&['draft','issued','void'].includes(i.status)&&validVoid(i)&&Number.isSafeInteger(i.paidCents)&&(!i.payments||i.payments.length<=200)&& validPaymentCorrections(i)&&netPaymentTotal(i)===i.paidCents)&&new Set(invoices.filter(i=>i.status!=='void').map(i=>i.quoteId)).size===invoices.filter(i=>i.status!=='void').length&&invoices.every(i=>{const quote=quotes.get(i.quoteId);return !i.customerId&&!quote?.customerId||!!quote&&quote.status==='accepted'&&i.customerId===quote.customerId&&sameSnapshot(i,quote)&&linkedPaymentsValid(i);});}
 
 const expenseCategories=new Set(['Fuel and transportation','Materials and supplies','Employee labor','Equipment and maintenance','Advertising and marketing','Insurance','Utilities','Other']);
 function validDate(s){return typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;}
@@ -60,7 +69,14 @@ export function linkedFinancialChange(previous,next,now=null){
  }
  for(const i of oldInvoices.values())if(i.customerId){
   const updated=invoices.get(i.id),payments=i.payments||[];
-  if(!updated||updated.createdAt!==i.createdAt||updated.customerId!==i.customerId||updated.quoteId!==i.quoteId||!sameSnapshot(updated,i)||i.status==='issued'&&updated.status!=='issued')return null;
+  if(!updated||updated.createdAt!==i.createdAt||updated.customerId!==i.customerId||updated.quoteId!==i.quoteId||!sameSnapshot(updated,i)||i.status==='issued'&&!['issued','void'].includes(updated.status))return null;
+  if(i.status==='void'){if(!sameRecord(i,updated))return null;continue;}
+  if(updated.status==='void'){
+   if(!canVoidInvoice(i)||now!==null&&(!Number.isFinite(now)||Date.parse(updated.voidedAt)>now))return null;
+   const {voidedAt,...rest}=updated;
+   if(!sameRecord(i,{...rest,status:'issued'}))return null;
+   continue;
+  }
   const entries=updated.payments||[];
   if(entries.length<payments.length||payments.some((p,index)=>JSON.stringify(p)!==JSON.stringify(entries[index]))||entries.length>payments.length&&i.status!=='issued')return null;
   const before=i.paymentCorrections||[],after=updated.paymentCorrections||[];
@@ -79,7 +95,7 @@ export function linkedFinancialChange(previous,next,now=null){
  for(const i of invoices.values())if(i.customerId){
   const previousInvoice=oldInvoices.get(i.id);
   if(previousInvoice){if(previousInvoice.customerId!==i.customerId)return null;}
-  else if(oldQuotes.get(i.quoteId)?.status!=='accepted'||i.status!=='draft'||i.paidCents!==0)return null;
+  else if(oldQuotes.get(i.quoteId)?.status!=='accepted'||i.status!=='draft'||i.paidCents!==0||[...oldInvoices.values()].some(prior=>prior.quoteId===i.quoteId&&prior.status!=='void'))return null;
  }
  return added;
 }
