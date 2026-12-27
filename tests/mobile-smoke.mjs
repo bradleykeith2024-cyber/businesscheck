@@ -661,6 +661,9 @@ try{
    await page.getByRole('button',{name:'Refresh business briefing',exact:true}).click();
    await page.getByText(/^0 accepted quotes without an invoice; 0 issued invoices with balances/).waitFor();
    await page.getByText(/^0 due and 0 upcoming within seven days, among 1 saved customer records/).waitFor();
+   await page.getByText(/^1 saved completed-job snapshots: 0 recorded losses; 1 exceeded estimated paid hours/).waitFor();
+   await page.getByRole('button',{name:'Review completed-job performance',exact:true}).click();
+   await page.getByRole('heading',{name:'Recorded job performance',exact:true}).waitFor();
    assert.equal(advisorPosts,0);
    assert.deepEqual(mutations,['profile','customers','drafts','drafts','drafts']);
    await fit(page,'Local briefing '+label);
