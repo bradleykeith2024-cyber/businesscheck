@@ -90,3 +90,28 @@ test('repeat-service opportunities use dated active records only without changin
  assert.equal(evaluateGrowth({...snapshot,retention:{active:1,dated:1,candidates:2}},emptyGrowth(),today).actions.some(a=>a.action==='retention'),false);
  assert.equal(retentionSignals(null,today),null);
 });
+
+test('completed-job signals stay separate from weighted financial scores and drive local opportunities',async()=>{
+ const {snapshotFromDocuments}=await import('../growth-snapshot.js');
+ const input={sections:[],materials:[],crewSize:1,laborBasis:'fixed',productivity:1,hourlyLaborCost:25,price:100};
+ const report={id:'r1',name:'PRIVATE_JOB_NAME',updatedAt:1,input,actual:{revenue:50,labor:60,materials:5,other:0,hours:2}};
+ const estimates={payload:{estimates:[],completedJobs:[report]}};
+ const baseline=snapshotFromDocuments(null,null,null,today);
+ const snapshot=snapshotFromDocuments(null,null,null,today,estimates);
+ assert.deepEqual(snapshot.jobs,{count:1,lossJobs:1,hoursOverJobs:1,profitChange:-9000});
+ assert.equal(snapshot.revenue,null);
+ const a=evaluateGrowth(baseline,emptyGrowth(),today),b=evaluateGrowth(snapshot,emptyGrowth(),today);
+ assert.equal(a.score,b.score);assert.equal(a.coverage,b.coverage);assert.deepEqual(a.dimensions,b.dimensions);
+ const recommendation=b.actions.find(x=>x.action==='jobprofit');assert.ok(recommendation);
+ assert.match(recommendation.reason,/1 of 1/);
+ assert.equal(localAdvisorPlan(b,'operations')[0].title,'Review completed-job profitability');
+ assert.ok(validGrowthState(approveGrowthAction(emptyGrowth(),recommendation,now,today)));
+ const draft=growthAiPrompt(b,emptyGrowth(),'operations');
+ assert.match(draft,/Saved completed-job evidence: 1 snapshots/);
+ assert.match(draft,/do not establish overall business profit/);
+ assert.doesNotMatch(draft,/PRIVATE_JOB_NAME|r1/);
+ assert.ok(!evaluateGrowth(snapshot,approveGrowthAction(emptyGrowth(),recommendation,now,today),today).actions.some(x=>x.action==='jobprofit'));
+ assert.equal(snapshotFromDocuments(null,null,null,today,{payload:{estimates:[],completedJobs:[{...report,actual:{...report.actual,labor:-1}}]}}).jobs,null);
+ assert.equal(snapshotFromDocuments(null,null,null,today,{payload:{estimates:[],completedJobs:[]}}).jobs,null);
+ assert.equal(evaluateGrowth({...baseline,jobs:{count:1,lossJobs:2,hoursOverJobs:0,profitChange:-1}},emptyGrowth(),today).jobs,null);
+});
