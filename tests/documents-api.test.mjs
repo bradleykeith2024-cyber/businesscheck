@@ -68,3 +68,20 @@ test('completed job snapshots use estimate validation and older clients cannot d
  assert.equal((await update({...payload,completedJobs:[{...report,actual:{...report.actual,revenue:-1}}]})).status,400);
  assert.equal((await update({estimates:[],completedJobs:[]})).status,200);
 });
+
+test('linked unpaid invoice void and replacement are separate guarded document revisions',async()=>{
+ const target=url.replace('customers','drafts'),createdAt=new Date(Date.now()-3600000).toISOString(),voidedAt=new Date(Date.now()-1000).toISOString();
+ const quote={id:'q1',customerId:'crm1',customer:'Fictional client',status:'accepted',createdAt,items:[{description:'Fictional work',quantity:1,price:9000}],subtotal:9000,taxCents:0,total:9000};
+ const invoice={...quote,id:'i1',quoteId:'q1',status:'issued',paidCents:0};
+ const prior={quotes:[quote],invoices:[invoice]},voidInvoice={...invoice,status:'void',voidedAt},voided={...prior,invoices:[voidInvoice]};
+ const call=(previous,next,revision=1,changes=1)=>api.onRequestPut({request:req('PUT',{payload:next,revision},{},target),env:env(changes,{payload:JSON.stringify(previous),revision:1})});
+ assert.equal((await call(prior,voided)).status,200);
+ assert.equal((await call(prior,voided,2)).status,409);
+ assert.equal((await call(prior,voided,1,0)).status,409);
+ const replacement={...invoice,id:'i2',status:'draft',createdAt:voidedAt},next={...voided,invoices:[voidInvoice,replacement]};
+ assert.equal((await call(prior,next)).status,400);
+ assert.equal((await call(voided,next)).status,200);
+ assert.equal((await call(voided,prior)).status,400);
+ const paid={...prior,invoices:[{...invoice,paidCents:1,payments:[{id:'p1',amountCents:1,recordedAt:createdAt}]}]};
+ assert.equal((await call(paid,voided)).status,400);
+});
