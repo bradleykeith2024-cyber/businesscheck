@@ -589,7 +589,8 @@ try{
    await starter.locator('..').getByText('Measure the service area and account for setup, travel, materials and crew hours.',{exact:true}).waitFor();
    await starter.locator('..').getByRole('button',{name:'Job Intelligence',exact:true}).click();
    await page.getByRole('heading',{name:'Lawn care & landscaping estimating starting point',exact:true}).waitFor();
-   const laborBasis=page.getByLabel('Productivity basis',{exact:true}),rateInput=page.getByLabel('Basis units per worker-hour',{exact:true});
+   const estimator=page.getByRole('heading',{name:'Lawn care & landscaping estimating starting point',exact:true}).locator('../..');
+   const laborBasis=estimator.getByLabel('Productivity basis'),rateInput=estimator.getByLabel('Basis units per worker-hour');
    await laborBasis.selectOption('fixed');await rateInput.fill('0.25');
    page.once('dialog',dialog=>dialog.dismiss());await page.getByRole('button',{name:'Use square-foot labor basis',exact:true}).click();
    assert.equal(await laborBasis.inputValue(),'fixed');assert.equal(await rateInput.inputValue(),'0.25');
