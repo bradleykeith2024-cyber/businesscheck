@@ -1,5 +1,5 @@
 export const validCustomerLinkId=id=>typeof id==='string'&&/^[a-zA-Z0-9_-]{1,128}$/.test(id);
-export function validFinancialRecord(q){return !!q&&typeof q.id==='string'&&q.id.length>0&&typeof q.customer==='string'&&(!Object.hasOwn(q,'customerId')||validCustomerLinkId(q.customerId))&&typeof q.createdAt==='string'&&Number.isFinite(Date.parse(q.createdAt))&&Array.isArray(q.items)&&q.items.length>0&&q.items.length<=50&&q.items.every(i=>i&&typeof i.description==='string'&&Number.isFinite(i.quantity)&&i.quantity>0&&Number.isSafeInteger(i.price)&&i.price>=0)&&['subtotal','taxCents','total'].every(k=>Number.isSafeInteger(q[k])&&q[k]>=0)&&q.subtotal===q.items.reduce((sum,i)=>sum+Math.round(i.quantity*i.price),0)&&q.total===q.subtotal+q.taxCents&&(q.paidCents===undefined||(Number.isSafeInteger(q.paidCents)&&q.paidCents>=0&&q.paidCents<=q.total))&&(q.payments===undefined||(Array.isArray(q.payments)&&q.payments.every(p=>p&&Number.isSafeInteger(p.amountCents)&&p.amountCents>0&&typeof p.recordedAt==='string')));}
+export function validFinancialRecord(q){return !!q&&typeof q.id==='string'&&q.id.length>0&&typeof q.customer==='string'&&(!Object.hasOwn(q,'customerId')||(validCustomerLinkId(q.customerId)&&validLinkedTime(q.createdAt)))&&typeof q.createdAt==='string'&&Number.isFinite(Date.parse(q.createdAt))&&Array.isArray(q.items)&&q.items.length>0&&q.items.length<=50&&q.items.every(i=>i&&typeof i.description==='string'&&Number.isFinite(i.quantity)&&i.quantity>0&&Number.isSafeInteger(i.price)&&i.price>=0)&&['subtotal','taxCents','total'].every(k=>Number.isSafeInteger(q[k])&&q[k]>=0)&&q.subtotal===q.items.reduce((sum,i)=>sum+Math.round(i.quantity*i.price),0)&&q.total===q.subtotal+q.taxCents&&(q.paidCents===undefined||(Number.isSafeInteger(q.paidCents)&&q.paidCents>=0&&q.paidCents<=q.total))&&(q.payments===undefined||(Array.isArray(q.payments)&&q.payments.every(p=>p&&Number.isSafeInteger(p.amountCents)&&p.amountCents>0&&typeof p.recordedAt==='string')));}
 // Manual clerical corrections are not refunds or money movement. The original
 // entry remains immutable; the correction is effective in the original reporting
 // month, but its distinct recorded timestamp remains in the audit history.
@@ -36,9 +36,15 @@ export function validExpensePayload(p){if(!p||typeof p!=='object'||Array.isArray
 // Linked records are a new opt-in path. They are private historical snapshots, not live charges.
 // A link can only be created for a new draft quote; existing linked records are not silently
 // relinked, removed, rewritten after acceptance, or paid before issuance.
+// Check the original calendar day before parsing can roll it into another month.
+function validLinkedTime(value){
+ return typeof value==='string'&&validDate(value.slice(0,10))&&
+  /^(?:\d{4}-\d{2}-\d{2})(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})?)?$/i.test(value)&&
+  Number.isFinite(Date.parse(value));
+}
 function linkedPaymentsValid(invoice){
  const entries=invoice.payments||[];
- return (invoice.status==='issued'||entries.length===0)&&entries.every(p=>validCustomerLinkId(p.id)&&Number.isFinite(Date.parse(p.recordedAt)))&&new Set(entries.map(p=>p.id)).size===entries.length;
+ return (invoice.status==='issued'||entries.length===0)&&entries.every(p=>validCustomerLinkId(p.id)&&validLinkedTime(p.recordedAt))&&new Set(entries.map(p=>p.id)).size===entries.length;
 }
 function sameSnapshot(a,b){
  return a.customer===b.customer&&a.subtotal===b.subtotal&&a.taxCents===b.taxCents&&a.total===b.total&&Array.isArray(a.items)&&Array.isArray(b.items)&&a.items.length===b.items.length&&a.items.every((item,i)=>item.description===b.items[i].description&&item.quantity===b.items[i].quantity&&item.price===b.items[i].price);
@@ -50,11 +56,11 @@ export function linkedFinancialChange(previous,next,now=null){
  const quotes=new Map((next.quotes||[]).map(q=>[q.id,q])),invoices=new Map((next.invoices||[]).map(i=>[i.id,i]));
  for(const q of oldQuotes.values())if(q.customerId){
   const updated=quotes.get(q.id);
-  if(!updated||updated.customerId!==q.customerId||!sameSnapshot(updated,q))return null;
+  if(!updated||updated.createdAt!==q.createdAt||updated.customerId!==q.customerId||!sameSnapshot(updated,q))return null;
  }
  for(const i of oldInvoices.values())if(i.customerId){
   const updated=invoices.get(i.id),payments=i.payments||[];
-  if(!updated||updated.customerId!==i.customerId||updated.quoteId!==i.quoteId||!sameSnapshot(updated,i)||i.status==='issued'&&updated.status!=='issued')return null;
+  if(!updated||updated.createdAt!==i.createdAt||updated.customerId!==i.customerId||updated.quoteId!==i.quoteId||!sameSnapshot(updated,i)||i.status==='issued'&&updated.status!=='issued')return null;
   const entries=updated.payments||[];
   if(entries.length<payments.length||payments.some((p,index)=>JSON.stringify(p)!==JSON.stringify(entries[index]))||entries.length>payments.length&&i.status!=='issued')return null;
   const before=i.paymentCorrections||[],after=updated.paymentCorrections||[];
