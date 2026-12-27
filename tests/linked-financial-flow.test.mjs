@@ -30,3 +30,29 @@ test('linked workflow fails closed on duplicate invoice, relink, undeclared acce
  const legacy={...quote};delete legacy.customerId;
  assert.deepEqual(linkedFinancialChange({quotes:[legacy]},{quotes:[legacy]}),[]);
 });
+
+test('linked payments reject impossible dates before monthly reporting',()=>{
+ for(const date of ['2027-02-30T00:00:00Z','2027-02-29','2028-04-31T23:00:00-04:00','2028-02-29T24:00:00Z']){
+  const next=structuredClone(paid);
+  next.invoices[0].payments[0].recordedAt=date;
+  assert.equal(linkedFinancialChange(issued,next),null);
+  assert.throws(()=>summarizeFinances(next,{},'2027-03'),/Invalid financial/);
+ }
+ const leap=structuredClone(paid);
+ leap.invoices[0].payments[0].recordedAt='2028-02-29T23:30:00.000-05:00';
+ assert.deepEqual(linkedFinancialChange(issued,leap),[]);
+ assert.equal(summarizeFinances(leap,{},'2028-03').received,3000);
+});
+test('linked records retain their own creation dates across edits',()=>{
+ const invalid=structuredClone(draft);
+ invalid.quotes[0].createdAt='2027-02-29T00:00:00Z';
+ assert.equal(linkedFinancialChange({},invalid),null);
+ const later=structuredClone(invoiced);
+ later.invoices[0].createdAt='2026-12-27T00:00:00.000Z';
+ assert.deepEqual(linkedFinancialChange(accepted,later),[]);
+ for(const key of ['quotes','invoices']){
+  const changed=structuredClone(paid);
+  changed[key][0].createdAt='2027-01-01T00:00:00Z';
+  assert.equal(linkedFinancialChange(paid,changed),null);
+ }
+});
