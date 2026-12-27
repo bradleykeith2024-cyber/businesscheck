@@ -143,7 +143,7 @@ test('campaign opportunity uses only validated aggregates and leaves weighted he
  const c=campaignSignals(payload);
  assert.deepEqual(c,{count:3,sent:19,replies:4,converted:2,knownSpend:2000,knownRevenue:5000,missingSpend:1,noConversion:1,belowSpend:1});
  const snapshot=snapshotFromDocuments(null,null,null,today,null,{payload});
- const base=evaluateGrowth({},emptyGrowth(),today),review=evaluateGrowth(snapshot,emptyGrowth(),today);
+ const base=evaluateGrowth(snapshotFromDocuments(null,null,null,today),emptyGrowth(),today),review=evaluateGrowth(snapshot,emptyGrowth(),today);
  assert.equal(review.score,base.score);assert.equal(review.coverage,base.coverage);
  assert.deepEqual(review.dimensions,base.dimensions);
  const opportunity=review.actions.find(a=>a.action==='campaignreview');assert.ok(opportunity);
