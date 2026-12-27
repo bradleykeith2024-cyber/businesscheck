@@ -198,12 +198,27 @@ try{
  await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:[],revision:1},'customers','https://wrong.example.test'),403);
  await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:pa,revision:1}),200);
  await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:[],revision:1}),409);
+ // Categorical onboarding is private to the invited workspace and reusable in a second session.
+ const setup={name:'Fictional A',industry:'Cleaning',services:'Office cleaning',businessStage:'team',biggestChallenge:'quotes',desiredOutcome:'jobs',customerCountBand:'11-50'};
+ await expectStatus(doc(documentPost,cookieA,wa.id,'POST',{payload:setup,revision:0},'profile'),201);
+ const secondSession=cookiePair(repeat.cookie);
+ assert.deepEqual(await (await expectStatus(doc(documentGet,secondSession,wa.id,'GET',undefined,'profile'),200)).json(),{payload:setup,revision:1});
+ await expectStatus(doc(documentGet,cookieB,wa.id,'GET',undefined,'profile'),404);
+ await expectStatus(doc(documentPut,cookieB,wa.id,'PUT',{payload:setup,revision:1},'profile'),409);
+ await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:{...setup,biggestChallenge:'private customer'},revision:1},'profile'),400);
+ const clearedSetup={...setup,businessStage:'',biggestChallenge:'',desiredOutcome:'',customerCountBand:''};
+ await expectStatus(doc(documentPut,secondSession,wa.id,'PUT',{payload:clearedSetup,revision:1},'profile'),200);
+ await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:setup,revision:1},'profile'),409);
+ assert.deepEqual(await (await expectStatus(doc(documentGet,cookieA,wa.id,'GET',undefined,'profile'),200)).json(),{payload:clearedSetup,revision:2});
+ console.log('PASS: optional onboarding persisted across sessions, tenant denied, invalid answers rejected, explicit reset and revision conflict checked.');
  // A member is still barred from sensitive documents and team access. An
  // authorized owner may grant admin, downgrade, and remove, with immediate effect.
  const accountB=(await DB.prepare('SELECT id FROM accounts WHERE email=?').bind(bob.email).first()).id;
  await DB.prepare("INSERT INTO memberships(workspace_id,account_id,role) VALUES(?,?,'member')").bind(wa.id,accountB).run();
  const teamPath=(workspace,args={})=>'/api/team?'+new URLSearchParams({workspace,...args});
  await expectStatus(teamGet(context(teamPath(wa.id),{cookie:cookieB})),404);
+ await expectStatus(doc(documentGet,cookieB,wa.id,'GET',undefined,'profile'),404);
+ await expectStatus(doc(documentPut,cookieB,wa.id,'PUT',{payload:setup,revision:2},'profile'),409);
  await expectStatus(doc(documentGet,cookieB,wa.id),404);
  const change=(cookie,expectedRole,role)=>teamPatch(context(teamPath(wa.id,{account:accountB,expectedRole,role}),{cookie,method:'PATCH'}));
  await expectStatus(change(cookieA,'member','admin'),200);

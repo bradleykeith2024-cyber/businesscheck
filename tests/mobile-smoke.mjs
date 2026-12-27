@@ -513,6 +513,15 @@ try{
    await page.getByRole('textbox',{name:'Business display name'}).fill('Mobile fixture business');
    await page.getByRole('textbox',{name:'Industry (optional)'}).fill('Lawn care');
    await page.getByRole('textbox',{name:'Services offered (optional)'}).fill('Fictional mowing');
+   await page.getByLabel('Business stage (optional)',{exact:true}).selectOption('team');
+   await page.getByLabel('Biggest challenge (optional)',{exact:true}).selectOption('finances');
+   await page.getByLabel('Desired outcome (optional)',{exact:true}).selectOption('jobs');
+   await page.getByLabel('Approximate active customer count (optional)',{exact:true}).selectOption('11-50');
+   await page.getByRole('button',{name:'Clear optional answers',exact:true}).click();
+   assert.equal(await page.getByLabel('Desired outcome (optional)',{exact:true}).inputValue(),'');
+   assert.equal(mutations.length,0);
+   await page.getByLabel('Business stage (optional)',{exact:true}).selectOption('team');
+   await page.getByLabel('Biggest challenge (optional)',{exact:true}).selectOption('finances');
    const websiteField=page.getByRole('textbox',{name:'Website (optional)',exact:true});
    for(const [value,valid] of [['example.test',false],['https://example.test',true],['',true]]){
     await websiteField.fill(value);
@@ -523,6 +532,10 @@ try{
    await page.getByText('Business profile saved.',{exact:true}).waitFor();
    assert.equal(docs.get('profile').payload.name,'Mobile fixture business');
    assert.equal(docs.get('profile').payload.website,'');
+   assert.equal(docs.get('profile').payload.businessStage,'team');
+   assert.equal(docs.get('profile').payload.biggestChallenge,'finances');
+   assert.equal(docs.get('profile').payload.desiredOutcome,'');
+   await page.getByText(/^Based on your saved optional answers: Record your first financial activity/).waitFor();
    await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
    await page.getByRole('button',{name:'Open customers',exact:true}).click();
    const customerForm=page.locator('form').filter({has:page.getByRole('button',{name:'Add customer',exact:true})});
@@ -631,6 +644,10 @@ try{
    await page.reload();
    await page.getByText('Cloud workspace selected.',{exact:true}).waitFor();
    await page.getByRole('button',{name:'Review profile',exact:true}).waitFor();
+   assert.equal(await page.getByLabel('Business stage (optional)',{exact:true}).inputValue(),'team');
+   assert.equal(await page.getByLabel('Biggest challenge (optional)',{exact:true}).inputValue(),'finances');
+   assert.equal(await page.getByLabel('Desired outcome (optional)',{exact:true}).inputValue(),'');
+   await page.getByText(/^Based on your saved optional answers: Record your first financial activity/).waitFor();
    await page.getByRole('button',{name:'Open customers',exact:true}).click();
    await page.getByText('Mobile fictional customer · active · Fictional mowing',{exact:false}).first().waitFor();
    await page.getByText('1 customer',{exact:true}).waitFor();

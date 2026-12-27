@@ -39,3 +39,20 @@ test('missing or ambiguous session cannot read or write',async()=>{
   assert.equal((await api.onRequestPost({request:req('POST',{payload:[],revision:0},{Cookie:cookie}),env:env()})).status,401);
  }
 });
+
+test('profile optional answers are validated on create and revision update',async()=>{
+ const target=url.replace('customers','profile');
+ for(const [method,revision,handler,status] of [['POST',0,api.onRequestPost,201],['PUT',1,api.onRequestPut,200]]){
+  for(const payload of [{name:'Fictional business'}, {name:'Fictional business',businessStage:'solo',biggestChallenge:'quotes',desiredOutcome:'',customerCountBand:'1-10'}]){
+   const response=await handler({request:req(method,{payload,revision},{},target),env:env()});
+   assert.equal(response.status,status);
+  }
+  for(const payload of [[],null,{businessStage:12},{biggestChallenge:'Fictional customer email'},{desiredOutcome:{}},{customerCountBand:'99'}]){
+   const response=await handler({request:req(method,{payload,revision},{},target),env:env()});
+   assert.equal(response.status,400);
+  }
+  const valid={payload:{businessStage:'team'},revision};
+  assert.equal((await handler({request:req(method,valid,{},target),env:env(0)})).status,409);
+  assert.equal((await handler({request:req(method,valid,{Origin:'https://other.example'},target),env:env()})).status,403);
+ }
+});
