@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {sessionHash} from '../server-preparation/sessions.js';
+import {acceptTeamInvitation} from '../team-invitations.js';
 import {onRequestGet,onRequestPost,onRequestDelete} from '../functions/api/team-invitations.js';
 
-async function fixture(t){
+async function fixture(t,{d1TriggerChanges=false}={}){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
  for(const name of ['001_workspace','002_commercial','005_identity','010_team_invitations'])sql.exec(readFileSync(new URL('../database/'+name+'.sql',import.meta.url),'utf8'));
  sql.exec(`CREATE TABLE account_sessions(token_hash TEXT PRIMARY KEY,account_id TEXT,revoked_at INTEGER,created_at INTEGER,expires_at INTEGER);
@@ -16,7 +17,7 @@ async function fixture(t){
  INSERT INTO memberships VALUES ('a','alice','owner'),('b','bob','owner');`);
  const tokens={alice:'a'.repeat(64),bob:'b'.repeat(64),carol:'c'.repeat(64)},now=Math.floor(Date.now()/1000);
  for(const [account,token] of Object.entries(tokens))sql.prepare('INSERT INTO account_sessions VALUES (?,?,NULL,?,?)').run(await sessionHash(token),account,now-60,now+3600);
- const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({success:true,results:sql.prepare(query).all(...args)}),run:async()=>({meta:{changes:Number(sql.prepare(query).run(...args).changes)}})};}};}};
+ const DB={prepare(query){return {bind(...args){return {first:async()=>sql.prepare(query).get(...args)??null,all:async()=>{const before=sql.prepare('SELECT total_changes() AS n').get().n,results=sql.prepare(query).all(...args);return {success:true,results,meta:{changes:sql.prepare('SELECT total_changes() AS n').get().n-before}};},run:async()=>{const before=sql.prepare('SELECT total_changes() AS n').get().n,result=sql.prepare(query).run(...args);return {meta:{changes:d1TriggerChanges?sql.prepare('SELECT total_changes() AS n').get().n-before:Number(result.changes)}};}};}};}};
  async function call(account,params={},method='GET',body,origin='https://example.com',config={}){
   const request=new Request('https://example.com/api/team-invitations?'+new URLSearchParams(params),{method,headers:{Cookie:'__Host-bc_session='+tokens[account],Origin:origin,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
   return ({GET:onRequestGet,POST:onRequestPost,DELETE:onRequestDelete})[method]({request,env:{DB,CUSTOMER_AUTH_ENABLED:'true',...config}});
@@ -147,4 +148,25 @@ test('acceptance rechecks current capacity without double-counting its pending i
  assert.equal((await call('carol',{action:'accept',id:second},'POST',undefined,'https://example.com',config)).status,409);
  assert.equal(sql.prepare("SELECT count(*) AS n FROM memberships WHERE workspace_id='a'").get().n,2);
  assert.equal(sql.prepare('SELECT accepted_at FROM team_invitations WHERE id=?').get(second).accepted_at,null);
+});
+
+test('acceptance confirms the returned invitation despite D1 trigger-inclusive change metadata',async t=>{
+ const {call,invite,sql}=await fixture(t,{d1TriggerChanges:true});const id=await invite();
+ const response=await call('bob',{action:'accept',id},'POST');
+ assert.equal(response.status,200);assert.deepEqual(await response.json(),{accepted:true});
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id='a' AND account_id='bob' AND role='member'").get().n,1);
+ assert.equal((await call('bob',{action:'accept',id},'POST')).status,409);
+ assert.equal(sql.prepare("SELECT COUNT(*) AS n FROM memberships WHERE workspace_id='a' AND account_id='bob'").get().n,1);
+});
+
+test('client submits acceptance exactly once and distinguishes confirmed from uncertain acknowledgements',async()=>{
+ for(const item of [{response:{accepted:true},expected:'confirmed'},{response:{accepted:false},expected:'uncertain'},{response:{},expected:'uncertain'},{response:null,expected:'uncertain'},{error:true,expected:'uncertain'}]){
+  let requests=0;
+  const outcome=await acceptTeamInvitation('fictional-invitation',async(path,options)=>{
+   requests++;assert.equal(path,'team-invitations?action=accept&id=fictional-invitation');assert.deepEqual(options,{method:'POST'});
+   if(item.error)throw Error('Lost response');
+   return item.response;
+  });
+  assert.equal(outcome,item.expected);assert.equal(requests,1);
+ }
 });
