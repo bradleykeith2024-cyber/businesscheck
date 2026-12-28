@@ -57,7 +57,16 @@ jobs:
               {origin,path:'/api/refund-sandbox',status:503,json:{error:'Sandbox refunds unavailable.'}},
               {origin,path:'/api/fraud-sandbox',status:503,json:{error:'Sandbox administration unavailable.'}},
               {origin,path:'/api/reconciliation-sandbox',status:503,json:{error:'Reconciliation unavailable.'}},
-              {origin,path:'/api/staging-readiness',status:503,json:{error:'Diagnostics unavailable.'}}
+              {origin,path:'/api/staging-readiness',status:503,json:{error:'Diagnostics unavailable.'}},
+              // Explicit precommercial baseline. These probes contain neither a
+              // session nor a valid action/body/signature. Never add real IDs.
+              {origin,path:'/api/registration-status',status:200,json:{registrationOpen:false,customerAccess:false}},
+              {origin,path:'/api/checkout-live',method:'POST',body:{},status:503,json:{error:'Live checkout unavailable.'}},
+              {origin,path:'/api/billing-portal-live',method:'POST',body:{},status:503,json:{error:'Billing service unavailable.'}},
+              {origin,path:'/api/refund-live',status:503,json:{error:'Billing service unavailable.'}},
+              {origin,path:'/api/refund-admin-live',status:503,json:{error:'Billing service unavailable.'}},
+              {origin,path:'/api/refund-execute-live',method:'POST',body:{},status:503,json:{error:'Refund execution unavailable.'}},
+              {origin,path:'/api/stripe-webhook-live',method:'POST',body:{},status:503,json:{error:'Live webhook unavailable.'}}
             ];
           });
           function requireCondition(ok,message){if(!ok)throw new Error(message);}
@@ -164,7 +173,38 @@ jobs:
             await assert.rejects(inspect(hook,fake('{"error":"Sandbox webhook unavailable.","record":"unexpected"}',503)),/unexpected anonymous/);
           }
           assert.equal(checks.filter(c=>c.path==='/api/stripe-webhook-sandbox').length,4);
-          assert.equal(checks.length,60);
+          const commercialPaths=['/api/registration-status','/api/checkout-live','/api/billing-portal-live','/api/refund-live','/api/refund-admin-live','/api/refund-execute-live','/api/stripe-webhook-live'];
+          for(const path of commercialPaths){
+            const matching=checks.filter(c=>c.path===path);
+            assert.equal(matching.length,4);
+            for(const check of matching){
+              const hops=[];
+              await inspect(check,async(url,options)=>{
+                hops.push(url);
+                assert.equal(options.credentials,'omit');
+                assert.equal(options.redirect,'manual');
+                assert.equal(options.method,check.method||'GET');
+                if(check.method==='POST'){
+                  assert.equal(options.body,'{}');
+                  assert.deepEqual(options.headers,{'Content-Type':'application/json',Origin:new URL(url).origin});
+                }else{
+                  assert.equal(options.body,undefined);
+                  assert.equal(options.headers,undefined);
+                }
+                return check.origin===www&&url.startsWith(www)?redirect(custom+check.path):new Response(JSON.stringify(check.json),{status:check.status,headers:{'content-type':'application/json','cache-control':'no-store'}});
+              });
+              assert.deepEqual(hops,check.origin===www?[www+path,custom+path]:[check.origin+path]);
+              await assert.rejects(inspect(check,fake(JSON.stringify(check.json),check.status===200?503:401)),/unexpected HTTP status/);
+              await assert.rejects(inspect(check,fake(JSON.stringify({...check.json,records:[]}),check.status)),/unexpected anonymous/);
+              if(path==='/api/registration-status'){
+                await assert.rejects(inspect(check,fake('{"registrationOpen":true,"customerAccess":true}',200)),/unexpected anonymous/);
+                await assert.rejects(inspect(check,fake('{"registrationOpen":false,"customerAccess":true}',200)),/unexpected anonymous/);
+              }else if(check.method==='POST'){
+                await assert.rejects(inspect(check,fake('{"received":true}',200)),/unexpected HTTP status/);
+              }
+            }
+          }
+          assert.equal(checks.length,88);
           for(const path of ['/membership-preview','/membership-management-preview','/pilot-feedback'])assert.equal(checks.filter(check=>check.path===path&&check.status===200).length,4);
           console.log('PASS monitor failure-detection self-tests');
           if(process.env.BC_MONITOR_SELF_TEST_ONLY==='1')process.exit(0);
