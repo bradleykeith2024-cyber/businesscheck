@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {sessionHash} from '../server-preparation/sessions.js';
+import {onRequestGet} from '../functions/api/membership.js';
 import {onRequestPost} from '../functions/api/checkout-live.js';
 const origin='https://businesscheckai.com';
 const prices={business:{amountMinor:2900,providerPriceId:'price_b_fixture'},business_plus:{amountMinor:5900,providerPriceId:'price_bp_fixture'}};
@@ -19,10 +20,11 @@ async function fixture(t){
   const results=/\bRETURNING\b/i.test(query)?statement.all(...args):(statement.run(...args),[]);
   return {success:true,results,meta:{changes:sql.prepare('SELECT total_changes() AS n').get().n-before}};
  }
- const DB={prepare(query){const bind=(...args)=>({first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({success:true,results:sql.prepare(query).all(...args)}),run:async()=>run(query,args)});return {...bind(),bind};}};
+ const DB={prepare(query){const bind=(...args)=>({first:async()=>sql.prepare(query).get(...args)??null,all:async()=>({success:true,results:sql.prepare(query).all(...args)}),run:async()=>run(query,args)});return {...bind(),bind};},batch:async queries=>Promise.all(queries.map(q=>q.all()))};
  const env={DB,PUBLIC_CUSTOMER_ACCESS_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',WORKSPACE_PRIVACY_ENABLED:'true',OIDC_ISSUER:'https://accounts.google.com',OIDC_REDIRECT_URI:origin+'/api/auth-callback',OIDC_AUTHORIZATION_ENDPOINT:'https://accounts.google.com/o/oauth2/v2/auth',OIDC_CLIENT_ID:'fictional',OIDC_CLIENT_SECRET:'fictional',REGISTRATION_RATE_SECRET:'fictional-only-at-least-thirty-two-characters',LIVE_BILLING_PREFLIGHT_ENABLED:'true',STRIPE_LIVE_ACCOUNT_ID:'acct_fixture',STRIPE_LIVE_RESTRICTED_KEY:'rk_live_fictional_fixture_only',STRIPE_LIVE_WEBHOOK_SECRET:'whsec_fictional_fixture',LIVE_SUBSCRIPTION_POLICY:JSON.stringify({currency:'USD',interval:'month',prices}),LIVE_CHECKOUT_ENABLED:'true',LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_REFUND_RESERVE_VERIFIED:'true',LIVE_REFUND_EXECUTION_READY:'true',LIVE_REFUND_REQUESTS_ENABLED:'true',LIVE_TAX_MODE:'reviewed_no_collection',LIVE_PORTAL_ENABLED:'true',STRIPE_LIVE_PORTAL_CONFIGURATION:'bpc_fixture',CUSTOMER_TEAM_PLAN_REQUIRED:'true',CUSTOMER_TEAM_SEAT_LIMITS:'{"business":5,"business_plus":20}'};
  const call=({account='a',host=origin,requestOrigin=origin,input=body,raw,override={}}={})=>onRequestPost({env:{...env,...override},request:new Request(host+'/api/checkout-live',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{})},body:raw??JSON.stringify(input)})});
- return {sql,DB,call,now,env};
+ const membership=({account='a',workspace='w1',host=origin,override={}}={})=>onRequestGet({env:{...env,...override},request:new Request(host+'/api/membership?'+new URLSearchParams({workspace}),{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}})});
+ return {sql,DB,call,now,env,membership};
 }
 function mockStripe(t,{beforePost,afterGet,brokenPrice=false,uncertain=false}={}){
  const calls=[];
@@ -115,4 +117,16 @@ test('repeated new preflight failures are rate limited without another provider 
  const count=calls.length;
  assert.equal((await call()).status,429);
  assert.equal(calls.length,count);assert.ok(calls.every(c=>c.method==='GET'));assert.equal(attempts(sql).length,5);assert.ok(attempts(sql).every(x=>x.state==='failed'));assert.equal(payments(sql),0);
+});
+
+test('membership offers only locally eligible plans without provider calls or IDs, and hides unresolved checkout',async t=>{
+ const {sql,now,membership}=await fixture(t);const calls=mockStripe(t);
+ const read=async args=>{const r=await membership(args);assert.equal(r.status,200);return r.json();};
+ let d=await read();assert.equal(d.checkoutAvailable,true);assert.deepEqual(d.checkoutPlans,[{plan:'business',amountMinor:2900,currency:'USD',interval:'month',seats:5},{plan:'business_plus',amountMinor:5900,currency:'USD',interval:'month',seats:20}]);assert.ok(!JSON.stringify(d).includes('price_b_fixture'));
+ for(const args of [{override:{LIVE_REFUND_EXECUTION_READY:'false'}},{host:'https://businesscheck-staging.pages.dev'}]){d=await read(args);assert.equal(d.checkoutAvailable,false);assert.deepEqual(d.checkoutPlans,[]);}
+ assert.equal((await membership({account:'b'})).status,404);
+ for(let i=0;i<4;i++)sql.prepare("INSERT INTO team_invitations(id,workspace_id,email,invited_by,created_at,expires_at) VALUES(?,'w1',?,'a',?,?)").run('inv'+i,'f'+i+'@example.test',now-10,now+60);
+ d=await read();assert.deepEqual(d.checkoutPlans.map(p=>p.plan),['business_plus']);
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES('pending','w1','a','business_plus','price_bp_fixture',5900,?,?)").run(now,now);
+ d=await read();assert.equal(d.checkoutAvailable,false);assert.deepEqual(d.checkoutPlans,[]);assert.equal(calls.length,0);
 });

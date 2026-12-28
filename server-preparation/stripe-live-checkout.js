@@ -5,8 +5,8 @@ const validId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const liveSession=v=>typeof v==='string'&&/^cs_live_[A-Za-z0-9_]{1,192}$/.test(v);
 const liveAPI='https://api.stripe.com/v1/checkout/sessions';
 
-// This adapter is not exposed by any HTTP route. Deploying it does not enable
-// checkout. A future caller must authenticate the workspace owner, reserve the
+// Deploying this adapter does not enable checkout. The guarded caller must
+// authenticate the workspace owner, reserve the
 // checkout durably and record the result or its uncertainty exactly once.
 export function verifiedLiveCheckoutUrl(value,id){
  if(typeof value!=='string'||!liveSession(id))throw Error('Unexpected live checkout URL');
