@@ -1,3 +1,4 @@
+import {validCustomerPayload} from '../../server-preparation/customer-validation.js';
 import {bookingSyncState,syncBookingBatch} from '../../server-preparation/booking-crm-sync.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {readDocument,updateDocument} from '../../server-preparation/workspace-access.js';
@@ -17,10 +18,11 @@ async function context(request,env){
 }
 async function load(c){
  const doc=await readDocument(c.db,c.account,c.workspace,'customers'),payload=doc?JSON.parse(doc.payload):{records:[]};
- if(!payload||!Array.isArray(payload.records))throw Error('Invalid customer document');
+ if(!validCustomerPayload(payload))throw Error('Invalid customer document');
  return {payload,revision:doc?.revision??0};
 }
 async function save(c,doc,payload){
+ if(!validCustomerPayload(payload))throw Error('Invalid customer document');
  if(new TextEncoder().encode(JSON.stringify(payload)).length>1000000)throw Error('Customer document capacity reached');
  if(doc.revision)return updateDocument(c.db,c.account,c.workspace,'customers',payload,doc.revision);
  const result=await c.db.prepare("INSERT INTO workspace_documents(workspace_id,document_key,payload) SELECT ?,'customers',? WHERE "+guard+" ON CONFLICT(workspace_id,document_key) DO NOTHING").bind(c.workspace,JSON.stringify(payload),c.workspace,c.account).run();

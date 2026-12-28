@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 // Explicit public allowlist. Add new browser files here deliberately.
-// The three shared validation modules below contain pure business validation, not server APIs.
+// The shared validation modules below contain pure business validation, not server APIs.
 export const publicFiles=Object.freeze([
  "account.html",
  "assistant.png",
@@ -99,6 +99,7 @@ export const publicFiles=Object.freeze([
  "welcome.html",
  "server-preparation/estimate-validation.js",
  "server-preparation/financial-validation.js",
+ "server-preparation/customer-validation.js",
  "server-preparation/contract-validation.js"
 ]);
 export const validRevision=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
