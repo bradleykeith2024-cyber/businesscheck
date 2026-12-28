@@ -228,7 +228,7 @@ try{
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
    const page=await context.newPage(),label=viewport.width+'x'+viewport.height;
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
+   await page.getByRole('heading',{name:'Run your service business with less paperwork.'}).waitFor();
    await fit(page,'Keyboard welcome '+label);
    await keyboardReach(page,page.getByRole('link',{name:'Customer sign-in',exact:true}),'Welcome sign-in '+label);
    await page.keyboard.press('Enter');
@@ -350,7 +350,7 @@ try{
    await page.unroute('**/api/chat');
    console.log('PASS: disabled preview AI '+label+' — honest availability, no password prompt, no chat request, draft preserved.');
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
+   await page.getByRole('heading',{name:'Run your service business with less paperwork.'}).waitFor();
    assert.ok(await page.getByText(/Start with a free account when registration is available/).isVisible());
    await page.locator('#demo-hours').fill('4');
    await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='$15.00');
