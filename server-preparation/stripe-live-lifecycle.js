@@ -57,7 +57,7 @@ export async function readLiveNotice({db,event,get,now}){
  // only workflow that can grant access.
  if(event.type==='customer.subscription.created')return {ignored:true,reason:'creation_not_payment'};
  if(!billing&&event.type==='customer.subscription.deleted'&&sub.status==='canceled'){
-  const completed=await db.prepare("SELECT c.event_id FROM satisfaction_refund_completions c JOIN initial_subscription_activations i ON i.payment_id=c.payment_id JOIN checkout_attempts a ON a.id=i.attempt_id WHERE i.subscription_id=? AND i.customer_id=? AND a.provider_session_id LIKE 'cs_live_%'").bind(sid,sub.customer).first();
+  const completed=await db.prepare("SELECT c.event_id FROM satisfaction_refund_completions c JOIN initial_subscription_activations i ON i.payment_id=c.payment_id JOIN checkout_attempts a ON a.id=i.attempt_id WHERE i.subscription_id=? AND i.customer_id=? AND substr(a.provider_session_id,1,8)='cs_live_'").bind(sid,sub.customer).first();
   if(completed)return {ignored:true,reason:'refund_cancellation_already_recorded'};
  }
  if(!billing||!local(billing.workspace_id)||!valid(billing.provider_session_id,'cs_live_')||billing.provider_customer_id!==sub.customer||billing.provider_subscription_id!==sid||!Number.isSafeInteger(billing.period_end))return null;
