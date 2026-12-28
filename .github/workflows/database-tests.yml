@@ -60,6 +60,11 @@ jobs:
           D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
           CLOUDFLARE_SEND_METRICS: 'false'
         run: node tests/d1-incremental-032.mjs
+      - name: Test populated 032 to 034 live refund upgrade in disposable local D1
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-incremental-034.mjs
   oidc-signatures:
     runs-on: ubuntu-latest
     timeout-minutes: 5

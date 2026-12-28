@@ -1,0 +1,76 @@
+// Real disposable D1 upgrade from an already populated 032 database to 034.
+// No cloud bindings, credentials, network provider traffic or remote migration.
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {createRequire} from 'node:module';
+import {copyFileSync,mkdirSync,mkdtempSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {isAbsolute,join} from 'node:path';
+import {fileURLToPath} from 'node:url';
+const source=fileURLToPath(new URL('../database/',import.meta.url));
+const install=process.env.D1_TOOL_ROOT;
+assert.ok(install&&isAbsolute(install));
+const {getPlatformProxy}=createRequire(join(install,'node_modules','wrangler','package.json'))('wrangler');
+const wrangler=join(install,'node_modules','.bin','wrangler');
+const dir=mkdtempSync(join(tmpdir(),'bc-local-refund-upgrade-'));
+const config=join(dir,'wrangler.json'),state=join(dir,'state');
+const env=Object.fromEntries(Object.entries(process.env).filter(([name])=>!/^(CF_|CLOUDFLARE_)/i.test(name)));
+Object.assign(env,{CI:'true',CLOUDFLARE_SEND_METRICS:'false'});
+const allFiles=readdirSync(source).filter(f=>/^\d+_.*\.sql$/.test(f)).sort();
+const baseline=allFiles.filter(f=>Number(f.slice(0,3))<=32);
+const added=allFiles.filter(f=>Number(f.slice(0,3))>=33&&Number(f.slice(0,3))<=34);
+assert.equal(baseline.length,32);assert.deepEqual(added,['033_live_payment_risk_reserve.sql','034_live_refund_execution.sql']);
+const now=1800000000;
+let platform;
+async function close(){if(platform){await platform.dispose();platform=undefined;}}
+async function connect(){platform=await getPlatformProxy({configPath:config,persist:{path:join(state,'v3')},remoteBindings:false});}
+function migrate(){
+ execFileSync(wrangler,['d1','migrations','apply','DB','--local','--config',config,'--persist-to',state],{cwd:dir,env,encoding:'utf8',stdio:['ignore','pipe','inherit'],timeout:180000});
+}
+async function rows(query,...params){const prepared=platform.env.DB.prepare(query),r=await (params.length?prepared.bind(...params):prepared).all();assert.ok(r.success,query);return r.results;}
+async function write(query,...params){const prepared=platform.env.DB.prepare(query),r=await (params.length?prepared.bind(...params):prepared).run();assert.ok(r.success,query);return r;}
+async function snapshot(){
+ const result={};
+ for(const [table,key] of [['accounts','id'],['workspaces','id'],['memberships','workspace_id,account_id'],['checkout_attempts','id'],['initial_subscription_activations','attempt_id'],['billing_accounts','workspace_id'],['payment_ledger','provider_payment_id'],['refund_reviews','id'],['customer_refund_requests','review_id'],['satisfaction_refund_approvals','review_id'],['admin_audit','id'],['billing_events','provider_event_id']]){
+  result[table]=await rows('SELECT * FROM '+table+' ORDER BY '+key);
+ }
+ return result;
+}
+try{
+ mkdirSync(join(dir,'database'));
+ for(const f of baseline)copyFileSync(join(source,f),join(dir,'database',f));
+ writeFileSync(config,JSON.stringify({name:'bc-disposable-refund-upgrade',compatibility_date:'2025-11-01',d1_databases:[{binding:'DB',database_name:'fictional-refund-upgrade-only',database_id:'00000000-0000-4000-8000-000000000034',migrations_dir:'database'}]}));
+ migrate();await connect();
+ await write("INSERT INTO accounts(id,email) VALUES('owner','owner@example.test'),('reviewer','reviewer@example.test'),('other','other@example.test')");
+ await write("INSERT INTO workspaces(id,name) VALUES('w1','Fictional Business'),('w2','Other Fictional Business')");
+ await write("INSERT INTO memberships VALUES('w1','owner','owner'),('w2','other','owner')");
+ await write("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('attempt1','w1','owner','business','price_fixture',2900,'open','cs_live_fixture',?,?)",now-1000,now-1000);
+ await write("INSERT INTO initial_subscription_activations VALUES('attempt1','evt_paid','pi_fixture','cus_fixture','sub_fixture',?,?,?)",now-900,now+2591000,now-900);
+ await write("INSERT INTO customer_refund_requests VALUES('review1','w1','owner','pi_fixture','satisfaction',?)",now-500);
+ await write("INSERT INTO satisfaction_refund_approvals VALUES('review1','reviewer',?,?)",now-500,now-400);
+ const before=await snapshot();
+ assert.equal((await rows('SELECT name FROM d1_migrations ORDER BY id')).length,32);
+ await close();for(const f of added)copyFileSync(join(source,f),join(dir,'database',f));
+ migrate();await connect();
+ assert.deepEqual((await rows('SELECT name FROM d1_migrations ORDER BY id')).map(r=>r.name),[...baseline,...added]);
+ assert.deepEqual(await snapshot(),before);
+ assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
+ for(const table of ['live_payment_risk_observations','live_payment_settlement_observations','live_refund_execution_attempts'])assert.deepEqual(await rows('SELECT * FROM '+table),[]);
+ const reserve="INSERT INTO live_refund_execution_attempts(review_id,payment_id,charge_id,amount_minor,executed_by,reserved_at,updated_at) VALUES('review1','pi_fixture','ch_fixture',?,?,?,?)";
+ await assert.rejects(write(reserve,2900,'owner',now,now));
+ await assert.rejects(write(reserve,1,'reviewer',now,now));
+ await write(reserve,2900,'reviewer',now,now);
+ assert.equal((await rows("SELECT state FROM live_refund_execution_attempts WHERE review_id='review1'"))[0].state,'reserved');
+ await assert.rejects(write(reserve,2900,'reviewer',now,now));
+ await assert.rejects(write("DELETE FROM live_refund_execution_attempts"));
+ await write("UPDATE live_refund_execution_attempts SET state='uncertain',updated_at=? WHERE review_id='review1'",now+1);
+ await assert.rejects(write("UPDATE live_refund_execution_attempts SET state='reserved'"));
+ assert.equal((await rows("SELECT status FROM refund_reviews WHERE id='review1'"))[0].status,'approved');
+ assert.equal((await rows("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_fixture'"))[0].refunded_minor,0);
+ assert.equal((await rows("SELECT COUNT(*) AS n FROM admin_audit WHERE action='reserve_live_refund'"))[0].n,1);
+ const after=await snapshot(),reserveAfter=await rows('SELECT * FROM live_refund_execution_attempts');
+ await close();migrate();await connect();assert.deepEqual(await snapshot(),after);
+ assert.deepEqual(await rows('SELECT * FROM live_refund_execution_attempts'),reserveAfter);
+ assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
+ console.log('PASS: local D1 032 to 034 preserves populated billing/identity/refund data, rejects unsafe reservations, and preserves an uncertain reservation on repeat apply.');
+}finally{await close();rmSync(dir,{recursive:true,force:true});}
