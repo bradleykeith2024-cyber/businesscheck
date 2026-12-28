@@ -1,0 +1,35 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const html=readFileSync(new URL('../membership-management-preview.html',import.meta.url),'utf8');
+function el(){return {textContent:'',value:'',hidden:false,disabled:false,children:[],replaceChildren(){this.value='';this.children=[];this.textContent=''},append(v){this.children.push(v);if(v.value&&!this.value)this.value=v.value},addEventListener(event,cb){this[event]=cb}};}
+const elements=Object.fromEntries([...html.matchAll(/\bid="([^"]+)"/g)].map(m=>[m[1],el()]));
+globalThis.document={getElementById:id=>{assert.ok(elements[id],id+' exists');return elements[id]},createElement:el};
+let destination=null;
+globalThis.location={origin:'https://businesscheckai.com',assign(url){destination=url}};
+let ready=false,requested=false,portalURL='https://billing.stripe.com.evil.example/p/session/abc';
+const posted=[];
+const membership={plan:'business',billingStatus:'active',paidThrough:1798761600,teamSeats:1,teamCapacity:{pending:0,limit:5,remaining:4,state:'limited'},period:'2026-12',usageResetAt:1798761600,aiServiceEnabled:false,usage:{ai:0,search:0},allowances:null,remaining:null};
+globalThis.fetch=async(url,opts)=>{
+ if(url.pathname.endsWith('/workspaces'))return Response.json({workspaces:[{id:'w',name:'Fictional Business',role:'owner'}]});
+ if(url.pathname.endsWith('/membership'))return Response.json({...membership,portalAvailable:ready,refundAvailable:ready});
+ if(url.pathname.endsWith('/billing-portal-live')){posted.push(JSON.parse(opts.body));return Response.json({url:portalURL});}
+ if(url.pathname.endsWith('/refund-live')){
+  if(opts.method==='POST'){posted.push(JSON.parse(opts.body));requested=true;return Response.json({reviewId:'review_fixture',status:'pending',refundSent:false});}
+  return Response.json({purchases:[{purchaseId:'purchase_fixture',amountMinor:2900,paidAt:1798000000,eligible:!requested,reviewId:requested?'review_fixture':null,reviewStatus:requested?'pending':null}]});
+ }
+ throw Error('Unexpected request');
+};
+await import('../membership-management.js');
+for(let n=0;n<20&&elements.status.textContent!=='Membership information updated.';n++)await new Promise(resolve=>setImmediate(resolve));
+assert.equal(elements['manage-billing'].disabled,true);
+assert.equal(elements['refund-panel'].hidden,true);
+await elements['manage-billing'].click();assert.equal(posted.length,0);
+ready=true;await elements.refresh.click();assert.equal(elements['manage-billing'].disabled,false);assert.equal(elements['refund-panel'].hidden,false);
+await elements['manage-billing'].click();assert.equal(destination,null);assert.match(elements['billing-feedback'].textContent,/unavailable/i);
+portalURL='https://billing.stripe.com/p/session/fictional';await elements['manage-billing'].click();assert.equal(destination,portalURL);
+assert.deepEqual(posted[0],{workspace:'w'});assert.deepEqual(posted[1],{workspace:'w'});
+const button=elements['refund-purchases'].children[0].children.find(x=>x.textContent==='Request full refund');assert.ok(button);
+await button.click();assert.deepEqual(posted[2],{action:'request',workspace:'w',purchaseId:'purchase_fixture'});
+assert.match(elements['refund-feedback'].textContent,/request has been received/i);
+assert.ok(elements['refund-purchases'].children[0].children.some(x=>x.textContent==='Request received'));
+console.log('Live membership controls remain disabled by default, reject foreign portal URL, and submit refund without explanation.');

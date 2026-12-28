@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {onRequestGet as refundGet,onRequestPost as refundPost} from '../functions/api/refund-live.js';
+import {onRequestGet as membershipGet} from '../functions/api/membership.js';
 import {onRequestPost as portalPost} from '../functions/api/billing-portal-live.js';
 import {verifiedLivePortalUrl} from '../server-preparation/stripe-live-portal.js';
 const origin='https://businesscheckai.com';
@@ -63,4 +64,27 @@ test('portal never writes for nonowners, sandbox purchases or unsafe config',asy
 test('portal only accepts exact provider URL shapes',()=>{
  for(const url of ['https://billing.stripe.com.evil.example/p/session/abc','https://user@billing.stripe.com/p/session/abc','https://billing.stripe.com/p/session/abc#other','https://billing.stripe.com/p/session?secret=abc&extra=1'])assert.throws(()=>verifiedLivePortalUrl(url));
  assert.equal(verifiedLivePortalUrl('https://billing.stripe.com/p/session?secret=abc'),'https://billing.stripe.com/p/session?secret=abc');
+});
+
+test('membership refund controls survive a portal ownership query failure without provider calls',async t=>{
+ const {env}=await fixture(t);
+ const original=env.DB;
+ let ownershipFailures=0,providerCalls=0;
+ t.mock.method(globalThis,'fetch',async()=>{providerCalls++;throw Error('No network expected');});
+ const DB={prepare(query){
+  if(query.includes('SELECT b.provider_customer_id FROM billing_accounts')){
+   ownershipFailures++;throw Error('Fictional portal lookup failure');
+  }
+  return original.prepare(query);
+ },batch:async queries=>Promise.all(queries.map(q=>q.all()))};
+ const request=new Request(origin+'/api/membership?workspace=w1',{headers:{Cookie:'__Host-bc_session='+'a'.repeat(64)}});
+ const r=await membershipGet({request,env:{...env,DB}});
+ assert.equal(r.status,200);
+ const d=await r.json();
+ assert.equal(ownershipFailures,1);
+ assert.equal(d.portalAvailable,false);
+ assert.equal(d.refundAvailable,true);
+ assert.equal(providerCalls,0);
+ const disabled=await membershipGet({request,env:{...env,DB,LIVE_REFUND_REQUESTS_ENABLED:'false'}});
+ assert.equal((await disabled.json()).refundAvailable,false);
 });

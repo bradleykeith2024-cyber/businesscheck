@@ -4,7 +4,7 @@ const select=byId('workspace'),refresh=byId('refresh'),details=byId('details'),s
 const planNames={free:'Free',professional:'Professional',business:'Business',business_plus:'Business Pro',enterprise:'Enterprise'};
 const statusNames={active:'Active',free:'Free',cancelled:'Cancelled',past_due:'Payment past due',review_required:'Review required'};
 const count=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString():null;
-let generation=0;
+let generation=0,billingBusy=false,portalAvailable=false;
 function usage(name,used,limit,remaining){
  const u=count(used),l=count(limit),bar=byId(name+'-progress');
  byId(name+'-usage').textContent=u===null?'Unavailable':l===null?u+' used · allowance unavailable':u+' of '+l+' used'+(count(remaining)===null?'':' · '+count(remaining)+' remaining');
@@ -28,6 +28,10 @@ function render(data){
  usage('search',data.usage?.search,data.allowances?.search,data.remaining?.search);
  const date=Number.isSafeInteger(data.usageResetAt)&&data.usageResetAt>0?new Date(data.usageResetAt*1000):null;
  byId('usage-reset').textContent=date&&!Number.isNaN(date.valueOf())?'Next usage period: '+date.toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric',timeZone:'UTC'})+' (UTC)':'Usage reset date unavailable.';
+ portalAvailable=data.portalAvailable===true;
+ byId('manage-billing').disabled=!portalAvailable||billingBusy;
+ byId('billing-note').textContent=portalAvailable?'Manage payment methods, view invoices, or cancel your subscription in Stripe’s secure portal.':'Subscription management is not currently available for this business.';
+ byId('refund-panel').hidden=data.refundAvailable!==true;
  byId('ai-status').textContent=data.aiServiceEnabled===false?'Customer AI is currently disabled.':data.aiServiceEnabled===true?'AI is enabled by configuration; other limits and service availability still apply.':'AI service status unavailable.';
 }
 function errorMessage(error){
@@ -37,11 +41,12 @@ function errorMessage(error){
 }
 async function load(){
  const current=++generation,workspace=select.value;
- details.hidden=true;status.textContent='Loading membership…';refresh.disabled=true;
+ details.hidden=true;status.textContent='Loading membership…';refresh.disabled=true;byId('billing-feedback').textContent='';byId('refund-feedback').textContent='';byId('refund-purchases').replaceChildren();portalAvailable=false;
  try{
   const data=await customerRequest('membership?'+new URLSearchParams({workspace}));
   if(current!==generation)return;
   render(data);details.hidden=false;status.textContent='Membership information updated.';
+  if(data.refundAvailable===true)await loadRefunds(workspace,current);
  }catch(error){if(current===generation)status.textContent=errorMessage(error);}
  finally{if(current===generation)refresh.disabled=false;}
 }
@@ -55,4 +60,46 @@ async function start(){
   select.disabled=false;await load();
  }catch(error){status.textContent=errorMessage(error);}
 }
-select.addEventListener('change',load);refresh.addEventListener('click',load);start();
+function portalUrl(value){
+ if(typeof value!=='string')throw Error('Invalid billing destination');
+ const u=new URL(value),legacy=/^\/p\/session\/[A-Za-z0-9_-]{1,512}$/.test(u.pathname)&&!u.search,current=u.pathname==='/p/session'&&/^\?secret=[A-Za-z0-9_-]{1,512}$/.test(u.search);
+ if(u.origin!=='https://billing.stripe.com'||u.username||u.password||u.hash||!(legacy||current))throw Error('Invalid billing destination');
+ return u.href;
+}
+async function openPortal(){
+ if(!portalAvailable||billingBusy||details.hidden)return;
+ const current=generation,workspace=select.value;
+ billingBusy=true;byId('manage-billing').disabled=true;byId('billing-feedback').textContent='Opening secure billing portal…';
+ try{
+  const data=await customerRequest('billing-portal-live',{method:'POST',body:{workspace}});
+  if(current!==generation||workspace!==select.value)return;
+  location.assign(portalUrl(data.url));
+ }catch{if(current===generation)byId('billing-feedback').textContent='Billing portal unavailable. Please try again or contact support.';}
+ finally{billingBusy=false;byId('manage-billing').disabled=!portalAvailable||details.hidden;}
+}
+const refundStatuses={pending:'Request received',approved:'Approved; awaiting refund confirmation',completed:'Refund completed',denied:'Contact support for individual review'};
+async function loadRefunds(workspace,current){
+ try{
+  const data=await customerRequest('refund-live?'+new URLSearchParams({workspace}));
+  if(current!==generation||workspace!==select.value)return;
+  const list=byId('refund-purchases');list.replaceChildren();
+  const purchases=Array.isArray(data.purchases)?data.purchases:[];
+  if(!purchases.length){list.textContent='No paid subscription purchases yet.';return;}
+  for(const p of purchases){
+   if(typeof p.purchaseId!=='string'||!Number.isSafeInteger(p.amountMinor)||p.amountMinor<=0||!Number.isSafeInteger(p.paidAt))continue;
+   const row=document.createElement('div'),label=document.createElement('p');
+   label.textContent=new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(p.amountMinor/100)+' · '+new Date(p.paidAt*1000).toLocaleDateString();
+   row.append(label);
+   if(p.reviewId){const note=document.createElement('p');note.textContent=Object.hasOwn(refundStatuses,p.reviewStatus)?refundStatuses[p.reviewStatus]:'Refund request under review';row.append(note);}
+   else if(p.eligible===true){const button=document.createElement('button');button.type='button';button.textContent='Request full refund';button.addEventListener('click',async()=>{
+    if(button.disabled||current!==generation||workspace!==select.value)return;
+    button.disabled=true;byId('refund-feedback').textContent='Submitting refund request…';
+    try{const result=await customerRequest('refund-live',{method:'POST',body:{action:'request',workspace,purchaseId:p.purchaseId}});if(current!==generation)return;if(result.status!=='pending'||result.refundSent!==false)throw Error('Unexpected refund response');byId('refund-feedback').textContent='Your request has been received. Refunds are confirmed when processing is complete.';await loadRefunds(workspace,current);}
+    catch{if(current===generation){byId('refund-feedback').textContent='Unable to confirm your request. Refresh before trying again or contact support.';await loadRefunds(workspace,current);}}
+   });row.append(button);}
+   else{const note=document.createElement('p');note.textContent='Contact support for individual review.';row.append(note);}
+   list.append(row);
+  }
+ }catch{if(current===generation)byId('refund-feedback').textContent='Refund information unavailable. Contact support if you need assistance.';}
+}
+select.addEventListener('change',load);refresh.addEventListener('click',load);byId('manage-billing').addEventListener('click',openPortal);start();
