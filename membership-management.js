@@ -1,7 +1,7 @@
 import {customerWorkspaces,customerRequest} from './customer-api.js';
 const byId=id=>document.getElementById(id);
 const select=byId('workspace'),refresh=byId('refresh'),details=byId('details'),status=byId('status');
-const planNames={free:'Free',professional:'Professional',business:'Business',business_plus:'Business Plus',enterprise:'Enterprise'};
+const planNames={free:'Free',professional:'Professional',business:'Business',business_plus:'Business Pro',enterprise:'Enterprise'};
 const statusNames={active:'Active',free:'Free',cancelled:'Cancelled',past_due:'Payment past due',review_required:'Review required'};
 const count=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString():null;
 let generation=0;

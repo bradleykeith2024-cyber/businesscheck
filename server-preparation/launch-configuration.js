@@ -7,8 +7,8 @@ import {checkoutPlans} from './checkout-gate.js';
 const standard=Object.freeze({
  free:Object.freeze({price:0,seats:1,ai:20,search:3}),
  professional:Object.freeze({price:1500,seats:1,ai:200,search:30}),
- business:Object.freeze({price:3900,seats:5,ai:500,search:100}),
- business_plus:Object.freeze({price:7900,seats:20,ai:1000,search:200})
+ business:Object.freeze({price:2900,seats:5,ai:500,search:100}),
+ business_plus:Object.freeze({price:5900,seats:20,ai:1000,search:200})
 });
 
 // This is a diagnostic of local configuration against the owner-approved

@@ -8,20 +8,22 @@
     },
     "professional": {
       "priceMinor": 1500,
-      "maxUsers": 1
+      "maxUsers": 1,
+      "legacyOnly": true
     },
     "business": {
-      "priceMinor": 3900,
+      "priceMinor": 2900,
       "maxUsers": 5
     },
     "business_plus": {
-      "priceMinor": 7900,
+      "priceMinor": 5900,
       "maxUsers": 20
     },
     "enterprise": {
       "priceMinor": null,
       "maxUsers": null,
-      "customQuote": true
+      "customQuote": true,
+      "legacyOnly": true
     }
   },
   "usageLimits": {
