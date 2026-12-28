@@ -39,6 +39,41 @@ async function keyboardReach(page,target,label){
 }
 try{
  browser=await chromium.launch({headless:true});
+ // The operational refund UI uses only same-origin fictional fixtures.
+ for(const width of [320,844]){
+  const context=await browser.newContext({viewport:{width,height:width===320?800:390},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+  try{
+   let denied=true,posts=0,review={reviewId:'fictional_review',workspaceId:'fictional_business',category:'satisfaction',status:'approved',amountMinor:2900,currency:'USD',requestedAt:1800000000,ownRequest:false,canApprove:false,executionAvailable:true,executionState:'local_candidate',providerReferences:{paymentId:'pi_'+('a'.repeat(100)),subscriptionId:'sub_'+('b'.repeat(100))}};
+   await context.route('**/*',async route=>{
+    const request=route.request(),url=new URL(request.url()),method=request.method();
+    if(url.origin!==origin)return route.abort();
+    if(!url.pathname.startsWith('/api/'))return route.continue();
+    let status=403,body={error:'Denied fictional fixture'};
+    if(url.pathname==='/api/refund-admin-live'&&method==='GET'&&!denied){
+     status=200;body=url.searchParams.has('reviewId')?{review}:{reviews:[{reviewId:review.reviewId,workspaceId:review.workspaceId,category:review.category,status:review.status,amountMinor:review.amountMinor,currency:review.currency,requestedAt:review.requestedAt}]};
+    }else if(url.pathname==='/api/refund-execute-live'&&method==='POST'&&!denied){
+     posts++;assert.deepEqual(request.postDataJSON(),{reviewId:'fictional_review',confirmation:'SEND FULL REFUND'});
+     review={...review,executionAvailable:false,executionState:'submitted'};status=200;body={submitted:true,refundConfirmed:false};
+    }else if(!['GET','HEAD'].includes(method))throw Error('Unexpected refund fixture write');
+    await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+   });
+   const page=await context.newPage();
+   await page.goto(origin+'/refund-admin-live.html');await page.getByText('Administrator access denied.',{exact:true}).waitFor();
+   assert.equal(await page.locator('#detail').isVisible(),false);assert.equal(posts,0);
+   denied=false;await page.reload();await page.locator('#execution').waitFor();
+   assert.equal(await page.locator('#execute').isEnabled(),false);
+   await fit(page,'Refund admin at '+width);
+   await page.locator('#cancel-confirm').check();assert.equal(await page.locator('#execute').isEnabled(),false);
+   await page.locator('#execution-confirm').fill('SEND FULL REFUND');
+   assert.equal(await page.locator('#execute').isEnabled(),true);
+   await page.locator('#execute').click();
+   await page.getByText('Submission recorded. Await signed provider confirmation.',{exact:true}).waitFor();
+   await page.getByText('A submission is recorded. Wait for signed confirmation; do not retry.',{exact:true}).waitFor();
+   assert.equal(await page.locator('#execution').isVisible(),false);assert.equal(posts,1);
+   await fit(page,'Refund admin submitted '+width);
+   console.log('PASS: refund admin '+width+'px, access denial, explicit confirmation, one fictional submission and no completion claim.');
+  }finally{await context.close();}
+ }
  // Logout must work while the owner workspace is still loading, not only after it mounts.
  {
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});

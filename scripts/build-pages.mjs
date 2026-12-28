@@ -82,6 +82,8 @@ export const publicFiles=Object.freeze([
  "quote-builder.js",
  "reconciliation-sandbox.html",
  "reconciliation-sandbox.js",
+ "refund-admin-live.html",
+ "refund-admin-live.js",
  "refund-sandbox.html",
  "refund-sandbox.js",
  "settings.webp.png",

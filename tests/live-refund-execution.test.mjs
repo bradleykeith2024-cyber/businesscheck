@@ -5,6 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {onRequestPost} from '../functions/api/refund-execute-live.js';
+import {onRequestGet as adminGet} from '../functions/api/refund-admin-live.js';
 import {reconcileLiveRiskEvent} from '../server-preparation/stripe-live-risk.js';
 import {createHmac} from 'node:crypto';
 const origin='https://businesscheckai.com';
@@ -95,4 +96,35 @@ test('lost response blocks duplicate refund even after idempotency cache expiry 
  assert.throws(()=>f.sql.exec('DELETE FROM live_refund_execution_attempts'));
  assert.throws(()=>f.sql.exec("UPDATE live_refund_execution_attempts SET state='reserved'"));
  assert.equal(f.sql.prepare("SELECT status FROM refund_reviews").get().status,'approved');
+});
+
+test('administrator console list and detail remain local, strict allowlist and no provider identifiers in queue',async t=>{
+ const f=await fixture(t),s=stripe(t,f);
+ const get=({account='b',query='',host=origin,override={}}={})=>adminGet({env:{...f.env,...override},request:new Request(host+'/api/refund-admin-live'+query,{headers:account?{Cookie:'__Host-bc_session='+account.repeat(64)}:{}})});
+ assert.equal((await get({account:null})).status,401);
+ assert.equal((await get({account:'c'})).status,403);
+ assert.equal((await get({host:'https://businesscheck-staging.pages.dev'})).status,503);
+ assert.equal((await get({override:{LIVE_REFUND_REQUESTS_ENABLED:'false'}})).status,503);
+ assert.equal((await get({query:'?reviewId=review&reviewId=other'})).status,400);
+ assert.equal((await get({query:'?unknown=1'})).status,400);
+ assert.equal((await get({query:'?reviewId=missing'})).status,404);
+ const list=await (await get()).json();assert.equal(list.reviews.length,1);
+ assert.deepEqual(list.reviews[0],{reviewId:'review',workspaceId:'w1',category:'satisfaction',status:'approved',amountMinor:2900,currency:'USD',requestedAt:f.now-500});
+ assert.ok(!JSON.stringify(list).includes('pi_fixture'));
+ const self=(await (await get({account:'a',query:'?reviewId=review'})).json()).review;
+ assert.equal(self.ownRequest,true);assert.equal(self.canApprove,false);assert.equal(self.executionAvailable,false);assert.equal(self.providerReferences,null);
+ const closed=(await (await get({query:'?reviewId=review',override:{LIVE_REFUND_EXECUTION_ENABLED:'false'}})).json()).review;
+ assert.equal(closed.executionState,'disabled');assert.equal(closed.executionAvailable,false);assert.equal(closed.providerReferences,null);
+ const open=(await (await get({query:'?reviewId=review'})).json()).review;
+ assert.equal(open.executionState,'local_candidate');assert.equal(open.executionAvailable,true);assert.deepEqual(open.providerReferences,{paymentId:'pi_fixture',subscriptionId:'sub_fixture'});
+ assert.equal(s.calls.length,0);
+ // A missing execution ledger must not allow actions or leak provider refs.
+ const broken={prepare(sql){if(sql.includes('FROM live_refund_execution_attempts'))throw Error('Missing fictional schema');return f.DB.prepare(sql);}};
+ const missing=(await (await get({query:'?reviewId=review',override:{DB:broken}})).json()).review;
+ assert.equal(missing.executionAvailable,false);assert.equal(missing.executionState,'unavailable');assert.equal(missing.providerReferences,null);
+ assert.equal((await f.call()).status,200);
+ const prior=(await (await get({query:'?reviewId=review'})).json()).review;
+ assert.equal(prior.executionState,'submitted');assert.equal(prior.executionAvailable,false);
+ assert.deepEqual(prior.providerReferences,{paymentId:'pi_fixture',chargeId:'ch_fixture',refundId:'re_fixture'});
+ assert.equal(s.calls.filter(x=>x==='POST').length,1);
 });
