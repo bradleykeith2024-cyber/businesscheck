@@ -1,5 +1,6 @@
 import {validGrowthState} from '../../growth-engine.js';
 import {validWebsiteDraft} from '../../website-builder-core.js';
+import {validCustomerPayload} from '../../server-preparation/customer-validation.js';
 import {validContractPayload} from '../../server-preparation/contract-validation.js';
 import {validEstimatePayload} from '../../server-preparation/estimate-validation.js';
 import {validFinancialPayload,validExpensePayload} from '../../server-preparation/financial-validation.js';
@@ -42,6 +43,7 @@ async function writeDocument({request,env},create){
   let data;try{data=JSON.parse(body);}catch{return reply({error:'Invalid JSON.'},400);}
   if(!data||typeof data!=='object'||!Object.hasOwn(data,'payload')||!Number.isSafeInteger(data.revision)||data.revision<(create?0:1)||(create&&data.revision!==0)||data.revision>=Number.MAX_SAFE_INTEGER)return reply({error:'Invalid revision or payload.'},400);
   if(new TextEncoder().encode(JSON.stringify(data.payload)).length>1000000)return reply({error:'Document too large.'},413);
+  if(key==='customers'&&!validCustomerPayload(data.payload))return reply({error:'Invalid customer records.'},400);
   if(key==='contracts'&&!validContractPayload(data.payload))return reply({error:'Invalid document drafts.'},400);
   if(key==='estimates'&&!validEstimatePayload(data.payload))return reply({error:'Invalid job estimates.'},400);
   if(key==='drafts'&&!validFinancialPayload(data.payload))return reply({error:'Invalid financial records.'},400);
