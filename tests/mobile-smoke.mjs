@@ -155,7 +155,7 @@ try{
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
    const page=await context.newPage();
    await page.route('**/api/chat',route=>route.fulfill({status:200,contentType:'application/json',body:'{"prototypeAvailable":false}'}));
-   await page.goto(origin+'/index.html');
+   await page.goto(origin+'/workspace-preview.html');
    await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
    assert.equal(await page.locator('#bcOverviewPeriod').textContent(),'No monthly figures saved yet. Add them in Business Insights.');
    assert.equal(await page.locator('#overviewProfit').textContent(),'$0.00');
@@ -267,7 +267,7 @@ try{
     if(route.request().method()==='GET'){capabilityReads++;await route.fulfill({status:200,contentType:'application/json',body:'{"prototypeAvailable":false}'});}
     else{chatPosts++;await route.fulfill({status:503,contentType:'application/json',body:'{"error":"Unexpected chat request"}'});}
    });
-   await page.goto(origin+'/index.html');
+   await page.goto(origin+'/workspace-preview.html');
    await page.getByText('AI generation is currently unavailable in this preview. Manual business tools still work.',{exact:true}).waitFor();
    // Business Insights belongs immediately after Customer Manager in Customers & Sales.
    const sidebar=page.locator('#bcSidebar');
