@@ -1,0 +1,49 @@
+import {PUBLIC_ORIGIN,publicCustomerAccessAvailable} from './public-registration.js';
+import {verifiedLivePricePolicy} from './stripe-live-preflight.js';
+import {liveWebhookConfig} from './stripe-live-payment-reconciliation.js';
+import {livePortalConfigured} from './stripe-live-portal.js';
+import {liveOwnedCustomer,validBillingId} from './live-billing-access.js';
+import {authorizeCheckout} from './checkout-gate.js';
+import {configuredTeamSeatLimits} from './seat-limits.js';
+
+// New charges require the wider release to be ready, not merely a valid price.
+// Refund execution and actual reserve verification are separate owner-approved
+// operational gates, intentionally not implied by code deployment.
+export async function liveCheckoutContext(env,request){
+ if(new URL(request.url).origin!==PUBLIC_ORIGIN||env.LIVE_CHECKOUT_ENABLED!=='true'||env.LIVE_BILLING_PREFLIGHT_ENABLED!=='true'||
+  env.LIVE_REFUND_RESERVE_VERIFIED!=='true'||env.LIVE_REFUND_EXECUTION_READY!=='true'||env.LIVE_REFUND_REQUESTS_ENABLED!=='true'||
+  env.LIVE_TAX_MODE!=='reviewed_no_collection'||env.PAYMENT_SANDBOX_ENABLED==='true'||!livePortalConfigured(env)||
+  env.CUSTOMER_TEAM_PLAN_REQUIRED!=='true')return null;
+ const seats=configuredTeamSeatLimits(env.CUSTOMER_TEAM_SEAT_LIMITS);
+ if(seats?.business!==5||seats.business_plus!==20)return null;
+ const prices=verifiedLivePricePolicy(env.LIVE_SUBSCRIPTION_POLICY);
+ if(!prices||!await publicCustomerAccessAvailable(env,request))return null;
+ const webhook=await liveWebhookConfig(request,env);
+ if(!webhook)return null;
+ for(const query of [
+  'SELECT id FROM checkout_attempts LIMIT 0',
+  'SELECT attempt_id FROM initial_subscription_activations LIMIT 0',
+  'SELECT payment_id FROM subscription_renewals LIMIT 0',
+  'SELECT event_id FROM live_payment_risk_observations LIMIT 0',
+  'SELECT payment_id FROM live_payment_settlement_observations LIMIT 0',
+  'SELECT review_id FROM customer_refund_requests LIMIT 0',
+  'SELECT review_id FROM satisfaction_refund_completions LIMIT 0'
+ ]){
+  const result=await webhook.db.prepare(query).all();
+  if(result?.success!==true||!Array.isArray(result.results)||result.results.length!==0)return null;
+ }
+ return {db:webhook.db,seats,policy:{enabled:true,currency:'USD',interval:'month',prices:Object.fromEntries(prices.map(p=>[p.plan,p]))}};
+}
+
+export async function eligibleLiveCheckout(cfg,{account,workspace,plan,now}){
+ if(!validBillingId(account)||!validBillingId(workspace)||!['business','business_plus'].includes(plan))return null;
+ const gate=await authorizeCheckout(cfg.db,{account,workspace,plan,policy:cfg.policy,now});
+ if(!gate.allowed)return null;
+ // Do not pass a historical/unknown provider customer into a new live session
+ // unless the existing customer is proven to be owned by this workspace.
+ if(gate.providerCustomerId!=null&&await liveOwnedCustomer(cfg.db,{account,workspace,now})!==gate.providerCustomerId)return null;
+ const members=await cfg.db.prepare('SELECT COUNT(*) AS n FROM memberships WHERE workspace_id=?').bind(workspace).first();
+ const invites=await cfg.db.prepare('SELECT COUNT(*) AS n FROM team_invitations WHERE workspace_id=? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>?').bind(workspace,now).first();
+ if(!Number.isSafeInteger(members?.n)||members.n<1||!Number.isSafeInteger(invites?.n)||invites.n<0||members.n>cfg.seats[plan]-invites.n)return null;
+ return gate;
+}
