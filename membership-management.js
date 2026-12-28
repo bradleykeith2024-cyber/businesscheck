@@ -19,7 +19,7 @@ function render(data){
  byId('seats').textContent=active===null?'Unavailable':limit===null?active:active+' of '+limit;
  byId('pending-seats').textContent=pending??'Unavailable';
  byId('remaining-seats').textContent=remaining??'Unavailable';
- const teamMessages={not_enforced:'Seat limits are not enforced in the current pilot.',unconfigured:'Team capacity is not configured; new invitations are unavailable.',plan_not_eligible:'Your current plan is not eligible for new team invitations.',limited:'Pending invitations reserve seats until accepted, cancelled or expired.'};
+ const teamMessages={not_enforced:'Seat limits are not currently enforced.',unconfigured:'Team capacity is not configured; new invitations are unavailable.',plan_not_eligible:'Your current plan is not eligible for new team invitations.',limited:'Pending invitations reserve seats until accepted, cancelled or expired.'};
  byId('seat-note').textContent=Object.hasOwn(teamMessages,capacity.state)?teamMessages[capacity.state]:'Team capacity information is unavailable.';
  if(capacity.state==='limited'&&Number.isSafeInteger(capacity.remaining)&&capacity.remaining===0)byId('seat-note').textContent+=' No additional seats are available.';
  byId('restriction').hidden=data.paidRestricted!==true;

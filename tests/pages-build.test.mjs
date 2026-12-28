@@ -8,10 +8,12 @@ import {buildPublicSite,publicFiles,pagesRevision} from '../scripts/build-pages.
 const root=fileURLToPath(new URL('../',import.meta.url));
 test('Pages build includes reviewed browser assets and excludes server-only source and migrations',async t=>{
  const output=await mkdtemp(join(tmpdir(),'bc-pages-'));t.after(()=>rm(output,{recursive:true,force:true}));
- assert.equal(await buildPublicSite(root,output,'a'.repeat(40)),publicFiles.length+1);
+ assert.equal(await buildPublicSite(root,output,'a'.repeat(40)),publicFiles.length+2);
  assert.deepEqual(JSON.parse(await readFile(join(output,'release-info.json'),'utf8')),{revision:'a'.repeat(40)});
  assert.equal(await readFile(join(output,'_headers'),'utf8'),'/release-info.json\n  Cache-Control: no-store\n  X-Content-Type-Options: nosniff\n');
- for(const f of ['index.html','welcome.html','account.html','customer-dashboard.js','launch-readiness.js','pilot-feedback.js','pilot-preview.js','server-preparation/estimate-validation.js'])assert.ok((await stat(join(output,f))).isFile());
+ for(const f of ['index.html','workspace-preview.html','welcome.html','account.html','customer-dashboard.js','launch-readiness.js','pilot-feedback.js','pilot-preview.js','server-preparation/estimate-validation.js'])assert.ok((await stat(join(output,f))).isFile());
+ assert.match(await readFile(join(output,'index.html'),'utf8'),/Run your service business with less paperwork/);
+ assert.match(await readFile(join(output,'workspace-preview.html'),'utf8'),/fictional records only/);
  for(const f of ['database','functions','workers','tests','.github','package.json','server-preparation/PRODUCTION-LAUNCH.md','server-preparation/sessions.js'])await assert.rejects(stat(join(output,f)),{code:'ENOENT'});
  assert.deepEqual((await readdir(join(output,'server-preparation'))).sort(),['contract-validation.js','estimate-validation.js','financial-validation.js']);
  for(const file of publicFiles.filter(f=>f.endsWith('.js'))){

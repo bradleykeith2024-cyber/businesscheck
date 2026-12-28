@@ -155,7 +155,7 @@ try{
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
    const page=await context.newPage();
    await page.route('**/api/chat',route=>route.fulfill({status:200,contentType:'application/json',body:'{"prototypeAvailable":false}'}));
-   await page.goto(origin+'/index.html');
+   await page.goto(origin+'/workspace-preview.html');
    await page.getByRole('heading',{name:'Business overview',exact:true}).waitFor();
    assert.equal(await page.locator('#bcOverviewPeriod').textContent(),'No monthly figures saved yet. Add them in Business Insights.');
    assert.equal(await page.locator('#overviewProfit').textContent(),'$0.00');
@@ -228,7 +228,7 @@ try{
    await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());
    const page=await context.newPage(),label=viewport.width+'x'+viewport.height;
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
+   await page.getByRole('heading',{name:'Run your service business with less paperwork.'}).waitFor();
    await fit(page,'Keyboard welcome '+label);
    await keyboardReach(page,page.getByRole('link',{name:'Customer sign-in',exact:true}),'Welcome sign-in '+label);
    await page.keyboard.press('Enter');
@@ -267,7 +267,7 @@ try{
     if(route.request().method()==='GET'){capabilityReads++;await route.fulfill({status:200,contentType:'application/json',body:'{"prototypeAvailable":false}'});}
     else{chatPosts++;await route.fulfill({status:503,contentType:'application/json',body:'{"error":"Unexpected chat request"}'});}
    });
-   await page.goto(origin+'/index.html');
+   await page.goto(origin+'/workspace-preview.html');
    await page.getByText('AI generation is currently unavailable in this preview. Manual business tools still work.',{exact:true}).waitFor();
    // Business Insights belongs immediately after Customer Manager in Customers & Sales.
    const sidebar=page.locator('#bcSidebar');
@@ -350,8 +350,8 @@ try{
    await page.unroute('**/api/chat');
    console.log('PASS: disabled preview AI '+label+' — honest availability, no password prompt, no chat request, draft preserved.');
    await page.goto(origin+'/welcome.html');
-   await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
-   assert.ok(await page.getByText(/Early development preview/).isVisible());
+   await page.getByRole('heading',{name:'Run your service business with less paperwork.'}).waitFor();
+   assert.ok(await page.getByText(/Start with a free account when registration is available/).isVisible());
    await page.locator('#demo-hours').fill('4');
    await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='$15.00');
    await page.locator('#demo-price').fill('100');

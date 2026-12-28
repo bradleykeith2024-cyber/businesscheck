@@ -23,7 +23,7 @@ import {mountQuoteBuilder} from './quote-builder.js';
 import {mountCampaignTracker} from './campaign-tracker.js';
 import {mountCustomerManager} from './customer-manager.js';
 import {customerRequest,customerSession,customerWorkspaces,customerLogout,customerDocument,saveCustomerDocument} from './customer-api.js';
-export async function mountCustomerDashboard(root){
+export async function mountCustomerDashboard(root,{publicLaunch=false}={}){
  try{await customerSession();}catch{return;}
  const status=document.createElement('p'),select=document.createElement('select'),logout=document.createElement('button');
  status.setAttribute('role','status');select.setAttribute('aria-label','Customer workspace');logout.type='button';logout.textContent='Sign out';
@@ -39,7 +39,7 @@ export async function mountCustomerDashboard(root){
  let progressTicket=0;
  function showOnboarding(){
   const ticket=++progressTicket,workspace=active,role=activeRole,tools={profile:editor,jobs:jobSection,customers:customerSection,quotes:quoteSection,finances:expenseSection,growth:growthSection,goal:growthSection,website:websiteBuilderSection,assistant};
-  const mount=milestones=>mountOnboarding(onboarding,{profile:payload,role,targets:tools,milestones,refresh:showOnboarding});
+  const mount=milestones=>mountOnboarding(onboarding,{profile:payload,role,targets:tools,milestones,refresh:showOnboarding,publicLaunch});
   mount({});
   if(['owner','admin'].includes(role))void loadSavedMilestones(workspace,role,customerDocument).then(milestones=>{if(ticket===progressTicket&&active===workspace&&activeRole===role)mount(milestones);});
  }

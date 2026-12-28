@@ -1,4 +1,4 @@
-import {copyFile,mkdir,lstat,rm,writeFile} from 'node:fs/promises';
+import {copyFile,mkdir,lstat,rm,writeFile,readFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {resolve,dirname} from 'node:path';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -121,10 +121,16 @@ export async function buildPublicSite(root,output,revision=null){
   const dest=resolve(output,file);await mkdir(dirname(dest),{recursive:true});
   await copyFile(resolve(root,file),dest);
  }
- // These two known generated artifacts are the only additions to the reviewed allowlist.
+ // The local index source remains the fictional demo for existing preview tooling.
+ // The deployed homepage is the marketing experience, with an explicit demo URL.
+ const marketing=await readFile(resolve(root,'welcome.html'),'utf8');
+ const demo=await readFile(resolve(root,'index.html'),'utf8');
+ await writeFile(resolve(output,'index.html'),marketing.replace(/<title>[^<]+<\/title>/,'<title>BusinessCheck AI</title>'));
+ await writeFile(resolve(output,'workspace-preview.html'),demo.replace('Public registration and paid checkout are not open.','Open your account separately to save cloud workspace records.').replace('Sign in to an invited workspace','Open your account'));
+ // The generated demo, revision marker and headers are the only additions to the reviewed allowlist.
  await writeFile(resolve(output,'release-info.json'),JSON.stringify({revision})+'\n');
  await writeFile(resolve(output,'_headers'),'/release-info.json\n  Cache-Control: no-store\n  X-Content-Type-Options: nosniff\n');
- return publicFiles.length+1;
+ return publicFiles.length+2;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const root=fileURLToPath(new URL('../',import.meta.url)),output=resolve(root,'dist');

@@ -42,10 +42,10 @@ export function onboardingState(profile,role,milestones={}){
   {key:'assistant',label:'Ask BusinessCheck AI',description:'Explore AI assistance when enabled for this workspace.',complete:false}
  ]};
 }
-export function mountOnboarding(root,{profile,role,targets,milestones={},refresh}){
+export function mountOnboarding(root,{profile,role,targets,milestones={},refresh,publicLaunch=false}){
  const state=onboardingState(profile,role,milestones);root.replaceChildren();root.hidden=!state;if(!state)return;
  const heading=document.createElement('h2');heading.textContent='Get started';
- const intro=document.createElement('p');intro.textContent='Choose a starting point. For pilot testing, use fictional records only. You can use the other tools without completing these suggestions.';root.append(heading,intro);
+ const intro=document.createElement('p');intro.textContent=publicLaunch?'Start with your business profile, then create a quote or organize your jobs. Enter only information you have permission to manage. You can use the other tools at any time.':'Choose a starting point. For testing, use fictional records only. You can use the other tools without completing these suggestions.';root.append(heading,intro);
  const next=document.createElement('p');next.className='next-recommendation';next.textContent=state.manager&&!state.profileReady?'Suggested next step: Save your business profile so your tools can use the correct business details.':(role==='owner'?'Suggested next step: Start with your customers and financial records, then review your Business Health Score and opportunities.':'Suggested next step: Open a tool below to organize your next job, customer or quote.');if(!state.manager)next.textContent='Suggested next step: Choose an available tool for your role.';root.append(next);
  if(state.manager&&refresh){const progress=document.createElement('p');progress.setAttribute('role','status');const tracked=state.steps.filter(s=>!['jobs','assistant'].includes(s.key));progress.textContent=tracked.filter(s=>s.complete).length+' of '+tracked.length+' saved milestones complete.'+(tracked.some(s=>s.key!=='profile'&&milestones[s.key]==null)?' Some records could not yet be verified.':'');const reload=document.createElement('button');reload.type='button';reload.textContent='Refresh saved progress';reload.onclick=()=>{reload.disabled=true;refresh();};root.append(progress,reload);}
  for(const step of state.steps){
