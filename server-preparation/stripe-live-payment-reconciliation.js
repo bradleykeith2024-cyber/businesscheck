@@ -26,7 +26,7 @@ export async function liveStripeReader({secret,accountId,fetcher=fetch}){
  if(!/^rk_live_[A-Za-z0-9_]{16,}$/.test(secret??'')||!valid(accountId,'acct_'))throw Error('Live verification unavailable');
  async function get(path){
   // Callers only supply validated, fixed resource paths; no arbitrary URLs.
-  if(path!=='account'&&!/^(checkout\/sessions\/cs_live_|subscriptions\/sub_|invoices\/in_|payment_intents\/pi_|charges\/ch_)[A-Za-z0-9_]+$/.test(path)&&!/^invoice_payments\?invoice=in_[A-Za-z0-9_]+&limit=2&status=paid$/.test(path))throw Error('Invalid live provider path');
+  if(path!=='account'&&!/^(checkout\/sessions\/cs_live_|subscriptions\/sub_|invoices\/in_|payment_intents\/pi_|charges\/ch_|refunds\/re_|disputes\/du_|radar\/early_fraud_warnings\/issfr_|balance_transactions\/txn_)[A-Za-z0-9_]+$/.test(path)&&!/^invoice_payments\?invoice=in_[A-Za-z0-9_]+&limit=2&status=paid$/.test(path))throw Error('Invalid live provider path');
   const r=await fetcher('https://api.stripe.com/v1/'+path,{method:'GET',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2026-12-16.endive'},redirect:'manual',signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw Error('Live provider reconciliation required');
   return r.json();
