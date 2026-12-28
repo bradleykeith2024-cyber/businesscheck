@@ -96,11 +96,11 @@ export async function reconcileLivePaidEvent({env,request,rawBody,signature,now,
    if(snapshot?.pending)return fail('awaiting_payment');
    if(!snapshot)return fail('reconciliation_required');
    const policy={enabled:true,currency:'USD',interval:'month',prices:Object.fromEntries(prices.map(p=>[p.plan,p]))};
-   return applyInitialSubscription(cfg.db,{snapshot,policy,now});
+   return await applyInitialSubscription(cfg.db,{snapshot,policy,now});
   }
   const snapshot=await readLiveRenewal({db:cfg.db,event,get});
   if(snapshot?.ignored)return fail('initial_invoice_ignored');
   if(!snapshot)return fail('reconciliation_required');
-  return applyRenewal(cfg.db,{snapshot,now});
+  return await applyRenewal(cfg.db,{snapshot,now});
  }catch{return fail('reconciliation_required');}
 }
