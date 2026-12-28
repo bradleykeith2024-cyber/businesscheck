@@ -532,6 +532,22 @@ try{
    await customerForm.getByRole('button',{name:'Add customer',exact:true}).click();
    await page.getByText('Customer saved.',{exact:true}).waitFor();
    assert.equal(docs.get('customers').payload.records[0].name,'Mobile fictional customer');
+   // Failed loads must not mutate or overwrite malformed existing records.
+   const validCustomerFixture=structuredClone(docs.get('customers'));
+   const reloadCustomers=page.getByRole('button',{name:'Reload customer records',exact:true});
+   for(const records of [[null],[{...validCustomerFixture.payload.records[0],communications:[null]}]]){
+    docs.set('customers',{revision:validCustomerFixture.revision,payload:{records}});
+    page.once('dialog',dialog=>dialog.accept());await reloadCustomers.click();
+    await page.getByText('Unable to load customers. Existing records have not been changed; reload or contact support.',{exact:true}).waitFor();
+    assert.equal(await customerForm.getByRole('button',{name:'Add customer',exact:true}).isEnabled(),false);
+    assert.deepEqual(docs.get('customers').payload.records,records);
+    assert.deepEqual(mutations,['profile','customers']);
+   }
+   docs.set('customers',validCustomerFixture);
+   page.once('dialog',dialog=>dialog.accept());await reloadCustomers.click();
+   await page.getByRole('button',{name:'Draft follow-up',exact:true}).waitFor();
+   assert.equal(await customerForm.getByRole('button',{name:'Add customer',exact:true}).isEnabled(),true);
+   assert.deepEqual(mutations,['profile','customers']);
    await page.getByRole('button',{name:'Open quotes',exact:true}).click();
    await page.getByText('Saved quotes',{exact:true}).click();
    await page.getByText('No saved quotes yet.',{exact:true}).waitFor();
