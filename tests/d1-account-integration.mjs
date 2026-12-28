@@ -184,7 +184,7 @@ try{
  console.log('PASS: customer AI reserves spending in real local D1, allows authorized requests and denies excess or unauthorized requests.');
  const docPath=(w,key='customers')=>'/api/documents?'+new URLSearchParams({workspace:w,key});
  const doc=async(fn,cookie,w,method='GET',body,key,from=origin)=>fn(context(docPath(w,key),{cookie,method,body,from}));
- const pa=[{name:'Fictional A'}],pb=[{name:'Fictional B'}];
+ const pa={records:[{id:'fixture-a',name:'Fictional A'}]},pb={records:[{id:'fixture-b',name:'Fictional B'}]};
  await expectStatus(doc(documentPost,cookieA,wa.id,'POST',{payload:pa,revision:0}),201);
  await expectStatus(doc(documentPost,cookieB,wb.id,'POST',{payload:pb,revision:0}),201);
  await expectStatus(doc(documentGet,cookieA,wb.id),404);
