@@ -47,7 +47,7 @@ test('owners see only their own business documents; members cannot read restrict
 test('cross-workspace and member writes cannot create or modify documents',async t=>{
  const {request}=await fixture(t);
  for(const [account,workspace] of [['alice','b'],['bob','a']]){
-  assert.equal((await request(account,workspace,'customers','PUT',{payload:[],revision:1})).status,409);
+  assert.equal((await request(account,workspace,'customers','PUT',{payload:{records:[]},revision:1})).status,409);
   assert.equal((await request(account,workspace,'jobs','POST',{payload:{},revision:0})).status,409);
  }
  assert.equal((await (await request('alice','a','customers')).json()).payload[0].name,'Private A');
@@ -60,7 +60,7 @@ test('membership removal and session revocation apply immediately',async t=>{
  const {sql,request}=await fixture(t);
  sql.prepare('DELETE FROM memberships WHERE account_id=? AND workspace_id=?').run('carol','a');
  assert.equal((await request('carol','a','customers')).status,404);
- assert.equal((await request('carol','a','customers','PUT',{payload:[],revision:1})).status,409);
+ assert.equal((await request('carol','a','customers','PUT',{payload:{records:[]},revision:1})).status,409);
  sql.prepare('UPDATE account_sessions SET revoked_at=? WHERE account_id=?').run(Math.floor(Date.now()/1000),'alice');
  assert.equal((await request('alice','a','customers')).status,401);
 });
