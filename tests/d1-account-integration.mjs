@@ -327,6 +327,9 @@ try{
  const before=await count('accounts');
  assert.equal(await verifiedPublicAdmission(firstPublic,{...publicEnv,PUBLIC_REGISTRATION_ENABLED:'false'},publicRequest,now()),false);
  assert.equal(await count('accounts'),before);
+ // Sandbox billing inserted its isolation marker. It must deny public admission.
+ assert.equal(await verifiedPublicAdmission(firstPublic,publicEnv,publicRequest,now()),false);
+ await DB.prepare('DELETE FROM payment_sandbox_environment').run(); // disposable fixture only
  assert.equal(await verifiedPublicAdmission(firstPublic,publicEnv,publicRequest,now()),true);
  const publicA=await completeVerifiedLogin(DB,firstPublic,now());assert.ok(publicA.allowed&&publicA.created);
  assert.equal(await verifiedPublicAdmission(firstPublic,{...publicEnv,PUBLIC_REGISTRATION_ENABLED:'false'},publicRequest,now()),true);
