@@ -9,10 +9,11 @@ test('public dashboard distinguishes the local preview from invited customer acc
  for(const text of ['fictional records only','not synced to a customer account','Do not enter real customer details','Public registration and paid checkout are not open','href="/account.html"'])assert.ok(notice.includes(text),text);
  assert.ok(html.includes('Planned 14-Day Money-Back Guarantee'));
 });
-test('welcome and account preview explain invite-only availability',()=>{
+test('welcome and account pages direct visitors to the actual registration gate',()=>{
  const welcome=read('welcome.html'), login=read('login-preview.html');
- for(const text of ['fictional records only','Public registration and payments are not yet open','AI in invited cloud workspaces remains unavailable until enabled'])assert.ok(welcome.includes(text),text);
+ for(const text of ['Get started','/workspace-preview.html','Check current plan and AI availability'])assert.ok(welcome.includes(text),text);
+ assert.doesNotMatch(welcome,/invitation-only pilot|pilot access|Public registration and payments are not yet open/);
  assert.ok(login.includes('href="/account.html"'));
- assert.ok(login.includes('Public registration is not open'));
- assert.ok(login.includes('<button disabled>Create free account'));
+ assert.ok(login.includes('when registration is available'));
+ assert.match(read('account.html'),/api\/registration-status/);
 });

@@ -351,7 +351,7 @@ try{
    console.log('PASS: disabled preview AI '+label+' — honest availability, no password prompt, no chat request, draft preserved.');
    await page.goto(origin+'/welcome.html');
    await page.getByRole('heading',{name:'Your business. Understood. Improved. Growing.'}).waitFor();
-   assert.ok(await page.getByText(/Early development preview/).isVisible());
+   assert.ok(await page.getByText(/Start with a free account when registration is available/).isVisible());
    await page.locator('#demo-hours').fill('4');
    await page.waitForFunction(()=>document.querySelector('#demo-remaining').textContent==='$15.00');
    await page.locator('#demo-price').fill('100');

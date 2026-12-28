@@ -9,6 +9,8 @@ import {isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {onRequestGet as login} from '../functions/api/login.js';
 import {finishAuthorization} from '../server-preparation/oidc-callback.js';
+import {verifiedPublicAdmission,publicLoginRate} from '../server-preparation/public-registration.js';
+import {completeVerifiedLogin} from '../server-preparation/verified-login.js';
 import {pilotAllowsIdentity} from '../server-preparation/pilot-admission.js';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {onRequestGet as session} from '../functions/api/session.js';
@@ -315,6 +317,30 @@ try{
  assert.deepEqual((await DB.prepare('PRAGMA foreign_key_check').all()).results,[]);
  console.log('PASS: real local D1 identity state, invitation admission, account provisioning, repeat login, email collision, sessions, tenant isolation, role changes, revision conflicts, CSRF, logout, expiry, restrictions and foreign keys.');
  await exerciseBillingConfirmation(DB);
+ // Commercial registration exercises the same verified identity boundary against
+ // migrated disposable D1. No live Google exchange or customer records.
+ const publicOrigin='https://businesscheckai.com';
+ const publicRequest=new Request(publicOrigin+'/api/auth-callback');
+ const publicEnv={DB,PUBLIC_CUSTOMER_ACCESS_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',WORKSPACE_PRIVACY_ENABLED:'true',OIDC_ISSUER:'https://accounts.google.com',OIDC_REDIRECT_URI:publicOrigin+'/api/auth-callback',OIDC_AUTHORIZATION_ENDPOINT:'https://accounts.google.com/o/oauth2/v2/auth',OIDC_CLIENT_ID:'fixture',OIDC_CLIENT_SECRET:'fixture',REGISTRATION_RATE_SECRET:'fictional-secret-for-integration-testing'};
+ const firstPublic={issuer:publicEnv.OIDC_ISSUER,subject:'public-fixture-a',email:'public-fixture-a@example.test',emailVerified:true};
+ const secondPublic={...firstPublic,subject:'public-fixture-b',email:'public-fixture-b@example.test'};
+ const before=await count('accounts');
+ assert.equal(await verifiedPublicAdmission(firstPublic,{...publicEnv,PUBLIC_REGISTRATION_ENABLED:'false'},publicRequest,now()),false);
+ assert.equal(await count('accounts'),before);
+ assert.equal(await verifiedPublicAdmission(firstPublic,publicEnv,publicRequest,now()),true);
+ const publicA=await completeVerifiedLogin(DB,firstPublic,now());assert.ok(publicA.allowed&&publicA.created);
+ assert.equal(await verifiedPublicAdmission(firstPublic,{...publicEnv,PUBLIC_REGISTRATION_ENABLED:'false'},publicRequest,now()),true);
+ assert.equal((await completeVerifiedLogin(DB,firstPublic,now())).created,false);
+ assert.equal(await verifiedPublicAdmission(secondPublic,publicEnv,publicRequest,now()),true);
+ const publicB=await completeVerifiedLogin(DB,secondPublic,now());assert.ok(publicB.allowed&&publicB.created);
+ const [ownedA]=await list(cookiePair(publicA.cookie)),[ownedB]=await list(cookiePair(publicB.cookie));
+ assert.equal(ownedA.role,'owner');assert.equal(ownedB.role,'owner');assert.notEqual(ownedA.id,ownedB.id);
+ await expectStatus(documentGet(context('/api/documents?workspace='+ownedB.id+'&key=customers',{cookie:cookiePair(publicA.cookie)})),404);
+ assert.equal(await count('accounts'),before+2);
+ const edge=new Request(publicOrigin+'/api/login',{headers:{'CF-Connecting-IP':'192.0.2.10'}});
+ const publicSlots=await Promise.all(Array.from({length:31},()=>publicLoginRate(publicEnv,edge,1200)));
+ assert.equal(publicSlots.filter(slot=>slot.allowed).length,30);
+ console.log('PASS: public verified registration, repeat login during signup pause, independent workspaces, cross-workspace denial, and edge rate limits.');
 }finally{
  if(platform)await platform.dispose();
  rmSync(dir,{recursive:true,force:true});
