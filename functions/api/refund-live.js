@@ -3,10 +3,7 @@ import {liveBillingContext,liveBillingReply as reply,readBillingJson,validBillin
 import {confirmedBillingWrite} from '../../server-preparation/billing-write-confirmation.js';
 import {approveSatisfactionRefund} from '../../server-preparation/satisfaction-refunds.js';
 
-function admin(env,account){
- if(env.LIVE_REFUND_ADMIN_ENABLED!=='true'||!valid(account))return false;
- try{const a=JSON.parse(env.LIVE_REFUND_ADMIN_ACCOUNTS??'null');return Array.isArray(a)&&a.length>0&&a.length<=10&&a.every(valid)&&a.includes(account);}catch{return false;}
-}
+import {liveRefundAdmin as admin} from '../../server-preparation/live-refund-execution.js';
 export async function onRequestGet({request,env}){
  try{
   const c=await liveBillingContext(env,request,'LIVE_REFUND_REQUESTS_ENABLED');if(c.error)return c.error;

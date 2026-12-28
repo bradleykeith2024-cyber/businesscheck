@@ -4,6 +4,7 @@ import {liveWebhookConfig} from './stripe-live-payment-reconciliation.js';
 import {livePortalConfigured} from './stripe-live-portal.js';
 import {liveOwnedCustomer,validBillingId} from './live-billing-access.js';
 import {authorizeCheckout} from './checkout-gate.js';
+import {liveRefundAdmin} from './live-refund-execution.js';
 import {configuredTeamSeatLimits} from './seat-limits.js';
 
 // New charges require the wider release to be ready, not merely a valid price.
@@ -11,9 +12,11 @@ import {configuredTeamSeatLimits} from './seat-limits.js';
 // operational gates, intentionally not implied by code deployment.
 export async function liveCheckoutContext(env,request){
  if(new URL(request.url).origin!==PUBLIC_ORIGIN||env.LIVE_CHECKOUT_ENABLED!=='true'||env.LIVE_BILLING_PREFLIGHT_ENABLED!=='true'||
-  env.LIVE_REFUND_RESERVE_VERIFIED!=='true'||env.LIVE_REFUND_EXECUTION_READY!=='true'||env.LIVE_REFUND_REQUESTS_ENABLED!=='true'||
+  env.LIVE_REFUND_RESERVE_VERIFIED!=='true'||env.LIVE_REFUND_EXECUTION_READY!=='true'||env.LIVE_REFUND_EXECUTION_ENABLED!=='true'||env.LIVE_REFUND_ADMIN_ENABLED!=='true'||env.LIVE_REFUND_REQUESTS_ENABLED!=='true'||
   env.LIVE_TAX_MODE!=='reviewed_no_collection'||env.PAYMENT_SANDBOX_ENABLED==='true'||!livePortalConfigured(env)||
   env.CUSTOMER_TEAM_PLAN_REQUIRED!=='true')return null;
+ let admins;try{admins=JSON.parse(env.LIVE_REFUND_ADMIN_ACCOUNTS??'null');}catch{return null;}
+ if(!Array.isArray(admins)||!admins.length||!admins.every(account=>liveRefundAdmin(env,account)))return null;
  const seats=configuredTeamSeatLimits(env.CUSTOMER_TEAM_SEAT_LIMITS);
  if(seats?.business!==5||seats.business_plus!==20)return null;
  const prices=verifiedLivePricePolicy(env.LIVE_SUBSCRIPTION_POLICY);
@@ -27,7 +30,8 @@ export async function liveCheckoutContext(env,request){
   'SELECT event_id FROM live_payment_risk_observations LIMIT 0',
   'SELECT payment_id FROM live_payment_settlement_observations LIMIT 0',
   'SELECT review_id FROM customer_refund_requests LIMIT 0',
-  'SELECT review_id FROM satisfaction_refund_completions LIMIT 0'
+  'SELECT review_id FROM satisfaction_refund_completions LIMIT 0',
+  'SELECT review_id FROM live_refund_execution_attempts LIMIT 0'
  ]){
   const result=await webhook.db.prepare(query).all();
   if(result?.success!==true||!Array.isArray(result.results)||result.results.length!==0)return null;
