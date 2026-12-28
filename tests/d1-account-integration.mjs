@@ -197,7 +197,9 @@ try{
  assert.deepEqual((await(await doc(documentGet,cookieB,wb.id)).json()).payload,pb);
  await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:[],revision:1},'customers','https://wrong.example.test'),403);
  await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:pa,revision:1}),200);
- await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:[],revision:1}),409);
+ await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:{records:[]},revision:1}),409);
+ await expectStatus(doc(documentPut,cookieA,wa.id,'PUT',{payload:{records:[null]},revision:2}),400);
+ assert.deepEqual(await (await doc(documentGet,cookieA,wa.id)).json(),{payload:pa,revision:2});
  // Categorical onboarding is private to the invited workspace and reusable in a second session.
  const setup={name:'Fictional A',industry:'Cleaning',services:'Office cleaning',businessStage:'team',biggestChallenge:'quotes',desiredOutcome:'jobs',customerCountBand:'11-50'};
  await expectStatus(doc(documentPost,cookieA,wa.id,'POST',{payload:setup,revision:0},'profile'),201);
