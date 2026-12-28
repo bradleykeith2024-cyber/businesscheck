@@ -95,3 +95,24 @@ test('session revoked during price verification blocks provider POST',async t=>{
  const calls=mockStripe(t,{afterGet:()=>{if(!revoked){sql.prepare("UPDATE account_sessions SET revoked_at=? WHERE account_id='a'").run(now);revoked=true;}}});
  assert.equal((await call()).status,503);assert.equal(attempts(sql)[0].state,'failed');assert.ok(calls.every(c=>c.method==='GET'));assert.equal(payments(sql),0);
 });
+
+test('unconfirmed local open write never returns the provider URL; unresolved reservation remains blocked',async t=>{
+ const {call,sql,DB}=await fixture(t);const calls=mockStripe(t);
+ const brokenDB={prepare(query){
+  if(query.startsWith('UPDATE checkout_attempts SET state='))return {bind(...args){
+   if(args[0]==='open')return {run:async()=>({success:false})};
+   return DB.prepare(query).bind(...args);
+  }};
+  return DB.prepare(query);
+ }};
+ const r=await call({override:{DB:brokenDB}});assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'Checkout requires reconciliation.'});
+ assert.equal(attempts(sql)[0].state,'uncertain');assert.equal((await call()).status,409);
+ assert.equal(calls.filter(c=>c.method==='POST').length,1);assert.equal(payments(sql),0);
+});
+test('repeated new preflight failures are rate limited without another provider call',async t=>{
+ const {call,sql}=await fixture(t);const calls=mockStripe(t,{brokenPrice:true});
+ for(let i=0;i<5;i++)assert.equal((await call()).status,503);
+ const count=calls.length;
+ assert.equal((await call()).status,429);
+ assert.equal(calls.length,count);assert.ok(calls.every(c=>c.method==='GET'));assert.equal(attempts(sql).length,5);assert.ok(attempts(sql).every(x=>x.state==='failed'));assert.equal(payments(sql),0);
+});
