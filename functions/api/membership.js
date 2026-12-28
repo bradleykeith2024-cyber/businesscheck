@@ -50,8 +50,9 @@ export async function onRequestGet({request,env}){
   let portalAvailable=false,refundAvailable=false;
   try{
    if(livePortalConfigured(env)&&await liveBillingAccess(env,request,'LIVE_PORTAL_ENABLED'))portalAvailable=!!await liveOwnedCustomer(env.DB,{account,workspace,now});
-   refundAvailable=!!await liveBillingAccess(env,request,'LIVE_REFUND_REQUESTS_ENABLED');
-  }catch{portalAvailable=false;refundAvailable=false;}
+  }catch{portalAvailable=false;}
+  // A portal ownership/configuration failure must not hide refund access.
+  try{refundAvailable=!!await liveBillingAccess(env,request,'LIVE_REFUND_REQUESTS_ENABLED');}catch{refundAvailable=false;}
   return reply({plan:effectivePlan,billingStatus:['active','free','cancelled','past_due'].includes(record.status)?record.status:'review_required',paidThrough:paid?record.period_end:null,teamSeats,teamCapacity,period,usageResetAt,aiServiceEnabled:env.CUSTOMER_AI_ENABLED!=='true'?false:policy?true:null,usage:{ai:used.ai_requests,search:used.search_requests},allowances,remaining,paidRestricted:restriction.paidBlocked,checkoutAvailable:false,portalAvailable,refundAvailable,tipsAvailable:false});
  }catch{return reply({error:'Membership service unavailable.'},503);}
 }
