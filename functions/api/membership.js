@@ -4,6 +4,7 @@ import {restrictionStatus} from '../../server-preparation/restrictions.js';
 import {resolveEntitlement} from '../../server-preparation/entitlements.js';
 import {configuredCustomerAIPolicy} from '../../server-preparation/customer-ai-policy.js';
 import {liveBillingAccess,liveOwnedCustomer} from '../../server-preparation/live-billing-access.js';
+import {liveCheckoutContext,availableLiveCheckoutPlans} from '../../server-preparation/live-checkout-context.js';
 import {livePortalConfigured} from '../../server-preparation/stripe-live-portal.js';
 
 const reply=(body,status=200)=>Response.json(body,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'}});
@@ -47,12 +48,13 @@ export async function onRequestGet({request,env}){
   const remaining=allowances?{ai:Math.max(0,allowances.ai-used.ai_requests),search:Math.max(0,allowances.search-used.search_requests)}:null;
   // Independent flags and a local ownership check expose controls, not
   // provider identifiers or claims that a Stripe action has succeeded.
-  let portalAvailable=false,refundAvailable=false;
+  let portalAvailable=false,refundAvailable=false,checkoutPlans=[];
+  try{const cfg=await liveCheckoutContext(env,request);if(cfg)checkoutPlans=await availableLiveCheckoutPlans(cfg,{account,workspace,now});}catch{checkoutPlans=[];}
   try{
    if(livePortalConfigured(env)&&await liveBillingAccess(env,request,'LIVE_PORTAL_ENABLED'))portalAvailable=!!await liveOwnedCustomer(env.DB,{account,workspace,now});
   }catch{portalAvailable=false;}
   // A portal ownership/configuration failure must not hide refund access.
   try{refundAvailable=!!await liveBillingAccess(env,request,'LIVE_REFUND_REQUESTS_ENABLED');}catch{refundAvailable=false;}
-  return reply({plan:effectivePlan,billingStatus:['active','free','cancelled','past_due'].includes(record.status)?record.status:'review_required',paidThrough:paid?record.period_end:null,teamSeats,teamCapacity,period,usageResetAt,aiServiceEnabled:env.CUSTOMER_AI_ENABLED!=='true'?false:policy?true:null,usage:{ai:used.ai_requests,search:used.search_requests},allowances,remaining,paidRestricted:restriction.paidBlocked,checkoutAvailable:false,portalAvailable,refundAvailable,tipsAvailable:false});
+  return reply({plan:effectivePlan,billingStatus:['active','free','cancelled','past_due'].includes(record.status)?record.status:'review_required',paidThrough:paid?record.period_end:null,teamSeats,teamCapacity,period,usageResetAt,aiServiceEnabled:env.CUSTOMER_AI_ENABLED!=='true'?false:policy?true:null,usage:{ai:used.ai_requests,search:used.search_requests},allowances,remaining,paidRestricted:restriction.paidBlocked,checkoutAvailable:checkoutPlans.length>0,checkoutPlans,portalAvailable,refundAvailable,tipsAvailable:false});
  }catch{return reply({error:'Membership service unavailable.'},503);}
 }

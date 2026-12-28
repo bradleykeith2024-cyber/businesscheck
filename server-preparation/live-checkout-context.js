@@ -47,3 +47,16 @@ export async function eligibleLiveCheckout(cfg,{account,workspace,plan,now}){
  if(!Number.isSafeInteger(members?.n)||members.n<1||!Number.isSafeInteger(invites?.n)||invites.n<0||members.n>cfg.seats[plan]-invites.n)return null;
  return gate;
 }
+
+ // A read-only hint for the owner UI. An unresolved checkout is not a
+ // retry invitation; only the durable reconciliation process can clear it.
+export async function availableLiveCheckoutPlans(cfg,{account,workspace,now}){
+ const pending=await cfg.db.prepare("SELECT id FROM checkout_attempts WHERE workspace_id=? AND state IN ('creating','open','uncertain') LIMIT 1").bind(workspace).first();
+ if(pending)return [];
+ const choices=[];
+ for(const plan of ['business','business_plus']){
+  const eligible=await eligibleLiveCheckout(cfg,{account,workspace,plan,now});
+  if(eligible)choices.push({plan,amountMinor:eligible.price.amountMinor,currency:'USD',interval:'month',seats:cfg.seats[plan]});
+ }
+ return choices;
+}

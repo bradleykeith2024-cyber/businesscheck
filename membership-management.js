@@ -4,7 +4,7 @@ const select=byId('workspace'),refresh=byId('refresh'),details=byId('details'),s
 const planNames={free:'Free',professional:'Professional',business:'Business',business_plus:'Business Pro',enterprise:'Enterprise'};
 const statusNames={active:'Active',free:'Free',cancelled:'Cancelled',past_due:'Payment past due',review_required:'Review required'};
 const count=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString():null;
-let generation=0,billingBusy=false,portalAvailable=false;
+let generation=0,billingBusy=false,portalAvailable=false,checkoutChoices=[],checkoutBusy=false;
 function usage(name,used,limit,remaining){
  const u=count(used),l=count(limit),bar=byId(name+'-progress');
  byId(name+'-usage').textContent=u===null?'Unavailable':l===null?u+' used · allowance unavailable':u+' of '+l+' used'+(count(remaining)===null?'':' · '+count(remaining)+' remaining');
@@ -28,6 +28,7 @@ function render(data){
  usage('search',data.usage?.search,data.allowances?.search,data.remaining?.search);
  const date=Number.isSafeInteger(data.usageResetAt)&&data.usageResetAt>0?new Date(data.usageResetAt*1000):null;
  byId('usage-reset').textContent=date&&!Number.isNaN(date.valueOf())?'Next usage period: '+date.toLocaleDateString(undefined,{year:'numeric',month:'long',day:'numeric',timeZone:'UTC'})+' (UTC)':'Usage reset date unavailable.';
+ renderCheckout(data);
  portalAvailable=data.portalAvailable===true;
  byId('manage-billing').disabled=!portalAvailable||billingBusy;
  byId('billing-note').textContent=portalAvailable?'Manage payment methods, view invoices, or cancel your subscription in Stripe’s secure portal.':'Subscription management is not currently available for this business.';
@@ -41,11 +42,11 @@ function errorMessage(error){
 }
 async function load(){
  const current=++generation,workspace=select.value;
- details.hidden=true;status.textContent='Loading membership…';refresh.disabled=true;byId('billing-feedback').textContent='';byId('refund-feedback').textContent='';byId('refund-purchases').replaceChildren();portalAvailable=false;
+ details.hidden=true;status.textContent='Loading membership…';refresh.disabled=true;byId('billing-feedback').textContent='';byId('refund-feedback').textContent='';byId('refund-purchases').replaceChildren();portalAvailable=false;checkoutChoices=[];renderCheckout({});
  try{
   const data=await customerRequest('membership?'+new URLSearchParams({workspace}));
   if(current!==generation)return;
-  render(data);details.hidden=false;status.textContent='Membership information updated.';
+  render(data);details.hidden=false;updateCheckoutButton();status.textContent='Membership information updated.';
   if(data.refundAvailable===true)await loadRefunds(workspace,current);
  }catch(error){if(current===generation)status.textContent=errorMessage(error);}
  finally{if(current===generation)refresh.disabled=false;}
@@ -77,6 +78,47 @@ async function openPortal(){
  }catch{if(current===generation)byId('billing-feedback').textContent='Billing portal unavailable. Please try again or contact support.';}
  finally{billingBusy=false;byId('manage-billing').disabled=!portalAvailable||details.hidden;}
 }
+const checkoutPlan=byId('checkout-plan'),checkoutConfirm=byId('checkout-confirm'),checkoutButton=byId('start-checkout');
+function checkoutSelection(){return checkoutChoices.find(p=>p.plan===checkoutPlan.value);}
+function updateCheckoutButton(){checkoutButton.disabled=checkoutBusy||!checkoutConfirm.checked||!checkoutSelection()||details.hidden;}
+function renderCheckout(data){
+ const known={business:{amountMinor:2900,seats:5},business_plus:{amountMinor:5900,seats:20}};
+ const raw=Array.isArray(data.checkoutPlans)?data.checkoutPlans:[];
+ checkoutChoices=data.checkoutAvailable===true?raw.filter(p=>p&&Object.hasOwn(known,p.plan)&&p.amountMinor===known[p.plan].amountMinor&&p.seats===known[p.plan].seats&&p.currency==='USD'&&p.interval==='month'):[];
+ if(new Set(checkoutChoices.map(p=>p.plan)).size!==checkoutChoices.length)checkoutChoices=[];
+ checkoutPlan.replaceChildren();checkoutConfirm.checked=false;byId('checkout-feedback').textContent='';
+ for(const p of checkoutChoices){
+  const option=document.createElement('option');option.value=p.plan;option.textContent=planNames[p.plan]+' — '+new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(p.amountMinor/100)+'/month · '+p.seats+' seats';checkoutPlan.append(option);
+ }
+ byId('checkout-panel').hidden=!checkoutChoices.length;updateCheckoutButton();
+}
+function checkoutUrl(value){
+ if(typeof value!=='string')throw Error('Invalid checkout destination');
+ const u=new URL(value);
+ if(u.origin!=='https://checkout.stripe.com'||u.username||u.password||!/^\/(c|g)\/pay\/cs_live_[A-Za-z0-9_]{1,192}$/.test(u.pathname))throw Error('Invalid checkout destination');
+ return u.href;
+}
+async function startCheckout(){
+ const plan=checkoutSelection();
+ if(checkoutBusy||!checkoutConfirm.checked||!plan||details.hidden)return;
+ const current=generation,workspace=select.value;
+ checkoutBusy=true;updateCheckoutButton();checkoutPlan.disabled=true;checkoutConfirm.disabled=true;
+ byId('checkout-feedback').textContent='Preparing secure Stripe checkout…';
+ try{
+  const result=await customerRequest('checkout-live',{method:'POST',body:{workspace,plan:plan.plan,confirmation:'START PAID SUBSCRIPTION'}});
+  if(current!==generation||workspace!==select.value)return;
+  if(result.checkoutCreated!==true)throw Error('Unexpected checkout response');
+  location.assign(checkoutUrl(result.url));
+ }catch{if(current===generation)byId('checkout-feedback').textContent='Unable to confirm checkout. Refresh membership before trying again; contact support if checkout remains unavailable.';}
+ finally{
+  checkoutBusy=false;checkoutPlan.disabled=false;checkoutConfirm.disabled=false;checkoutConfirm.checked=false;
+  // Require a fresh server response for any further attempt after a POST.
+  if(current===generation){checkoutChoices=[];checkoutButton.disabled=true;}else updateCheckoutButton();
+ }
+}
+checkoutPlan.addEventListener('change',()=>{checkoutConfirm.checked=false;updateCheckoutButton();});
+checkoutConfirm.addEventListener('change',updateCheckoutButton);
+checkoutButton.addEventListener('click',startCheckout);
 const refundStatuses={pending:'Request received',approved:'Approved; awaiting refund confirmation',completed:'Refund completed',denied:'Contact support for individual review'};
 async function loadRefunds(workspace,current){
  try{
