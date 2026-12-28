@@ -24,7 +24,7 @@ test('owner-approved standard prices and allowances are consistent in the public
  assert.equal(pricing.plans.enterprise.maxUsers,null);
  assert.equal(pricing.usageLimits.enterprise,'custom_quote');
  const html=read('membership-preview.html');
- for(const [key,title,price,seats] of [['free','Free',0,1],['professional','Professional',15,1],['business','Business',39,5],['business_plus','Business Plus',79,20]]){
+ for(const [key,title,price,seats] of [['free','Free',0,1],['business','Business',29,5],['business_plus','Business Pro',59,20]]){
   const entry=pricing.plans[key],allowance=pricing.usageLimits.plans[key];
   assert.equal(entry.priceMinor,price*100);assert.equal(entry.maxUsers,seats);
   assert.equal(example.plans[key].ai,allowance.ai);assert.equal(example.plans[key].search,allowance.search);
@@ -34,6 +34,11 @@ test('owner-approved standard prices and allowances are consistent in the public
   assert.ok(card.includes(allowance.ai.toLocaleString('en-US')+' AI requests'));
   assert.ok(card.includes(allowance.search.toLocaleString('en-US')+' web searches'));
  }
+ assert.equal(pricing.plans.professional.legacyOnly,true);
+ assert.equal(pricing.plans.enterprise.legacyOnly,true);
+ assert.equal(example.plans.professional.ai,pricing.usageLimits.plans.professional.ai);
+ assert.equal(example.plans.professional.search,pricing.usageLimits.plans.professional.search);
+ assert.doesNotMatch(html,/<h2>Professional<\/h2>|<h2>Enterprise<\/h2>|<h2>Business Plus<\/h2>/);
  assert.equal(configuredCustomerAIPolicy(JSON.stringify(example)),null);
  assert.match(html,/Checkout is not available yet/);
  assert.match(html,/web searches also use an AI request/);
