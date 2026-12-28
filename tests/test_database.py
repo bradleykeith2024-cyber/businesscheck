@@ -323,3 +323,36 @@ class DatabaseTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.db.execute("INSERT INTO initial_subscription_activations VALUES('attempt2','evt2','pay2','cus1','sub2',2592120,5184120,2592130)")
         self.assertEqual(self.db.execute("SELECT count(*) FROM payment_ledger").fetchone(),(1,))
+
+    def test_live_risk_and_settlement_isolated_from_sandbox_and_no_automatic_ban(self):
+        self.db.execute("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES('live1','w1','a','business','price_live_fixture',2900,'open','cs_live_fixture',100,100)")
+        self._activate_subscription(attempt='live1',event='evt_live',payment='pi_live',customer='cus_live',subscription='sub_live')
+        self._open_subscription_checkout('test2','w2','b')
+        self._activate_subscription(attempt='test2',event='evt_test',payment='pi_test',customer='cus_test',subscription='sub_test')
+        risk="INSERT INTO live_payment_risk_observations VALUES(?,?,?,?,?,?,?,?,?,?)"
+        self.db.execute(risk,('evt_risk','pi_live','ch_live','issfr_live','fraud_warning','actionable',2900,0,130,131))
+        self.assertEqual(self.db.execute("SELECT event_type FROM billing_events WHERE provider_event_id='evt_risk'").fetchone(),('live_payment_risk_observed',))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM account_restrictions").fetchone(),(0,))
+        self.assertEqual(self.db.execute("SELECT status,refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_live'").fetchone(),('succeeded',0))
+        for values in [
+            ('evt_other','pi_test','ch_test','du_test','dispute','needs_response',1500,0,130,131),
+            ('evt_other','pi_live','ch_different','issfr_live','fraud_warning','not_actionable',2900,0,132,133),
+            ('evt_other','pi_live','ch_live','re_live','refund','succeeded',2901,2900,132,133),
+            ('evt_risk','pi_live','ch_live','re_live','refund','pending',2900,0,132,133)
+        ]:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(risk,values)
+        settlement="INSERT INTO live_payment_settlement_observations VALUES(?,?,?,?,?,?,?,?,?,?)"
+        self.db.execute(settlement,('settle1','pi_live','ch_live','txn_live',2900,100,2800,'available',200,210))
+        for values in [
+            ('settle2','pi_test','ch_test','txn_test',1500,50,1450,'available',200,210),
+            ('settle2','pi_live','ch_other','txn_other',2900,100,2800,'available',200,210),
+            ('settle2','pi_live','ch_live','txn_live',2900,100,2900,'available',200,210)
+        ]:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(settlement,values)
+        for sql in ["DELETE FROM live_payment_risk_observations", "UPDATE live_payment_risk_observations SET provider_status='not_actionable'", "DELETE FROM live_payment_settlement_observations"]:
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.db.execute(sql)
+        self.assertEqual(self.db.execute("SELECT count(*) FROM live_payment_risk_observations").fetchone(),(1,))
+        self.assertEqual(self.db.execute("SELECT count(*) FROM live_payment_settlement_observations").fetchone(),(1,))
