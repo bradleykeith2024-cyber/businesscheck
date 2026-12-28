@@ -2,7 +2,7 @@ import {PUBLIC_ORIGIN,publicCustomerAccessAvailable} from './public-registration
 
 // Read-only release checks for the live Stripe catalog. This module cannot
 // create a customer, Checkout session, subscription, refund or transfer.
-const plans=Object.freeze({professional:1500,business:3900,business_plus:7900});
+const plans=Object.freeze({business:3900,business_plus:7900});
 const priceId=/^price_[A-Za-z0-9_]{1,122}$/;
 const accountId=/^acct_[A-Za-z0-9]{1,64}$/;
 const liveRestrictedKey=/^rk_live_[A-Za-z0-9_]{16,}$/;
