@@ -1,8 +1,8 @@
-// Stripe sandbox webhook signature verification, before JSON parsing.
+// Stripe webhook signature verification, before JSON parsing.
 // Reference: https://docs.stripe.com/webhooks/signature
 // A verified event is NOT proof of current payment status; retrieve provider
 // objects and reconcile them before invoking any billing mutation.
-export async function verifyStripeSandboxEvent({rawBody,signature,secret,now}){
+async function verifyStripeEvent({rawBody,signature,secret,now},livemode){
  if(!(rawBody instanceof Uint8Array)||rawBody.length===0||rawBody.length>1048576||typeof signature!=='string'||signature.length>4096||typeof secret!=='string'||!/^whsec_[A-Za-z0-9_]+$/.test(secret)||!Number.isSafeInteger(now)||now<0)return null;
  const timestamps=[],signatures=[];
  for(const field of signature.split(',')){
@@ -25,6 +25,10 @@ export async function verifyStripeSandboxEvent({rawBody,signature,secret,now}){
  if(!verified)return null;
  let event;
  try{event=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(rawBody));}catch{return null;}
- if(event?.object!=='event'||event.livemode!==false||event.account!=null||event.context!=null||!/^evt_[A-Za-z0-9_]{1,196}$/.test(event.id??'')||typeof event.type!=='string'||!Number.isSafeInteger(event.created)||event.created<0||event.created>now+300||!event.data?.object)return null;
+ if(event?.object!=='event'||event.livemode!==livemode||event.account!=null||event.context!=null||!/^evt_[A-Za-z0-9_]{1,196}$/.test(event.id??'')||typeof event.type!=='string'||!Number.isSafeInteger(event.created)||event.created<0||event.created>now+300||!event.data?.object)return null;
  return event;
 }
+
+// Mode is fixed by the server entry point, never supplied by an incoming event.
+export function verifyStripeSandboxEvent(args){return verifyStripeEvent(args,false);}
+export function verifyStripeLiveEvent(args){return verifyStripeEvent(args,true);}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHmac} from 'node:crypto';
-import {verifyStripeSandboxEvent} from '../server-preparation/stripe-webhook-signature.js';
+import {verifyStripeSandboxEvent,verifyStripeLiveEvent} from '../server-preparation/stripe-webhook-signature.js';
 const now=1800000000,secret='whsec_example_sandbox_secret';
 const event={id:'evt_example',object:'event',type:'checkout.session.completed',created:now,livemode:false,data:{object:{id:'cs_test_example'}}};
 const encode=value=>new TextEncoder().encode(JSON.stringify(value));
@@ -26,4 +26,13 @@ test('rejects authentic but live-mode or connected-account events',async()=>{
   const body=encode({...event,...change});
   assert.equal(await verify({rawBody:body,signature:signature(body)}),null);
  }
+});
+
+test('authentic live self-account events only, with their own signing secret',async()=>{
+ const liveSecret='whsec_fictional_live_secret',live={...event,livemode:true,data:{object:{id:'cs_live_example'}}};
+ const check=(value,key=liveSecret,timestamp=now)=>{const rawBody=encode(value);return verifyStripeLiveEvent({rawBody,signature:signature(rawBody,timestamp,key),secret:liveSecret,now});};
+ assert.deepEqual(await check(live),live);
+ for(const value of [event,{...live,account:'acct_foreign'},{...live,context:'acct_foreign'},{...live,created:now+301}])assert.equal(await check(value),null);
+ assert.equal(await check(live,secret),null);assert.equal(await check(live,liveSecret,now-301),null);
+ const body=encode(live);assert.equal(await verifyStripeSandboxEvent({rawBody:body,signature:signature(body,now,liveSecret),secret:liveSecret,now}),null);
 });
