@@ -1,6 +1,6 @@
 import {configuredCustomerAIPolicy} from './customer-ai-policy.js';
 import {configuredTeamSeatLimits} from './seat-limits.js';
-import {checkoutPlans} from './checkout-gate.js';
+import {newCheckoutPlans} from './checkout-gate.js';
 
 // Mirror the approved pricing.json schedule in plain JS for the Pages
 // Functions bundler; regression tests verify agreement across both sources.
@@ -25,10 +25,13 @@ export function launchConfiguration(env,prices,pilot){
  const workspaceBudgetsCover=allPlans&&keys.every(k=>BigInt(policy.plans[k].costMicros)>=fullBudget(k));
  const platformCoversLargest=allPlans&&keys.every(k=>BigInt(policy.platformCeiling)>=fullBudget(k));
  const seats=configuredTeamSeatLimits(env.CUSTOMER_TEAM_SEAT_LIMITS);
- const pricePlansComplete=prices.length===checkoutPlans.length&&checkoutPlans.every(k=>prices.some(p=>p.plan===k));
+ // Only purchasable plans are launch-priced. Historical Professional may remain
+ // configured at its recorded test price without becoming purchasable again.
+ const purchasePrices=prices.filter(p=>newCheckoutPlans.includes(p.plan));
+ const pricePlansComplete=purchasePrices.length===newCheckoutPlans.length&&newCheckoutPlans.every(k=>purchasePrices.some(p=>p.plan===k));
  return {
   standardTestPricesConfigured:pricePlansComplete,
-  testPricesMatchLaunchSchedule:pricePlansComplete&&checkoutPlans.every(k=>prices.find(p=>p.plan===k).amountMinor===standard[k].price),
+  testPricesMatchLaunchSchedule:pricePlansComplete&&newCheckoutPlans.every(k=>purchasePrices.find(p=>p.plan===k).amountMinor===standard[k].price),
   aiPolicyValid:!!policy,
   standardAllowancesMatchSchedule:allowanceMatch,
   workspaceBudgetsCoverAllowances:workspaceBudgetsCover,

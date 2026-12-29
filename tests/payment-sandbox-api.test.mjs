@@ -29,7 +29,8 @@ async function fixture(t){
    return {success:true,results,meta:{changes:sql.prepare('SELECT total_changes() AS n').get().n-before}};
   }};}};}};
  sql.prepare("INSERT INTO payment_sandbox_environment VALUES(1,?,'isolated_test_only')").run(origin);
- const env={PAYMENT_SANDBOX_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',DB,PAYMENT_SANDBOX_ORIGIN:origin,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing,PAYMENT_SANDBOX_TIPS:'true',PAYMENT_SANDBOX_POLICY:JSON.stringify({enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'price_test'}}})};
+ const legacyPricePolicy={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'price_test'}}};
+ const env={PAYMENT_SANDBOX_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',DB,PAYMENT_SANDBOX_ORIGIN:origin,STRIPE_TEST_SECRET:secret,STRIPE_TEST_WEBHOOK_SECRET:signing,PAYMENT_SANDBOX_TIPS:'true',PAYMENT_SANDBOX_POLICY:JSON.stringify({...legacyPricePolicy,prices:{...legacyPricePolicy.prices,business:{amountMinor:2900,providerPriceId:'price_business'}}})};
  function call({account='a',body,host=origin,requestOrigin=origin,override={},raw}={}){
   const headers={Origin:requestOrigin,'Content-Type':'application/json',...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{})};
   const post=body!==undefined||raw!==undefined;
@@ -44,7 +45,7 @@ async function fixture(t){
   return handler({request:new Request(origin+'/api/'+kind+'-sandbox'+query,{method:post?'POST':'GET',headers:{Origin:requestOrigin,'Content-Type':'application/json',...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{})},...(post?{body:JSON.stringify(body)}:{})}),env:{...env,PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
  }
  function readiness({account='b',override={},host=origin,query=''}={}){
-  return readinessGet({request:new Request(host+'/api/staging-readiness'+query,{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
+  return readinessGet({request:new Request(host+'/api/staging-readiness'+query,{headers:account?{Cookie:'__Host-bc_session='+tokens[account]}:{}}),env:{...env,PAYMENT_SANDBOX_POLICY:JSON.stringify(legacyPricePolicy),PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["b"]',...override}});
  }
  function reconciliation({account='b',query='',override={},body,requestOrigin=origin}={}){
   const post=body!==undefined;
@@ -73,13 +74,26 @@ test('Stripe-hosted checkout accepts both observed routes only with the exact te
 test('only owners see their own checkout options, with no provider identifiers',async t=>{
  const {call}=await fixture(t);
  const r=await call();assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');
- const d=await r.json();assert.deepEqual(d.plans,[{plan:'professional',amountMinor:1500}]);assert.deepEqual(d.workspaces.map(w=>w.id),['w1']);assert.equal(d.testMode,true);assert.ok(!JSON.stringify(d).includes('price_test'));
+ const d=await r.json();assert.deepEqual(d.plans,[{plan:'business',amountMinor:2900}]);assert.deepEqual(d.workspaces.map(w=>w.id),['w1']);assert.equal(d.testMode,true);assert.ok(!JSON.stringify(d).includes('price_test'));assert.ok(!JSON.stringify(d).includes('price_business'));
  assert.deepEqual((await (await call({account:'b'})).json()).workspaces.map(w=>w.id),['w2']);
  assert.equal((await call({account:null})).status,401);
 });
+test('Professional is hidden and cannot create a new sandbox checkout, while both launch plans are offered',async t=>{
+ const {call,sql}=await fixture(t);
+ const policy={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:100,providerPriceId:'price_legacy'},business:{amountMinor:2900,providerPriceId:'price_business'},business_plus:{amountMinor:5900,providerPriceId:'price_pro'}}};
+ const override={PAYMENT_SANDBOX_POLICY:JSON.stringify(policy)};
+ t.mock.method(globalThis,'fetch',async()=>assert.fail('retired plan must not contact Stripe'));
+ const view=await (await call({override})).json();
+ assert.deepEqual(view.plans,[{plan:'business',amountMinor:2900},{plan:'business_plus',amountMinor:5900}]);
+ assert.equal((await call({body:{workspace:'w1',action:'subscription',plan:'professional'},override})).status,409);
+ assert.equal(sql.prepare('SELECT COUNT(*) AS n FROM checkout_attempts').get().n,0);
+ const legacyOnly={PAYMENT_SANDBOX_POLICY:JSON.stringify({...policy,prices:{professional:policy.prices.professional}})};
+ const legacyView=await (await call({override:legacyOnly})).json();
+ assert.deepEqual(legacyView.plans,[]);assert.equal(legacyView.workspaces[0].checkoutAvailable,false);
+});
 test('unauthorized requests, cross-origin posts and invalid bodies cannot create checkout',async t=>{
  const {call,sql}=await fixture(t);
- const body={workspace:'w1',action:'subscription',plan:'professional'};
+ const body={workspace:'w1',action:'subscription',plan:'business'};
  assert.equal((await call({account:'b',body})).status,409);
  assert.equal((await call({account:null,body})).status,401);
  assert.equal((await call({requestOrigin:'https://other.example',body})).status,403);
@@ -92,26 +106,26 @@ test('authenticated checkout reserves once, uses approved price and returns to s
  const {call,sql}=await fixture(t);let calls=0;
  t.mock.method(globalThis,'fetch',async (url,options)=>{
   calls++;assert.equal(options.redirect,'manual');
-  if(url.endsWith('/prices/price_test'))return Response.json({id:'price_test',object:'price',livemode:false,active:true,type:'recurring',currency:'usd',unit_amount:1500,recurring:{interval:'month',interval_count:1,usage_type:'licensed'},billing_scheme:'per_unit'});
+  if(url.endsWith('/prices/price_business'))return Response.json({id:'price_business',object:'price',livemode:false,active:true,type:'recurring',currency:'usd',unit_amount:2900,recurring:{interval:'month',interval_count:1,usage_type:'licensed'},billing_scheme:'per_unit'});
   assert.ok(url.endsWith('/checkout/sessions'));const p=new URLSearchParams(options.body);
-  assert.equal(p.get('line_items[0][price]'),'price_test');assert.equal(p.get('success_url'),origin+'/payment-sandbox.html');assert.equal(p.get('cancel_url'),origin+'/payment-sandbox.html');
+  assert.equal(p.get('line_items[0][price]'),'price_business');assert.equal(p.get('success_url'),origin+'/payment-sandbox.html');assert.equal(p.get('cancel_url'),origin+'/payment-sandbox.html');
   const id=p.get('client_reference_id');assert.equal(options.headers['Idempotency-Key'],'businesscheck/checkout/'+id);
-  return Response.json({id:'cs_test_mock',object:'checkout.session',livemode:false,status:'open',mode:'subscription',client_reference_id:id,metadata:{workspace_id:'w1'},amount_total:1500,currency:'usd',url:'https://checkout.stripe.com/g/pay/cs_test_mock#test_fragment'});
+  return Response.json({id:'cs_test_mock',object:'checkout.session',livemode:false,status:'open',mode:'subscription',client_reference_id:id,metadata:{workspace_id:'w1'},amount_total:2900,currency:'usd',url:'https://checkout.stripe.com/g/pay/cs_test_mock#test_fragment'});
  });
- const body={workspace:'w1',action:'subscription',plan:'professional',amountMinor:1};
+ const body={workspace:'w1',action:'subscription',plan:'business',amountMinor:1};
  const r=await call({body});assert.equal(r.status,200);const result=await r.json();assert.equal(result.testMode,true);assert.equal(result.url,'https://checkout.stripe.com/g/pay/cs_test_mock#test_fragment');
  assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'open');
  assert.equal((await call({body})).status,409);assert.equal(calls,2);
 });
-const approvedStripePrice={id:'price_test',object:'price',livemode:false,active:true,type:'recurring',currency:'usd',unit_amount:1500,recurring:{interval:'month',interval_count:1,usage_type:'licensed'},billing_scheme:'per_unit'};
+const approvedBusinessPrice={id:'price_business',object:'price',livemode:false,active:true,type:'recurring',currency:'usd',unit_amount:2900,recurring:{interval:'month',interval_count:1,usage_type:'licensed'},billing_scheme:'per_unit'};
 test('read-only price failure records a failed attempt without calling checkout POST, and permits a new preflight',async t=>{
  const {call,sql}=await fixture(t);let reject=true,gets=0,posts=0;
  t.mock.method(globalThis,'fetch',async (url,options)=>{
-  if(options.method==='GET'){gets++;assert.ok(url.endsWith('/prices/price_test'));return reject?new Response('provider detail must not be returned',{status:404}):Response.json(approvedStripePrice);}
+  if(options.method==='GET'){gets++;assert.ok(url.endsWith('/prices/price_business'));return reject?new Response('provider detail must not be returned',{status:404}):Response.json(approvedBusinessPrice);}
   posts++;const id=new URLSearchParams(options.body).get('client_reference_id');
-  return Response.json({id:'cs_test_retry',object:'checkout.session',livemode:false,status:'open',mode:'subscription',client_reference_id:id,metadata:{workspace_id:'w1'},amount_total:1500,currency:'usd',url:'https://checkout.stripe.com/c/pay/cs_test_retry'});
+  return Response.json({id:'cs_test_retry',object:'checkout.session',livemode:false,status:'open',mode:'subscription',client_reference_id:id,metadata:{workspace_id:'w1'},amount_total:2900,currency:'usd',url:'https://checkout.stripe.com/c/pay/cs_test_retry'});
  });
- const body={workspace:'w1',action:'subscription',plan:'professional'};
+ const body={workspace:'w1',action:'subscription',plan:'business'};
  const failure=await call({body});assert.equal(failure.status,503);assert.deepEqual(await failure.json(),{error:'Test checkout configuration unavailable.'});
  assert.deepEqual(sql.prepare('SELECT state,provider_session_id FROM checkout_attempts').all().map(r=>({...r})),[{state:'failed',provider_session_id:null}]);assert.equal(posts,0);assert.equal(gets,1);
  reject=false;assert.equal((await call({body})).status,200);assert.equal(posts,1);assert.equal(gets,2);
@@ -123,7 +137,7 @@ test('Cloudflare-compatible Stripe transport rejects preflight redirects without
   requests++;assert.equal(options.redirect,'manual');assert.equal(options.method,'GET');assert.equal(new URL(url).origin,'https://api.stripe.com');
   return new Response(null,{status:302,headers:{Location:'https://untrusted.example/redirect'}});
  });
- const r=await call({body:{workspace:'w1',action:'subscription',plan:'professional'}});
+ const r=await call({body:{workspace:'w1',action:'subscription',plan:'business'}});
  assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'Test checkout configuration unavailable.'});
  assert.equal(requests,1);assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'failed');
 });
@@ -131,31 +145,31 @@ test('Stripe checkout POST redirect remains uncertain and cannot be retried',asy
  const {call,sql}=await fixture(t);let gets=0,posts=0;
  t.mock.method(globalThis,'fetch',async(url,options)=>{
   assert.equal(options.redirect,'manual');assert.equal(new URL(url).origin,'https://api.stripe.com');
-  if(options.method==='GET'){gets++;return Response.json(approvedStripePrice);}
+  if(options.method==='GET'){gets++;return Response.json(approvedBusinessPrice);}
   posts++;return new Response(null,{status:307,headers:{Location:'https://untrusted.example/redirect'}});
  });
- const body={workspace:'w1',action:'subscription',plan:'professional'};
+ const body={workspace:'w1',action:'subscription',plan:'business'};
  assert.equal((await call({body})).status,503);assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
  assert.equal((await call({body})).status,409);assert.equal(gets,1);assert.equal(posts,1);assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
 });
 test('a mismatched read-only test price is failed safely before Stripe session creation',async t=>{
  const {call,sql}=await fixture(t);let calls=0;
- t.mock.method(globalThis,'fetch',async (url,options)=>{calls++;assert.equal(options.method,'GET');return Response.json({...approvedStripePrice,unit_amount:1});});
- assert.equal((await call({body:{workspace:'w1',action:'subscription',plan:'professional'}})).status,503);
+ t.mock.method(globalThis,'fetch',async (url,options)=>{calls++;assert.equal(options.method,'GET');return Response.json({...approvedBusinessPrice,unit_amount:1});});
+ assert.equal((await call({body:{workspace:'w1',action:'subscription',plan:'business'}})).status,503);
  assert.equal(calls,1);assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'failed');
 });
 test('a failed database write during price preflight keeps the reservation blocked',async t=>{
  const {call,sql,DB}=await fixture(t);let calls=0;
  t.mock.method(globalThis,'fetch',async (url,options)=>{calls++;assert.equal(options.method,'GET');return new Response('bad price',{status:404});});
  const brokenDB={prepare(query){if(query.startsWith('UPDATE checkout_attempts SET state='))return {bind(){return {run:async()=>({success:false})};}};return DB.prepare(query);}};
- const body={workspace:'w1',action:'subscription',plan:'professional'};
+ const body={workspace:'w1',action:'subscription',plan:'business'};
  const r=await call({body,override:{DB:brokenDB}});assert.equal(r.status,503);assert.deepEqual(await r.json(),{error:'Checkout requires reconciliation.'});
  assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'creating');assert.equal((await call({body})).status,409);assert.equal(calls,1);
 });
 test('ambiguous session creation after successful price preflight remains blocked for reconciliation',async t=>{
  const {call,sql}=await fixture(t);let gets=0,posts=0;
- t.mock.method(globalThis,'fetch',async (url,options)=>{if(options.method==='GET'){gets++;return Response.json(approvedStripePrice);}posts++;throw Error('simulated transport interruption');});
- const body={workspace:'w1',action:'subscription',plan:'professional'};
+ t.mock.method(globalThis,'fetch',async (url,options)=>{if(options.method==='GET'){gets++;return Response.json(approvedBusinessPrice);}posts++;throw Error('simulated transport interruption');});
+ const body={workspace:'w1',action:'subscription',plan:'business'};
  const failure=await call({body});assert.equal(failure.status,503);assert.deepEqual(await failure.json(),{error:'Checkout requires reconciliation.'});
  assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');assert.equal((await call({body})).status,409);assert.equal(gets,1);assert.equal(posts,1);
  assert.equal(sql.prepare('SELECT count(*) AS n FROM payment_ledger').get().n,0);
@@ -164,9 +178,10 @@ test('a pre-existing uncertain reservation is never released by the new read-onl
  const {call,sql,now}=await fixture(t);let calls=0;
  sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,created_at,updated_at) VALUES('old_attempt','w1','a','professional','price_test',1500,'uncertain',?,?)").run(now-60,now-60);
  t.mock.method(globalThis,'fetch',async()=>{calls++;throw Error('unexpected');});
- assert.equal((await call({body:{workspace:'w1',action:'subscription',plan:'professional'}})).status,409);
+ assert.equal((await call({body:{workspace:'w1',action:'subscription',plan:'business'}})).status,409);
  assert.equal(calls,0);assert.equal(sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
 });
+const approvedStripePrice={...approvedBusinessPrice,id:'price_test',unit_amount:1500};
 test('signed webhook replay is acknowledged; invalid or live event is rejected',async t=>{
  const {sql,now,eventRequest}=await fixture(t);
  const event={object:'event',id:'evt_test',created:now,livemode:false,type:'checkout.session.completed',data:{object:{id:'cs_test_mock'}}};
@@ -494,7 +509,7 @@ test('invalid or ambiguous Stripe price policy is unavailable before any checkou
  assert.equal(reads,0);assert.equal(sql.prepare('SELECT count(*) AS n FROM checkout_attempts').get().n,0);
  const valid={...base,prices:{...base.prices,business:{amountMinor:3900,providerPriceId:'price_distinct'}}};
  const d=await (await call({override:{PAYMENT_SANDBOX_POLICY:JSON.stringify(valid)}})).json();
- assert.deepEqual(d.plans,[{plan:'professional',amountMinor:1500},{plan:'business',amountMinor:3900}]);assert.equal(d.workspaces[0].checkoutAvailable,true);
+ assert.deepEqual(d.plans,[{plan:'business',amountMinor:3900}]);assert.equal(d.workspaces[0].checkoutAvailable,true);
  assert.equal(stagingChecks({PAYMENT_SANDBOX_POLICY:JSON.stringify(valid)},origin).checks.stripeTestPrices,true);
 });
 

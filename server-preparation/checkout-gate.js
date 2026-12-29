@@ -2,7 +2,9 @@ import {restrictionStatus} from './restrictions.js';
 
 // Provider-neutral checkout gate. A provider adapter must still create the hosted
 // session with a durable idempotency key and reconcile signed provider events.
+// Keep historical Professional prices readable for signed event reconciliation.
 export const checkoutPlans=Object.freeze(['professional','business','business_plus']);
+export const newCheckoutPlans=Object.freeze(['business','business_plus']);
 
 export function checkoutPrice(policy,plan){
  if(!checkoutPlans.includes(plan)||!policy||policy.enabled!==true||policy.currency!=='USD'||policy.interval!=='month')return null;
@@ -13,6 +15,7 @@ export function checkoutPrice(policy,plan){
 
 export async function authorizeCheckout(db,{account,workspace,plan,policy,now}){
  if(!db||typeof account!=='string'||!account||typeof workspace!=='string'||!workspace||workspace.length>128||!Number.isSafeInteger(now))return {allowed:false,reason:'invalid_context'};
+ if(!newCheckoutPlans.includes(plan))return {allowed:false,reason:'checkout_unavailable'};
  const price=checkoutPrice(policy,plan);
  if(!price)return {allowed:false,reason:'checkout_unavailable'};
  const membership=await db.prepare("SELECT role FROM memberships WHERE account_id=? AND workspace_id=? AND role='owner'").bind(account,workspace).first();

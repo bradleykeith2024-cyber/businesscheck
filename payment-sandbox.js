@@ -1,6 +1,6 @@
 import {customerRequest} from './customer-api.js';
 const $=id=>document.getElementById(id);
-const names={free:'Free',professional:'Professional',business:'Business',business_plus:'Business Plus',enterprise:'Enterprise'};
+const names={free:'Free',professional:'Professional',business:'Business',business_plus:'Business Pro',enterprise:'Enterprise'};
 let model=null,busy=false;
 const setStatus=s=>{$('status').textContent=s;};
 const selected=()=>model?.workspaces.find(w=>w.id===$('workspace').value);
