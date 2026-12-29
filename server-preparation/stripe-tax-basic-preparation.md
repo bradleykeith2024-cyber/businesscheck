@@ -56,7 +56,7 @@ and their existing prices set to exclusive tax. No live settings, payment,
 subscription, invoice or real customer address was created by these tests.
 The unrelated $1 sandbox test product was unchanged.
 
-A sandbox Tax Calculation for two hypothetical Kentucky line items returned
+The first sandbox Tax Calculation (original $29/$59 catalog, now historical) for two hypothetical Kentucky line items returned
 `standard_rated`, 6%: $29 + $1.74 = $30.74 and $59 + $3.54 = $62.54.
 A separate hypothetical Indiana calculation returned `not_collecting`,
 zero for both line items. That is evidence of current provider configuration,
@@ -66,6 +66,14 @@ price matched the expected exclusive invoice and line tax shapes: draft,
 `automatic_tax.status=complete`, pre-tax subtotal $29, tax $1.74, total
 $30.74, amount paid zero. This confirms representative preview fields but
 is not a real subscription invoice, paid invoice or Checkout acceptance.
+
+On owner approval, the launch catalog was revised to $19 Business and $49
+Business Pro, exclusive of tax. Two new monthly Prices were created on the
+same sandbox Products and read back as their defaults; prior Prices remain
+unchanged for history. The $1 test product remains unchanged. A fresh
+hypothetical Kentucky calculation confirmed standard-rated 6%: $19 + $1.14
+= $20.14; $49 + $2.94 = $51.94. No subscription was created, repriced, or
+charged. Do not select the superseded Prices for new reservations.
 
 All setup and calculated results were read back as sandbox. This only
 verifies calculation previews, not Checkout, invoice, renewal, refund or tax

@@ -58,10 +58,10 @@ Trigger-backed payment, refund, dispute, fraud-decision and manual expiry-recove
 
 A new checkout reservation whose read-only price preflight fails can be recorded as `failed` (only if the outcome write succeeds). Any ambiguous result after checkout creation is requested remains `uncertain`, regardless of whether a session identifier was returned. This change never clears previously uncertain reservations. If a previous attempt has no verified provider session ID, reconcile Stripe's test request/session records before authorizing another attempt; do not manually delete or reclassify it based on the local price check alone.
 
-Create sandbox products and monthly recurring USD prices; quantity 1, licensed, per-unit, no trial, no discounts, no automatic tax for this restricted test configuration. Use the two owner-approved new-purchase plans (Business $29/month and Business Pro $59/month). Professional is retired from new checkout and may remain in the private test policy solely to verify historical records, at its actual existing fixture amount and provider price. Do not alter historical price or subscription mappings merely to match launch pricing.
+Create sandbox products and monthly recurring USD prices; quantity 1, licensed, per-unit, no trial, no discounts, no automatic tax for this restricted test configuration. Use the two owner-approved new-purchase plans (Business $19/month and Business Pro $49/month). Professional is retired from new checkout and may remain in the private test policy solely to verify historical records, at its actual existing fixture amount and provider price. Do not alter historical price or subscription mappings merely to match launch pricing.
 
 ```json
-{"enabled":true,"currency":"USD","interval":"month","prices":{"business":{"amountMinor":2900,"providerPriceId":"price_REPLACE_BUSINESS_TEST"},"business_plus":{"amountMinor":5900,"providerPriceId":"price_REPLACE_BUSINESS_PRO_TEST"}}}
+{"enabled":true,"currency":"USD","interval":"month","prices":{"business":{"amountMinor":1900,"providerPriceId":"price_REPLACE_BUSINESS_TEST"},"business_plus":{"amountMinor":4900,"providerPriceId":"price_REPLACE_BUSINESS_PRO_TEST"}}}
 ```
 
 Configure a sandbox customer portal with invoice history and payment method updates enabled, plan changes disabled, cancellation at period end and no proration. Verify provider response fields against the pinned 2025-08-27.basil API version.

@@ -279,6 +279,8 @@ try{
    assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');
    await page.goto(origin+'/membership-preview.html');
    await page.getByRole('heading',{name:'Build your business. Not your credit balance.'}).waitFor();
+   assert.equal(await page.getByText('$19',{exact:true}).count(),1);
+   assert.equal(await page.getByText('$49',{exact:true}).count(),1);
    assert.equal(await page.getByRole('link',{name:'Return to BusinessCheck AI',exact:true}).getAttribute('href'),'/welcome.html');
    assert.equal(await page.getByRole('link',{name:'Customer sign-in',exact:true}).getAttribute('href'),'/account.html');
    assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');

@@ -1,3 +1,4 @@
+import {launchSubscriptionPrices} from './launch-catalog.js';
 // Proposed Stripe Tax Basic reconciliation component. NOT connected to any
 // checkout, webhook, database or provider call. Invoke only after authenticating
 // the provider and verifying payment identity, ownership and full capture.
@@ -52,7 +53,7 @@ const completeTax=x=>obj(x)&&x.enabled===true&&x.status==='complete'&&(x.liabili
 export function verifyExclusiveTaxEvidence({price,invoice,subscription,checkoutSession=null,initial,reviewedCollectionRegions=[],reviewedZeroTaxRules=[]}={}){
  if(typeof initial!=='boolean'||!obj(price)||!obj(invoice)||!obj(subscription)||!Array.isArray(reviewedZeroTaxRules)||!Array.isArray(reviewedCollectionRegions))return null;
  const base=price.unit_amount;
- if(![2900,5900].includes(base)||price.currency!=='usd'||price.tax_behavior!=='exclusive'||!id(price.id,'price_')||
+ if(!Object.values(launchSubscriptionPrices).includes(base)||price.currency!=='usd'||price.tax_behavior!=='exclusive'||!id(price.id,'price_')||
   !completeTax(invoice.automatic_tax)||subscription.automatic_tax?.enabled!==true||
   (subscription.automatic_tax.liability!=null&&subscription.automatic_tax.liability.type!=='self')||
   !empty(invoice.default_tax_rates)||!empty(subscription.default_tax_rates)||

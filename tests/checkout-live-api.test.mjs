@@ -6,7 +6,7 @@ import {sessionHash} from '../server-preparation/sessions.js';
 import {onRequestGet} from '../functions/api/membership.js';
 import {onRequestPost} from '../functions/api/checkout-live.js';
 const origin='https://businesscheckai.com';
-const prices={business:{amountMinor:2900,providerPriceId:'price_b_fixture'},business_plus:{amountMinor:5900,providerPriceId:'price_bp_fixture'}};
+const prices={business:{amountMinor:1900,providerPriceId:'price_b_fixture'},business_plus:{amountMinor:4900,providerPriceId:'price_bp_fixture'}};
 const body={workspace:'w1',plan:'business',confirmation:'START PAID SUBSCRIPTION'};
 async function fixture(t){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());
@@ -74,7 +74,7 @@ test('explicit confirmation, authenticated owner, restrictions and seat capacity
 });
 test('approved owner checkout durably reserves before one provider POST, does not grant access',async t=>{
  const {call,sql}=await fixture(t);let post=0;
- const calls=mockStripe(t,{beforePost:id=>{post++;const a=attempts(sql)[0];assert.equal(a.id,id);assert.equal(a.state,'creating');assert.equal(a.amount_minor,5900);}});
+ const calls=mockStripe(t,{beforePost:id=>{post++;const a=attempts(sql)[0];assert.equal(a.id,id);assert.equal(a.state,'creating');assert.equal(a.amount_minor,4900);}});
  const input={...body,plan:'business_plus'};
  const r=await call({input});assert.equal(r.status,200);assert.deepEqual(await r.json(),{checkoutCreated:true,url:'https://checkout.stripe.com/c/pay/cs_live_fixture#fictional'});
  assert.equal(attempts(sql)[0].state,'open');assert.equal(attempts(sql)[0].provider_session_id,'cs_live_fixture');assert.equal(payments(sql),0);
@@ -122,11 +122,11 @@ test('repeated new preflight failures are rate limited without another provider 
 test('membership offers only locally eligible plans without provider calls or IDs, and hides unresolved checkout',async t=>{
  const {sql,now,membership}=await fixture(t);const calls=mockStripe(t);
  const read=async args=>{const r=await membership(args);assert.equal(r.status,200);return r.json();};
- let d=await read();assert.equal(d.checkoutAvailable,true);assert.deepEqual(d.checkoutPlans,[{plan:'business',amountMinor:2900,currency:'USD',interval:'month',seats:5},{plan:'business_plus',amountMinor:5900,currency:'USD',interval:'month',seats:20}]);assert.ok(!JSON.stringify(d).includes('price_b_fixture'));
+ let d=await read();assert.equal(d.checkoutAvailable,true);assert.deepEqual(d.checkoutPlans,[{plan:'business',amountMinor:1900,currency:'USD',interval:'month',seats:5},{plan:'business_plus',amountMinor:4900,currency:'USD',interval:'month',seats:20}]);assert.ok(!JSON.stringify(d).includes('price_b_fixture'));
  for(const args of [{override:{LIVE_REFUND_EXECUTION_READY:'false'}},{host:'https://businesscheck-staging.pages.dev'}]){d=await read(args);assert.equal(d.checkoutAvailable,false);assert.deepEqual(d.checkoutPlans,[]);}
  assert.equal((await membership({account:'b'})).status,404);
  for(let i=0;i<4;i++)sql.prepare("INSERT INTO team_invitations(id,workspace_id,email,invited_by,created_at,expires_at) VALUES(?,'w1',?,'a',?,?)").run('inv'+i,'f'+i+'@example.test',now-10,now+60);
  d=await read();assert.deepEqual(d.checkoutPlans.map(p=>p.plan),['business_plus']);
- sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES('pending','w1','a','business_plus','price_bp_fixture',5900,?,?)").run(now,now);
+ sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES('pending','w1','a','business_plus','price_bp_fixture',4900,?,?)").run(now,now);
  d=await read();assert.equal(d.checkoutAvailable,false);assert.deepEqual(d.checkoutPlans,[]);assert.equal(calls.length,0);
 });

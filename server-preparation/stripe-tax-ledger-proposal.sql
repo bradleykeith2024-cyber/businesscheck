@@ -10,7 +10,7 @@ CREATE TABLE checkout_tax_modes (
 CREATE TRIGGER checkout_tax_mode_guard BEFORE INSERT ON checkout_tax_modes BEGIN
  SELECT CASE WHEN NOT EXISTS(SELECT 1 FROM checkout_attempts a
   WHERE a.id=NEW.attempt_id AND a.state='creating' AND a.provider_session_id IS NULL
-  AND ((a.plan_key='business' AND a.amount_minor=2900) OR (a.plan_key='business_plus' AND a.amount_minor=5900)))
+  AND ((a.plan_key='business' AND a.amount_minor=1900) OR (a.plan_key='business_plus' AND a.amount_minor=4900)))
  OR (NEW.environment='sandbox')<>EXISTS(SELECT 1 FROM payment_sandbox_environment)
  THEN RAISE(ABORT,'tax mode reservation invalid') END;
 END;
@@ -32,7 +32,7 @@ CREATE TABLE subscription_tax_payments (
  customer_id TEXT NOT NULL,
  subscription_id TEXT NOT NULL,
  kind TEXT NOT NULL CHECK(kind IN ('initial','renewal')),
- base_minor INTEGER NOT NULL CHECK(base_minor IN (2900,5900)),
+ base_minor INTEGER NOT NULL CHECK(base_minor IN (1900,4900)),
  tax_minor INTEGER NOT NULL CHECK(typeof(tax_minor)='integer' AND tax_minor>=0),
  gross_minor INTEGER NOT NULL CHECK(typeof(gross_minor)='integer' AND gross_minor=base_minor+tax_minor AND gross_minor>=base_minor),
  currency TEXT NOT NULL CHECK(currency='USD'),
@@ -51,7 +51,7 @@ CREATE TRIGGER subscription_tax_payment_guard BEFORE INSERT ON subscription_tax_
  SELECT CASE WHEN NOT EXISTS(
   SELECT 1 FROM checkout_attempts a JOIN checkout_tax_modes m ON m.attempt_id=a.id
   WHERE a.id=NEW.attempt_id AND a.amount_minor=NEW.base_minor AND
-   ((a.plan_key='business' AND NEW.base_minor=2900) OR (a.plan_key='business_plus' AND NEW.base_minor=5900))
+   ((a.plan_key='business' AND NEW.base_minor=1900) OR (a.plan_key='business_plus' AND NEW.base_minor=4900))
    AND ((m.environment='sandbox' AND substr(a.provider_session_id,1,8)='cs_test_' AND EXISTS(SELECT 1 FROM payment_sandbox_environment))
     OR (m.environment='live' AND substr(a.provider_session_id,1,8)='cs_live_' AND NOT EXISTS(SELECT 1 FROM payment_sandbox_environment)))
    AND ((NEW.kind='initial' AND a.state='open') OR (NEW.kind='renewal' AND a.state='completed'

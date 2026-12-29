@@ -82,7 +82,7 @@ const checkoutPlan=byId('checkout-plan'),checkoutConfirm=byId('checkout-confirm'
 function checkoutSelection(){return checkoutChoices.find(p=>p.plan===checkoutPlan.value);}
 function updateCheckoutButton(){checkoutButton.disabled=checkoutBusy||!checkoutConfirm.checked||!checkoutSelection()||details.hidden;}
 function renderCheckout(data){
- const known={business:{amountMinor:2900,seats:5},business_plus:{amountMinor:5900,seats:20}};
+ const known={business:{amountMinor:1900,seats:5},business_plus:{amountMinor:4900,seats:20}};
  const raw=Array.isArray(data.checkoutPlans)?data.checkoutPlans:[];
  checkoutChoices=data.checkoutAvailable===true?raw.filter(p=>p&&Object.hasOwn(known,p.plan)&&p.amountMinor===known[p.plan].amountMinor&&p.seats===known[p.plan].seats&&p.currency==='USD'&&p.interval==='month'):[];
  if(new Set(checkoutChoices.map(p=>p.plan)).size!==checkoutChoices.length)checkoutChoices=[];

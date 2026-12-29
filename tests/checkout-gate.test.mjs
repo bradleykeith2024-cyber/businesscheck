@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkoutPrice,authorizeCheckout} from '../server-preparation/checkout-gate.js';
 const now=1800000000;
-const policy={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'test_price'},business:{amountMinor:2900,providerPriceId:'price_business'}}};
+const policy={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'test_price'},business:{amountMinor:1900,providerPriceId:'price_business'}}};
 function setup({role='owner',restrictions=[],billing=null,success=true}={}){
  const db={prepare(sql){return {bind(...args){return {async first(){
   if(sql.includes('memberships')){assert.deepEqual(args,['account','workspace']);return {role};}
@@ -21,8 +21,8 @@ test('legacy Professional price remains readable but cannot reserve a new purcha
  assert.equal(checkoutPrice(policy,'professional').amountMinor,1500);
  assert.equal((await authorizeCheckout(db,{account:'account',workspace:'workspace',plan:'professional',policy,now})).reason,'checkout_unavailable');
  assert.equal((await setup().run()).price.plan,'business');
- const proPolicy={...policy,prices:{...policy.prices,business_plus:{amountMinor:5900,providerPriceId:'price_business_plus'}}};
- assert.equal((await setup().run({plan:'business_plus',policy:proPolicy})).price.amountMinor,5900);
+ const proPolicy={...policy,prices:{...policy.prices,business_plus:{amountMinor:4900,providerPriceId:'price_business_plus'}}};
+ assert.equal((await setup().run({plan:'business_plus',policy:proPolicy})).price.amountMinor,4900);
 });
 test('checkout is limited to workspace owners',async()=>{
  for(const role of ['admin','member',null])assert.equal((await setup({role}).run()).reason,'owner_required');
@@ -42,4 +42,13 @@ test('existing subscriptions require reconciliation rather than a second checkou
  const result=await setup({billing:{provider_customer_id:'cus_1',provider_subscription_id:null,plan_key:'free',status:'free'}}).run();
  assert.equal(result.providerCustomerId,'cus_1');
  assert.equal(result.allowed,true);
+});
+
+test('superseded Business and Pro prices remain readable for history but cannot reserve a new checkout',async()=>{
+ const db={prepare(){assert.fail('stale price must not query or write');}};
+ const old={...policy,prices:{business:{amountMinor:2900,providerPriceId:'price_old_b'},business_plus:{amountMinor:5900,providerPriceId:'price_old_pro'}}};
+ for(const [plan,amount] of [['business',2900],['business_plus',5900]]){
+  assert.equal(checkoutPrice(old,plan).amountMinor,amount);
+  assert.equal((await authorizeCheckout(db,{account:'account',workspace:'workspace',plan,policy:old,now})).reason,'checkout_unavailable');
+ }
 });

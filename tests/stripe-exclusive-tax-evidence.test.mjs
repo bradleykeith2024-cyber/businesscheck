@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {verifyExclusiveTaxEvidence as verify} from '../server-preparation/stripe-exclusive-tax-evidence.js';
 const list=x=>({has_more:false,data:[x]});
-function fixture({base=2900,tax=174,region='KY',reason='standard_rated',initial=true}={}){
+function fixture({base=1900,tax=114,region='KY',reason='standard_rated',initial=true}={}){
  const gross=base+tax;
- const price={id:base===2900?'price_business_fixture':'price_pro_fixture',unit_amount:base,currency:'usd',tax_behavior:'exclusive'};
+ const price={id:base===1900?'price_business_fixture':'price_pro_fixture',unit_amount:base,currency:'usd',tax_behavior:'exclusive'};
  const address={country:'US',state:region,postal_code:'42501',line1:'Fictional address'};
  const taxLine={type:'tax_rate_details',amount:tax,taxable_amount:base,tax_behavior:'exclusive',taxability_reason:reason,tax_rate_details:{tax_rate:'txr_fixture'}};
  const complete={enabled:true,status:'complete',liability:{type:'self'}};
@@ -20,17 +20,17 @@ function fixture({base=2900,tax=174,region='KY',reason='standard_rated',initial=
  return {price,invoice,subscription,checkoutSession,initial,reviewedCollectionRegions:[{country:"US",region:"KY"}],reviewedZeroTaxRules:[]};
 }
 test('both catalog plans distinguish base, automatic tax and gross (hypothetical KY fixtures, not a tax calculation)',()=>{
- for(const [base,tax] of [[2900,174],[5900,354]]){
+ for(const [base,tax] of [[1900,114],[4900,294]]){
   const f=fixture({base,tax});const actual=verify(f);
   assert.deepEqual(actual,{invoiceId:'in_fixture',baseMinor:base,taxMinor:tax,grossMinor:base+tax,currency:'USD',country:'US',region:'KY',taxabilityReasons:['standard_rated'],taxMode:'stripe_automatic_exclusive'});
   assert.ok(!JSON.stringify(actual).includes('42501'));assert.ok(!JSON.stringify(actual).includes('Fictional address'));
  }
 });
 test('renewal uses fresh invoice tax rather than the original charge amount',()=>{
- const f=fixture({base:5900,tax:413,region:'IN',initial:false});
+ const f=fixture({base:4900,tax:343,region:'IN',initial:false});
  assert.equal(verify(f),null); // Kentucky registration is not authority to collect Indiana tax.
  f.reviewedCollectionRegions.push({country:'US',region:'IN'}); // Synthetic separately reviewed region.
- assert.equal(verify(f)?.grossMinor,6313);
+ assert.equal(verify(f)?.grossMinor,5243);
  assert.equal(verify(f)?.region,'IN');
  const s=fixture();f.checkoutSession=s.checkoutSession;
  assert.equal(verify(f),null);
@@ -58,11 +58,11 @@ test('requires complete tax calculation, exclusive approved price and exact matc
   f=>{f.invoice.automatic_tax.liability={type:'account'}},
   f=>{f.price.tax_behavior='inclusive'},
   f=>{f.price.unit_amount=1500},
-  f=>{f.invoice.total_excluding_tax=2800},
-  f=>{f.invoice.total=2900},
-  f=>{f.invoice.amount_due=2900},
-  f=>{f.invoice.amount_paid=3073},
-  f=>{f.checkoutSession.amount_total=2900},
+  f=>{f.invoice.total_excluding_tax=1800},
+  f=>{f.invoice.total=1900},
+  f=>{f.invoice.amount_due=1900},
+  f=>{f.invoice.amount_paid=2013},
+  f=>{f.checkoutSession.amount_total=1900},
   f=>{f.checkoutSession.total_details.amount_tax=0},
   f=>{f.invoice.total_taxes[0].amount=-1},
   f=>{f.invoice.total_taxes[0].taxable_amount=Number.MAX_SAFE_INTEGER},
@@ -103,18 +103,18 @@ test('rejects unsupported discounts, credits, partial, multi-line, shipping, loc
  for(const [i,change] of changes.entries()){const f=fixture();change(f);assert.equal(verify(f),null,'case '+i);}
 });
 test('multiple distinct exclusive tax components reconcile without assuming one fixed rate',()=>{
- const f=fixture({tax:174});
- const second={...structuredClone(f.invoice.total_taxes[0]),amount:29,tax_rate_details:{tax_rate:'txr_fixture_local'}};
+ const f=fixture({tax:114});
+ const second={...structuredClone(f.invoice.total_taxes[0]),amount:19,tax_rate_details:{tax_rate:'txr_fixture_local'}};
  f.invoice.total_taxes.push(second);f.invoice.lines.data[0].taxes.unshift(structuredClone(second));
- f.invoice.total=f.invoice.amount_due=f.invoice.amount_paid=f.checkoutSession.amount_total=3103;
- f.checkoutSession.total_details.amount_tax=203;
- assert.equal(verify(f)?.taxMinor,203);
+ f.invoice.total=f.invoice.amount_due=f.invoice.amount_paid=f.checkoutSession.amount_total=2033;
+ f.checkoutSession.total_details.amount_tax=133;
+ assert.equal(verify(f)?.taxMinor,133);
  f.invoice.lines.data[0].taxes[0].tax_rate_details.tax_rate='txr_mismatch';
  assert.equal(verify(f),null);
 });
 
 import {verifyLiveStripeTaxedInvoicePayment,verifySandboxStripeTaxedInvoicePayment,verifyLiveStripeInvoicePayment} from '../server-preparation/stripe-initial-payment.js';
-function paymentFixture({live=true,initial=true,base=2900,tax=174}={}){
+function paymentFixture({live=true,initial=true,base=1900,tax=114}={}){
  const f=fixture({base,tax,initial});
  const now=1800000000,sub=f.subscription,inv=f.invoice,gross=base+tax;
  Object.assign(sub,{object:'subscription',livemode:live,status:'active'});
@@ -135,20 +135,20 @@ function paymentFixture({live=true,initial=true,base=2900,tax=174}={}){
 }
 test('separate taxed-payment verifier reconstructs full captured gross for both modes, initial and renewal',async()=>{
  for(const live of [true,false])for(const initial of [true,false]){
-  const f=paymentFixture({live,initial,base:5900,tax:354});
+  const f=paymentFixture({live,initial,base:4900,tax:294});
   const result=await f.run();
-  assert.equal(result?.amountPaidMinor,6254);assert.equal(result?.taxEvidence.baseMinor,5900);
-  assert.equal(result?.taxEvidence.taxMinor,354);assert.equal(f.reads.length,3);
+  assert.equal(result?.amountPaidMinor,5194);assert.equal(result?.taxEvidence.baseMinor,4900);
+  assert.equal(result?.taxEvidence.taxMinor,294);assert.equal(f.reads.length,3);
  }
 });
 test('taxed verifier refuses mismatched catalog, partial or disputed charge, wrong invoice payment and cross-mode session',async()=>{
  for(const change of [
-  f=>{f.options.expectedBaseMinor=5900},f=>{f.options.expectedPriceId='price_wrong'},
+  f=>{f.options.expectedBaseMinor=4900},f=>{f.options.expectedPriceId='price_wrong'},
   f=>{f.options.checkoutSession.livemode=false},f=>{f.options.checkoutSession.id='cs_test_fixture'},
-  f=>{f.records['invoice_payments?invoice=in_fixture&limit=2&status=paid'].data[0].amount_paid=2900},
+  f=>{f.records['invoice_payments?invoice=in_fixture&limit=2&status=paid'].data[0].amount_paid=1900},
   f=>{f.records['invoice_payments?invoice=in_fixture&limit=2&status=paid'].data[0].invoice='in_wrong'},
-  f=>{f.records['payment_intents/pi_fixture'].amount_received=2900},
-  f=>{f.records['charges/ch_fixture'].amount_captured=2900},
+  f=>{f.records['payment_intents/pi_fixture'].amount_received=1900},
+  f=>{f.records['charges/ch_fixture'].amount_captured=1900},
   f=>{f.records['charges/ch_fixture'].refunded=true},
   f=>{f.records['charges/ch_fixture'].disputed=true}
  ]){
@@ -163,7 +163,7 @@ test('positive collection and zero-tax cases require distinct reviewed jurisdict
  const f=fixture();
  f.reviewedCollectionRegions=[];assert.equal(verify(f),null);
  f.reviewedCollectionRegions=[{country:'US',region:'IN'}];assert.equal(verify(f),null);
- f.reviewedCollectionRegions=[{country:'US',region:'KY'}];assert.equal(verify(f)?.taxMinor,174);
+ f.reviewedCollectionRegions=[{country:'US',region:'KY'}];assert.equal(verify(f)?.taxMinor,114);
  const z=fixture({tax:0,reason:'not_collecting'});
  z.reviewedZeroTaxRules=[{country:'US',region:'KY',reason:'not_collecting'}];
  assert.equal(verify(z),null); // active collection registration cannot be silently skipped

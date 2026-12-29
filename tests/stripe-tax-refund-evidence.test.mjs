@@ -12,7 +12,7 @@ function fixture({live=false,tax=174,base=2900}={}){
  return {record,invoice,paymentIntent,charge,refund,subscription,live,now};
 }
 test('full gross including tax in either mode produces monetary evidence but never certifies a tax-report adjustment',()=>{
- for(const live of [true,false])for(const [base,tax] of [[2900,174],[5900,354],[2900,0]]){
+ for(const live of [true,false])for(const [base,tax] of [[1900,114],[4900,294],[2900,174],[5900,354],[1900,0]]){
   const f=fixture({live,base,tax}),r=verify(f);
   assert.deepEqual(r,{paymentId:'pi_fixture',invoiceId:'in_fixture',refundId:'re_fixture',baseMinor:base,taxMinor:tax,grossMinor:base+tax,currency:'USD',taxReportVerified:false});
  }

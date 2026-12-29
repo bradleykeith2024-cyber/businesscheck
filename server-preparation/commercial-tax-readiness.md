@@ -7,7 +7,7 @@ permission to configure a fee-bearing provider product or charge anyone.
 
 ## Current gap
 
-The approved monthly catalog prices are USD 29 and USD 59 before any
+The approved monthly catalog prices are USD 19 and USD 49 before any
 applicable separately collected tax (Free remains USD 0). The current
 checkout adapter sends automatic tax disabled. Its initial payment and
 renewal reconciliation, subscription activation triggers and refund
@@ -69,8 +69,8 @@ For a hypothetical properly classified taxable Kentucky sale at a verified
 
 | Plan | Base cents | Tax cents | Gross cents |
 | --- | ---: | ---: | ---: |
-| Business | 2900 | 174 | 3074 |
-| Business Pro | 5900 | 354 | 6254 |
+| Business | 1900 | 114 | 2014 |
+| Business Pro | 4900 | 294 | 5194 |
 
 The current no-collection adapters must reject these gross charges;
 future tax-aware adapters must admit only properly reconstructed and

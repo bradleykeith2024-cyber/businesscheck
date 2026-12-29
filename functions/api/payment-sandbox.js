@@ -2,6 +2,7 @@ import {sandboxPaymentConfig} from '../../server-preparation/sandbox-access.js';
 import {restrictionStatus} from '../../server-preparation/restrictions.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
 import {newCheckoutPlans} from '../../server-preparation/checkout-gate.js';
+import {isLaunchSubscriptionPrice} from '../../server-preparation/launch-catalog.js';
 import {reserveCheckout,recordCheckoutCreation} from '../../server-preparation/checkout-attempts.js';
 import {reserveTip,recordTipCreation} from '../../server-preparation/voluntary-tips.js';
 import {createStripeSandbox,stripeSandboxPrices} from '../../server-preparation/stripe-sandbox.js';
@@ -79,7 +80,7 @@ export async function onRequestGet({request,env}){
   const restriction=restrictionStatus(restrictions.results,now);
   if(restriction.blocked)return reply({error:'Unauthorized.'},401);
   let policy=null;try{policy=JSON.parse(env.PAYMENT_SANDBOX_POLICY||'null');}catch{}
-  const plans=(stripeSandboxPrices(policy)??[]).filter(p=>newCheckoutPlans.includes(p.plan)).map(({plan,amountMinor})=>({plan,amountMinor}));
+  const plans=(stripeSandboxPrices(policy)??[]).filter(p=>newCheckoutPlans.includes(p.plan)&&isLaunchSubscriptionPrice(p.plan,p.amountMinor)).map(({plan,amountMinor})=>({plan,amountMinor}));
   return reply({testMode:true,plans,workspaces:workspaces.results.map(w=>({id:w.id,name:w.name,plan:w.plan_key??'free',checkoutAvailable:!restriction.paidBlocked&&w.provider_subscription_id==null&&(w.status==null||w.status==='free')&&(w.plan_key==null||w.plan_key==='free')&&plans.length>0,portalAvailable:typeof w.provider_customer_id==='string'&&w.provider_customer_id.startsWith('cus_')&&typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string',tipsAvailable:env.PAYMENT_SANDBOX_TIPS==='true'}))});
  }catch{return reply({error:'Sandbox billing unavailable.'},503);}
 }
