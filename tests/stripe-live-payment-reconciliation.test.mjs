@@ -88,3 +88,35 @@ test('replayed billing event does not fetch or write; failed DB write does not a
 test('reconciliation stays configured when admission and new checkout are disabled',async()=>{
  const f=fixture();assert.ok(await liveWebhookConfig(f.request,f.env));assert.equal(f.env.LIVE_CHECKOUT_ENABLED,undefined);assert.equal(f.env.PUBLIC_REGISTRATION_ENABLED,undefined);
 });
+
+
+test('unexpected tax on live checkout or invoice cannot activate or renew, even if gross equals catalog price',async()=>{
+ const cases=[
+  ['/v1/checkout/sessions/cs_live_1',{automatic_tax:{enabled:true}}],
+  ['/v1/checkout/sessions/cs_live_1',{total_details:{amount_tax:164}}],
+  ['/v1/checkout/sessions/cs_live_1',{amount_total:3074,total_details:{amount_tax:174}}],
+  ['/v1/invoices/in_1',{automatic_tax:{enabled:true}}],
+  ['/v1/invoices/in_1',{total_taxes:[{amount:164}]}],
+  ['/v1/invoices/in_1',{total_excluding_tax:2736}],
+  ['/v1/invoices/in_1',{amount_paid:3074,total:3074,total_taxes:[{amount:174}]}],
+  ['/v1/subscriptions/sub_1',{automatic_tax:{enabled:true}}],
+  ['/v1/subscriptions/sub_1',{default_tax_rates:['txr_fixture']}],
+ ];
+ for(const [path,patch] of cases){
+  const f=fixture();Object.assign(f.objects[path],patch);
+  assert.deepEqual(await f.run(),{applied:false,reason:'reconciliation_required'},path);
+  assert.equal(f.writes.length,0);
+  if(!path.includes('/checkout/sessions/')){
+   const g=fixture();Object.assign(g.objects[path],patch);
+   g.event.id='evt_renewal_tax';g.event.type='invoice.paid';g.event.data.object={id:'in_1'};
+   g.objects['/v1/invoices/in_1'].billing_reason='subscription_cycle';
+   assert.deepEqual(await g.run(),{applied:false,reason:'reconciliation_required'},path);
+   assert.equal(g.writes.length,0);
+  }
+ }
+ const f=fixture();
+ Object.assign(f.objects['/v1/checkout/sessions/cs_live_1'],{automatic_tax:{enabled:false},total_details:{amount_tax:0}});
+ Object.assign(f.objects['/v1/invoices/in_1'],{automatic_tax:{enabled:false},total_taxes:[],default_tax_rates:[],total_excluding_tax:2900});
+ Object.assign(f.objects['/v1/subscriptions/sub_1'],{automatic_tax:{enabled:false},default_tax_rates:[]});
+ assert.deepEqual(await f.run(),{applied:true});assert.equal(f.writes.length,1);
+});

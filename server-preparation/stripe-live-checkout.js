@@ -1,3 +1,4 @@
+import {noTaxOnCheckout} from './stripe-no-tax.js';
 import {PUBLIC_ORIGIN} from './public-registration.js';
 import {verifiedLivePricePolicy,inspectLiveSubscriptionReadiness} from './stripe-live-preflight.js';
 
@@ -46,7 +47,8 @@ export async function prepareLiveSubscriptionCheckout({env,request,reservation,w
   const response=await fetcher(liveAPI,{method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.STRIPE_LIVE_RESTRICTED_KEY,'Stripe-Version':'2026-12-16.endive','Content-Type':'application/x-www-form-urlencoded','Idempotency-Key':reservation.idempotencyKey},body:body.toString(),signal:AbortSignal.timeout(10000)});
   if(!response.ok)throw Error('Checkout requires reconciliation');
   const s=await response.json();
-  if(s.object!=='checkout.session'||s.livemode!==true||s.status!=='open'||s.mode!=='subscription'||s.client_reference_id!==attempt||s.metadata?.checkout_id!==attempt||s.metadata?.purpose!=='subscription'||s.amount_subtotal!==approved.amountMinor||s.amount_total!==approved.amountMinor||s.currency!=='usd'||(customer!=null&&s.customer!==customer)||!liveSession(s.id))throw Error('Checkout requires reconciliation');
+  if(!noTaxOnCheckout(s)||s.object!=='checkout.session'||s.livemode!==true||s.status!=='open'||s.mode!=='subscription'||s.client_reference_id!==attempt||s.metadata?.checkout_id!==attempt||s.metadata?.purpose!=='subscription'||s.amount_subtotal!==approved.amountMinor||s.amount_total!==approved.amountMinor||s.currency!=='usd'||(customer!=null&&s.customer!==customer)||!liveSession(s.id))throw Error('Checkout requires reconciliation');
   return {sessionId:s.id,url:verifiedLiveCheckoutUrl(s.url,s.id)};
  };
 }
+

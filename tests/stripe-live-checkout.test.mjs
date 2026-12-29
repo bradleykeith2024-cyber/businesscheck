@@ -59,3 +59,32 @@ test('hosted URL must match the exact live session and Stripe host',()=>{
  assert.equal(verifiedLiveCheckoutUrl('https://checkout.stripe.com/g/pay/cs_live_fixture','cs_live_fixture'),'https://checkout.stripe.com/g/pay/cs_live_fixture');
  for(const url of ['https://checkout.stripe.com.evil.example/c/pay/cs_live_fixture','https://checkout.stripe.com/c/pay/cs_live_other','https://checkout.stripe.com/c/pay/cs_test_fixture','https://user@checkout.stripe.com/c/pay/cs_live_fixture'])assert.throws(()=>verifiedLiveCheckoutUrl(url,'cs_live_fixture'));
 });
+
+
+test('unreviewed tax modes cannot contact provider and unexpected tax cannot return a checkout URL',async()=>{
+ for(const mode of ['automatic_tax','reviewed_tax_collection','inclusive_tax']){
+  const f=fixture();f.env.LIVE_TAX_MODE=mode;
+  await assert.rejects(()=>prepareLiveSubscriptionCheckout(f));assert.equal(f.calls.length,0);
+ }
+ for(const plan of ['business','business_plus']){
+  for(const patch of [
+   {automatic_tax:{enabled:true}},
+   {total_details:{amount_tax:1}},
+   {total_details:{amount_tax:'0'}},
+   {total_details:{}},
+   {automatic_tax:{enabled:'false'}},
+   {amount_total:plan==='business'?3074:6254}
+  ]){
+   const f=fixture();
+   if(plan==='business_plus')f.reservation.price={plan,amountMinor:5900,providerPriceId:'price_pro_fixture',currency:'USD',interval:'month'};
+   f.postOverride=patch;
+   const execute=await prepareLiveSubscriptionCheckout(f);
+   await assert.rejects(execute,/reconciliation/);
+   await assert.rejects(execute,/already attempted/);
+   assert.equal(f.calls.filter(c=>c.opts.method==='POST').length,1);
+  }
+ }
+ const f=fixture();
+ f.postOverride={automatic_tax:{enabled:false},total_details:{amount_tax:0}};
+ assert.equal((await (await prepareLiveSubscriptionCheckout(f))()).sessionId,'cs_live_fixture');
+});

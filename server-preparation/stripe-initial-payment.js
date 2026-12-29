@@ -1,3 +1,4 @@
+import {noTaxOnCheckout,noTaxOnSubscriptionInvoice} from './stripe-no-tax.js';
 import {verifyStripeSandboxEvent} from './stripe-webhook-signature.js';
 import {applyInitialSubscription} from './subscription-activation.js';
 const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_]{1,200}$/.test(v);
@@ -8,6 +9,7 @@ const object=(v,id,type,live=false)=>v?.id===id&&v.object===type&&v.livemode===l
 // get is supplied by the authenticated, pinned-version sandbox reader.
 async function verifyInvoicePayment({get,sub,inv,invoiceId,customerId,billingReason},live){
  if(!['subscription_create','subscription_cycle'].includes(billingReason)||!object(sub,sub?.id,'subscription',live)||sub.status!=='active'||sub.customer!==customerId||sub.latest_invoice!==invoiceId)return null;
+ if(!noTaxOnSubscriptionInvoice(sub,inv))return null;
  const item=single(sub.items),price=item?.price;
  if(!item||item.quantity!==1||!valid(price?.id,'price_')||price.livemode!==live||price.currency!=='usd'||price.recurring?.interval!=='month'||price.recurring?.interval_count!==1||price.recurring?.usage_type!=='licensed'||!Number.isSafeInteger(price.unit_amount)||price.unit_amount<=0)return null;
  const amount=price.unit_amount;
@@ -41,7 +43,7 @@ export async function readInitialStripePayment({event,secret,fetcher=fetch}){
   return r.json();
  }
  const s=await get('checkout/sessions/'+sessionId);
- if(!object(s,sessionId,'checkout.session')||s.mode!=='subscription'||s.status!=='complete'||s.payment_status!=='paid'||s.currency!=='usd'||!valid(s.customer,'cus_')||!valid(s.subscription,'sub_')||!valid(s.invoice,'in_'))return null;
+ if(!noTaxOnCheckout(s)||!object(s,sessionId,'checkout.session')||s.mode!=='subscription'||s.status!=='complete'||s.payment_status!=='paid'||s.currency!=='usd'||!valid(s.customer,'cus_')||!valid(s.subscription,'sub_')||!valid(s.invoice,'in_'))return null;
  const checkoutId=s.metadata?.checkout_id,workspaceId=s.metadata?.workspace_id;
  if(typeof checkoutId!=='string'||!checkoutId||checkoutId!==s.client_reference_id||typeof workspaceId!=='string'||!workspaceId||s.metadata?.purpose!=='subscription')return null;
  const [sub,inv]=await Promise.all([get('subscriptions/'+s.subscription),get('invoices/'+s.invoice)]);
@@ -62,3 +64,4 @@ export async function reconcileInitialStripeEvent({db,rawBody,signature,webhookS
  if(!snapshot)return {applied:false,reason:'reconciliation_required'};
  return applyInitialSubscription(db,{snapshot,policy,now});
 }
+
