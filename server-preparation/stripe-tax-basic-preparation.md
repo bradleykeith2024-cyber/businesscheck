@@ -36,6 +36,15 @@ registration is initiated by this change.
   is a pre-release safety guard pending a dedicated tax-aware refund path,
   not permission to deny an eligible refund.
 
+- `stripe-tax-refund-evidence.js` is a pure proposed monetary-only
+  reconciliation helper for full initial-payment gross refunds, requiring the
+  original invoice, exact payment and charge, a single matching succeeded
+  full refund record, and a cancelled subscription. It intentionally returns
+  `taxReportVerified:false`: no report, API execution, entitlement,
+  restriction or reserve release is implemented. Stripe's Tax reporting docs
+  describe the automatic decrease for direct refunds of invoice/Checkout
+  charges; a second manual tax reversal is not the correct default.
+
 ## Sandbox provider evidence — December 29, 2026
 
 With owner confirmation, the sandbox Tax settings were completed and read
@@ -52,6 +61,12 @@ A sandbox Tax Calculation for two hypothetical Kentucky line items returned
 A separate hypothetical Indiana calculation returned `not_collecting`,
 zero for both line items. That is evidence of current provider configuration,
 not a jurisdictional legal determination or approval of zero-tax sales.
+A separate ephemeral subscription invoice preview using the existing Business
+price matched the expected exclusive invoice and line tax shapes: draft,
+`automatic_tax.status=complete`, pre-tax subtotal $29, tax $1.74, total
+$30.74, amount paid zero. This confirms representative preview fields but
+is not a real subscription invoice, paid invoice or Checkout acceptance.
+
 All setup and calculated results were read back as sandbox. This only
 verifies calculation previews, not Checkout, invoice, renewal, refund or tax
 report delivery. No fee-bearing live calculation was run. The initial
@@ -90,4 +105,6 @@ based on these previews.
 - https://docs.stripe.com/tax/invoicing
 - https://docs.stripe.com/tax/zero-tax
 - https://docs.stripe.com/tax/products-prices-tax-codes-tax-behavior
+- https://docs.stripe.com/tax/reports
+- https://docs.stripe.com/tax/invoicing/refunds
 - https://stripe.com/tax/pricing
