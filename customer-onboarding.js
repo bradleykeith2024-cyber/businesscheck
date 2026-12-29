@@ -1,6 +1,13 @@
 import {validGrowthState,localDay} from './growth-engine.js';
 import {normalizeWebsite} from './website-builder-core.js';
-import {validFinancialPayload,validExpensePayload} from './server-preparation/financial-validation.js';
+import {validFinancialRecord,validFinancialPayload,validExpensePayload} from './server-preparation/financial-validation.js';
+function verifiedQuoteMilestone(payload){
+ if(!payload||typeof payload!=='object'||Array.isArray(payload))return null;
+ if(!Object.hasOwn(payload,'quotes'))return false;
+ const quotes=payload.quotes;
+ if(!Array.isArray(quotes)||quotes.length>100||!quotes.every(validFinancialRecord)||new Set(quotes.map(q=>q.id)).size!==quotes.length)return null;
+ return quotes.length>0;
+}
 // Read-only progress, scoped to the selected workspace and role; unknown does not count.
 export async function loadSavedMilestones(workspace,role,read,today=localDay()){
  if(!['owner','admin'].includes(role))return {};
@@ -15,7 +22,10 @@ export async function loadSavedMilestones(workspace,role,read,today=localDay()){
  const docs=Object.fromEntries(entries),m={};
  const customers=docs.customers,financial=docs.drafts,expenses=docs.performance,growth=docs.growth,website=docs.website;
  m.customers=customers===null?false:Array.isArray(customers?.records)?customers.records.some(c=>typeof c?.id==='string'&&typeof c?.name==='string'&&!!c.name.trim()):null;
- m.quotes=financial===null?false:validFinancialPayload(financial)?(financial.quotes||[]).length>0:null;
+ // A quote milestone verifies the saved quote collection independently. An
+ // unrelated invalid invoice must not hide an otherwise valid saved quote.
+ // Do not relax the stricter financial/payment validation or any write guard.
+ m.quotes=financial===null?false:verifiedQuoteMilestone(financial);
  const payment=validFinancialPayload(financial)?(financial.invoices||[]).some(i=>i.status==='issued'&&(i.payments||[]).some(p=>Number.isFinite(Date.parse(p.recordedAt))&&new Date(p.recordedAt).toISOString().slice(0,10)<=today)):financial===null?false:null;
  const expense=validExpensePayload(expenses)?(expenses.expenses||[]).some(e=>e.date<=today):expenses===null?false:null;
  m.finances=payment===true||expense===true?true:payment===false&&expense===false?false:null;
