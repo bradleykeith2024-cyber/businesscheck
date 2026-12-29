@@ -1,0 +1,121 @@
+name: Upgrade populated production D1 to 034 (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Offline verification, read-only production plan, or approved apply
+        type: choice
+        required: true
+        options:
+          - verify-only
+          - plan
+          - apply
+        default: verify-only
+      expected_commit:
+        description: Exact reviewed main commit for plan or apply
+        type: string
+        default: ''
+      confirmation:
+        description: For apply, type UPGRADE businesscheck-production TO 034
+        type: string
+        default: ''
+      plan_run_id:
+        description: Successful production plan run ID for this exact commit (apply only)
+        type: string
+        default: ''
+      quiet_window_verified:
+        description: Attest protected maintenance window; no application or automated writes (apply only)
+        type: boolean
+        default: false
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: businesscheck-production-schema
+  cancel-in-progress: false
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Validate run scope and successful prior plan
+        env:
+          OPERATION: ${{ inputs.operation }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+          QUIET: ${{ inputs.quiet_window_verified }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "$OPERATION" = verify-only ]; then exit 0; fi
+          test "$EXPECTED_COMMIT" = "$GITHUB_SHA"
+          test "$GITHUB_RUN_ATTEMPT" = 1
+          if [ "$OPERATION" = plan ]; then exit 0; fi
+          test "$OPERATION" = apply
+          test "$CONFIRMATION" = 'UPGRADE businesscheck-production TO 034'
+          test "$QUIET" = true
+          [[ "$PLAN_RUN_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PLAN_RUN_ID" | jq -e --arg sha "$GITHUB_SHA" '.head_sha == $sha and .head_branch == "main" and .path == ".github/workflows/production-upgrade-034.yml" and .event == "workflow_dispatch" and .run_attempt == 1 and .conclusion == "success"' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PLAN_RUN_ID/jobs" | jq -e '([.jobs[] | select(.name == "Protected production plan" and .conclusion == "success")] | length) == 1' >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify production-only guards and exact migration hashes
+        run: node --test tests/production-upgrade-034.test.mjs
+      - name: Install pinned local D1 tool
+        run: npm install --prefix "$RUNNER_TEMP/bc-d1-tool" --no-audit --no-fund wrangler@4.173.1
+      - name: Rehearse populated upgrade without credentials
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-incremental-034.mjs
+  production:
+    name: ${{ inputs.operation == 'plan' && 'Protected production plan' || 'Protected production apply' }}
+    needs: verify
+    if: >-
+      needs.verify.result == 'success' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha &&
+      (inputs.operation == 'plan' ||
+       (inputs.operation == 'apply' &&
+        inputs.confirmation == 'UPGRADE businesscheck-production TO 034' &&
+        inputs.quiet_window_verified == true))
+    # Configure separately with owner reviewer, main-only and bypass disabled before dispatch.
+    # No credentials from staging or the old empty-schema initializer.
+    environment: production-d1-upgrade-034
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Install pinned Wrangler before exposing temporary credentials
+        run: npm install --prefix "$RUNNER_TEMP/production-wrangler" --no-audit --no-fund wrangler@4.173.1
+      - name: Verify exact reviewed checkout
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test -z "$(git status --porcelain)"
+      - name: Verify production identity, recovery and authorized upgrade
+        env:
+          PRODUCTION_ACTION: ${{ inputs.operation }}
+          PRODUCTION_CONFIRMATION: ${{ inputs.confirmation }}
+          PRODUCTION_QUIET_WINDOW: ${{ inputs.quiet_window_verified }}
+          PRODUCTION_D1_ID: ${{ secrets.PRODUCTION_D1_ID }}
+          PRODUCTION_CF_ACCOUNT_ID: ${{ secrets.PRODUCTION_CF_ACCOUNT_ID }}
+          PRODUCTION_CF_D1_TOKEN: ${{ secrets.PRODUCTION_CF_D1_TOKEN }}
+          WRANGLER_BIN: ${{ runner.temp }}/production-wrangler/node_modules/.bin/wrangler
+        run: node scripts/production-upgrade-034.mjs
