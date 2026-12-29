@@ -45,11 +45,12 @@ const completeTax=x=>obj(x)&&x.enabled===true&&x.status==='complete'&&(x.liabili
 // This function deliberately does not certify entitlement or tax registration.
 // It verifies consistency of the money/tax portion of the provider snapshot.
 // The caller must supply the reviewed catalog price (not a browser amount),
-// explicit jurisdiction/reason approval for zero-tax components, and the
+// explicit collection jurisdiction approval for positive tax, jurisdiction/reason
+// approval for zero-tax components, and the
 // authenticated provider objects. Purchased plan, currency, invoice/payment
 // identity, charge capture, role and replay checks remain mandatory elsewhere.
-export function verifyExclusiveTaxEvidence({price,invoice,subscription,checkoutSession=null,initial,reviewedZeroTaxRules=[]}={}){
- if(typeof initial!=='boolean'||!obj(price)||!obj(invoice)||!obj(subscription)||!Array.isArray(reviewedZeroTaxRules))return null;
+export function verifyExclusiveTaxEvidence({price,invoice,subscription,checkoutSession=null,initial,reviewedCollectionRegions=[],reviewedZeroTaxRules=[]}={}){
+ if(typeof initial!=='boolean'||!obj(price)||!obj(invoice)||!obj(subscription)||!Array.isArray(reviewedZeroTaxRules)||!Array.isArray(reviewedCollectionRegions))return null;
  const base=price.unit_amount;
  if(![2900,5900].includes(base)||price.currency!=='usd'||price.tax_behavior!=='exclusive'||!id(price.id,'price_')||
   !completeTax(invoice.automatic_tax)||subscription.automatic_tax?.enabled!==true||
@@ -81,6 +82,11 @@ export function verifyExclusiveTaxEvidence({price,invoice,subscription,checkoutS
  const invoiceTax=taxEntries(invoice.total_taxes,base,loc,reviewedZeroTaxRules);
  const lineTax=taxEntries(line.taxes,base,loc,reviewedZeroTaxRules);
  if(!invoiceTax||!lineTax||!equalKeys(invoiceTax.keys,lineTax.keys))return null;
+ // Positive provider tax is not permission to collect in an unreviewed state.
+ // The caller supplies only currently verified collection registrations; do
+ // not derive that list from a billing address or from Stripe's calculation.
+ const collecting=reviewedCollectionRegions.some(r=>obj(r)&&r.country===loc.country&&r.region===loc.region);
+ if((invoiceTax.tax>0&&!collecting)||(collecting&&invoiceTax.reasons.includes('not_collecting')))return null;
  const gross=base+invoiceTax.tax;
  if(!minor(gross)||invoice.total!==gross||invoice.amount_due!==gross||invoice.amount_paid!==gross)return null;
  if(initial){

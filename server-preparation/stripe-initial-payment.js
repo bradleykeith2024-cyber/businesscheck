@@ -16,12 +16,12 @@ async function verifyInvoicePayment({get,sub,inv,invoiceId,customerId,billingRea
  const base=price.unit_amount;
  let taxEvidence=null;
  if(taxed){
-  const {expectedPriceId,expectedBaseMinor,checkoutSession,reviewedZeroTaxRules}=taxed;
+  const {expectedPriceId,expectedBaseMinor,checkoutSession,reviewedCollectionRegions,reviewedZeroTaxRules}=taxed;
   const initial=billingReason==='subscription_create';
   if(price.id!==expectedPriceId||base!==expectedBaseMinor||
    (initial&&(!object(checkoutSession,checkoutSession?.id,'checkout.session',live)||
     !valid(checkoutSession.id,live?'cs_live_':'cs_test_'))))return null;
-  taxEvidence=verifyExclusiveTaxEvidence({price,invoice:inv,subscription:sub,checkoutSession,initial,reviewedZeroTaxRules});
+  taxEvidence=verifyExclusiveTaxEvidence({price,invoice:inv,subscription:sub,checkoutSession,initial,reviewedCollectionRegions,reviewedZeroTaxRules});
   if(!taxEvidence)return null;
  }
  const amount=taxEvidence?.grossMinor??base;
@@ -45,7 +45,7 @@ export function verifyLiveStripeInvoicePayment(args){return verifyInvoicePayment
 
 // Proposed tax-aware verifier for later separately gated adapters; no route
 // or webhook invokes it today. The trusted caller supplies its durable local
-// expected catalog price and reviewed zero-tax jurisdiction policy. Existing
+// expected catalog price and reviewed collection/zero-tax jurisdiction policy. Existing
 // wrappers never select this path, even if a provider sends tax fields.
 export function verifySandboxStripeTaxedInvoicePayment(args,taxed){
  return taxed?verifyInvoicePayment(args,false,taxed):null;

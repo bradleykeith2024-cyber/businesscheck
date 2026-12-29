@@ -11,7 +11,9 @@ registration is initiated by this change.
   evidence, requires completed calculation, exact approved price and
   positive integer cents, matching invoice/line component breakdown,
   verified US billing location and consistent initial Checkout totals.
-  No address/postal code is returned. Legitimate zero tax requires a
+  No address/postal code is returned. Positive tax also requires a trusted
+  reviewed collection registration for the exact billing region. Legitimate
+  zero tax requires a
   separately reviewed exact jurisdiction/reason rule; customer exemptions,
   reverse charges and unsupported jurisdictions require a different
   reviewed path. This intentionally narrow candidate does not compute a
@@ -33,6 +35,29 @@ registration is initiated by this change.
   completion are blocked even when automatic tax returned zero. The hold
   is a pre-release safety guard pending a dedicated tax-aware refund path,
   not permission to deny an eligible refund.
+
+## Sandbox provider evidence — December 29, 2026
+
+With owner confirmation, the sandbox Tax settings were completed and read
+back as active (`livemode=false`). Only a Kentucky state sales-tax
+registration was added in Stripe; the user confirmed existing registration
+in that jurisdiction, not a new government registration. The two existing
+monthly test products were classified `txcd_10103001` (business-use SaaS)
+and their existing prices set to exclusive tax. No live settings, payment,
+subscription, invoice or real customer address was created by these tests.
+The unrelated $1 sandbox test product was unchanged.
+
+A sandbox Tax Calculation for two hypothetical Kentucky line items returned
+`standard_rated`, 6%: $29 + $1.74 = $30.74 and $59 + $3.54 = $62.54.
+A separate hypothetical Indiana calculation returned `not_collecting`,
+zero for both line items. That is evidence of current provider configuration,
+not a jurisdictional legal determination or approval of zero-tax sales.
+All setup and calculated results were read back as sandbox. This only
+verifies calculation previews, not Checkout, invoice, renewal, refund or tax
+report delivery. No fee-bearing live calculation was run. The initial
+reviewed collection region is Kentucky only; review other regions before
+admission. Do not infer exemption from `not_collecting` or enable checkout
+based on these previews.
 
 ## Still blocking paid launch
 

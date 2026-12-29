@@ -17,7 +17,7 @@ function fixture({base=2900,tax=174,region='KY',reason='standard_rated',initial=
   total_discount_amounts:[],total_pretax_credit_amounts:[],total_taxes:[structuredClone(taxLine)],
   lines:list({quantity:1,amount:base,pricing:{price_details:{price:price.id}},parent:{type:'subscription_item_details',subscription_item_details:{proration:false,subscription_item:'si_fixture'}},taxes:[structuredClone(taxLine)],discount_amounts:[],pretax_credit_amounts:[]})};
  const checkoutSession=initial?{invoice:'in_fixture',subscription:'sub_fixture',customer:'cus_fixture',automatic_tax:{...complete},mode:'subscription',status:'complete',payment_status:'paid',currency:'usd',amount_subtotal:base,amount_total:gross,total_details:{amount_tax:tax,amount_discount:0,amount_shipping:0},customer_details:{address:{...address},tax_exempt:'none'},shipping_cost:null,shipping_details:null}:null;
- return {price,invoice,subscription,checkoutSession,initial,reviewedZeroTaxRules:[]};
+ return {price,invoice,subscription,checkoutSession,initial,reviewedCollectionRegions:[{country:"US",region:"KY"}],reviewedZeroTaxRules:[]};
 }
 test('both catalog plans distinguish base, automatic tax and gross (hypothetical KY fixtures, not a tax calculation)',()=>{
  for(const [base,tax] of [[2900,174],[5900,354]]){
@@ -28,6 +28,8 @@ test('both catalog plans distinguish base, automatic tax and gross (hypothetical
 });
 test('renewal uses fresh invoice tax rather than the original charge amount',()=>{
  const f=fixture({base:5900,tax:413,region:'IN',initial:false});
+ assert.equal(verify(f),null); // Kentucky registration is not authority to collect Indiana tax.
+ f.reviewedCollectionRegions.push({country:'US',region:'IN'}); // Synthetic separately reviewed region.
  assert.equal(verify(f)?.grossMinor,6313);
  assert.equal(verify(f)?.region,'IN');
  const s=fixture();f.checkoutSession=s.checkoutSession;
@@ -128,7 +130,7 @@ function paymentFixture({live=true,initial=true,base=2900,tax=174}={}){
  };
  const reads=[];
  const args={get:async path=>{reads.push(path);assert.ok(records[path],path);return records[path]},sub,inv,invoiceId:inv.id,customerId:inv.customer,billingReason:inv.billing_reason};
- const options={expectedPriceId:f.price.id,expectedBaseMinor:base,checkoutSession:f.checkoutSession,reviewedZeroTaxRules:[]};
+ const options={expectedPriceId:f.price.id,expectedBaseMinor:base,checkoutSession:f.checkoutSession,reviewedCollectionRegions:f.reviewedCollectionRegions,reviewedZeroTaxRules:[]};
  return {f,records,reads,args,options,run:()=> (live?verifyLiveStripeTaxedInvoicePayment:verifySandboxStripeTaxedInvoicePayment)(args,options)};
 }
 test('separate taxed-payment verifier reconstructs full captured gross for both modes, initial and renewal',async()=>{
@@ -155,4 +157,14 @@ test('taxed verifier refuses mismatched catalog, partial or disputed charge, wro
  const f=paymentFixture();
  assert.equal(await verifyLiveStripeInvoicePayment(f.args),null);
  assert.equal(f.reads.length,0);
+});
+
+test('positive collection and zero-tax cases require distinct reviewed jurisdiction evidence',()=>{
+ const f=fixture();
+ f.reviewedCollectionRegions=[];assert.equal(verify(f),null);
+ f.reviewedCollectionRegions=[{country:'US',region:'IN'}];assert.equal(verify(f),null);
+ f.reviewedCollectionRegions=[{country:'US',region:'KY'}];assert.equal(verify(f)?.taxMinor,174);
+ const z=fixture({tax:0,reason:'not_collecting'});
+ z.reviewedZeroTaxRules=[{country:'US',region:'KY',reason:'not_collecting'}];
+ assert.equal(verify(z),null); // active collection registration cannot be silently skipped
 });
