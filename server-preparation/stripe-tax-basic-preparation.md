@@ -69,15 +69,20 @@ registration is initiated by this change.
   migrations in SQLite. The existing disposable D1 upgrade test now includes
   the proposal in a temporary local-only migration directory, exercises real
   D1 batch/RETURNING/deferred-FK behavior and preserves populated history.
-  The proposal is still not a numbered repository migration. CI verification
-  for this revised candidate is pending.
+  The proposal is still not a numbered repository migration. At code revision
+  f6d5ef473839ac07429253f0d55aca304542e9b2, the D1 rehearsal passed, preserving
+  populated history, reserving $19/$49 modes, recording $20.14 gross with a
+  $19 catalog amount, and rejecting replay. All 597 application tests passed, as did mobile
+  smoke and database regression workflows on that revision.
 
 ## Sandbox provider evidence — December 29, 2026
 
 With owner confirmation, the sandbox Tax settings were completed and read
 back as active (`livemode=false`). Only a Kentucky state sales-tax
-registration was added in Stripe; the user confirmed existing registration
-in that jurisdiction, not a new government registration. The two existing
+registration was added in Stripe test mode; the owner confirmed Kentucky as
+the sole intended jurisdiction. Formal government approval, account number,
+and filing schedule are not verified by sandbox registration. No government
+registration was submitted as part of this work. The two existing
 monthly test products were classified `txcd_10103001` (business-use SaaS)
 and their existing prices set to exclusive tax. No live settings, payment,
 subscription, invoice or real customer address was created by these tests.
@@ -125,7 +130,7 @@ based on these previews.
    verify delayed success, address changes and webhook retries in real sandbox.
 3. Review the real migration and exact schema/recovery target separately,
    test D1 atomic trigger behavior and preserve all existing records. This
-   candidate adds a disposable local D1 rehearsal (CI pending), not remote schema application.
+   candidate passed a disposable local D1 rehearsal, not remote schema application.
 4. Update expiry and renewal routing, restricted refund execution and
    reserve/reconciliation contracts. Today's live refund executor and
    migration 034 assume checkout price equals gross; they cannot safely
@@ -135,7 +140,10 @@ based on these previews.
 5. Perform isolated provider tax checkout, renewal and refund tests for both
    plans, including a legitimate externally reviewed zero-tax case, and
    restore all gates. Document exact tax reporting/filing and operational
-   evidence. No fee-bearing provider activation or live customer charges
+   evidence. Stripe documentation says reporting usually updates within 24
+   hours but can take up to three days after a sandbox transaction. Confirm
+   the actual assigned Kentucky filing frequency/account status separately.
+   No fee-bearing provider activation or live customer charges
    until separate explicit approval.
 
 ## References
@@ -147,3 +155,6 @@ based on these previews.
 - https://docs.stripe.com/tax/reports
 - https://docs.stripe.com/tax/invoicing/refunds
 - https://stripe.com/tax/pricing
+
+- https://docs.stripe.com/tax/testing
+- https://revenue.ky.gov/News/Pages/Online-Filing-and-Payment-Mandate-for-Sales-and-Excise-Tax-Returns.aspx
