@@ -1,3 +1,4 @@
+import {noTaxOnCheckout} from './stripe-no-tax.js';
 import {PUBLIC_ORIGIN} from './public-registration.js';
 import {verifiedLivePricePolicy} from './stripe-live-preflight.js';
 import {verifyStripeLiveEvent} from './stripe-webhook-signature.js';
@@ -46,7 +47,7 @@ export async function readLiveInitialPayment({db,event,get,policy}){
  const p=verifiedLivePricePolicy(policy)?.find(p=>p.plan===attempt.plan_key);
  if(!p||attempt.provider_price_id!==p.providerPriceId||attempt.amount_minor!==p.amountMinor)return null;
  const s=await get('checkout/sessions/'+id);
- if(!obj(s,id,'checkout.session')||s.mode!=='subscription'||s.status!=='complete'||s.currency!=='usd'||s.client_reference_id!==attempt.id||s.metadata?.checkout_id!==attempt.id||s.metadata?.purpose!=='subscription'||s.amount_total!==p.amountMinor||s.amount_subtotal!==p.amountMinor)return null;
+ if(!noTaxOnCheckout(s)||!obj(s,id,'checkout.session')||s.mode!=='subscription'||s.status!=='complete'||s.currency!=='usd'||s.client_reference_id!==attempt.id||s.metadata?.checkout_id!==attempt.id||s.metadata?.purpose!=='subscription'||s.amount_total!==p.amountMinor||s.amount_subtotal!==p.amountMinor)return null;
  if(s.payment_status==='unpaid'&&event.type==='checkout.session.completed')return {pending:true};
  if(s.payment_status!=='paid'||!valid(s.customer,'cus_')||!valid(s.subscription,'sub_')||!valid(s.invoice,'in_'))return null;
  const [sub,inv]=await Promise.all([get('subscriptions/'+s.subscription),get('invoices/'+s.invoice)]);
@@ -104,3 +105,4 @@ export async function reconcileLivePaidEvent({env,request,rawBody,signature,now,
   return await applyRenewal(cfg.db,{snapshot,now});
  }catch{return fail('reconciliation_required');}
 }
+

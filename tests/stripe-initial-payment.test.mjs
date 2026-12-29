@@ -66,3 +66,17 @@ test('renewals reject malformed local identifiers while admitting UUIDs',async()
   assert.equal(await readStripeRenewal({event:{...event,type:'invoice.paid',data:{object:{id:'in_1'}}},secret,fetcher:f.fetcher}),null);
  }
 });
+
+
+test('sandbox no-tax path rejects unexpected tax rather than producing a misleading payment snapshot',async()=>{
+ for(const [path,patch] of [
+  ['/v1/checkout/sessions/cs_test_example',{total_details:{amount_tax:10}}],
+  ['/v1/checkout/sessions/cs_test_example',{automatic_tax:{enabled:true}}],
+  ['/v1/invoices/in_1',{total_taxes:[{amount:10}]}],
+  ['/v1/invoices/in_1',{total_excluding_tax:1490}],
+  ['/v1/invoices/in_1',{default_tax_rates:['txr_fixture']}],
+  ['/v1/subscriptions/sub_1',{automatic_tax:{enabled:true}}]
+ ]){
+  const f=fixture();Object.assign(f.objects[path],patch);assert.equal(await f.read(),null);
+ }
+});
