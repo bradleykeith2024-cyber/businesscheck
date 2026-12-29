@@ -1,0 +1,75 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+const now=1800000000,month=30*86400;
+const dir=new URL('../database/',import.meta.url);
+const proposal=new URL('../server-preparation/stripe-tax-ledger-proposal.sql',import.meta.url);
+function setup(t,{sandbox=false}={}){
+ const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+ db.exec('PRAGMA foreign_keys=ON');
+ for(const file of readdirSync(dir).filter(n=>/^\d+_.*\.sql$/.test(n)).sort())db.exec(readFileSync(new URL(file,dir),'utf8'));
+ db.exec("INSERT INTO accounts(id,email) VALUES('owner','owner@example.test'),('other','other@example.test'); INSERT INTO workspaces(id,name) VALUES('w','Fictional'),('other-w','Other'); INSERT INTO memberships VALUES('w','owner','owner'),('other-w','other','owner');");
+ if(sandbox)db.exec("INSERT INTO payment_sandbox_environment VALUES(1,'https://example.test','isolated_test_only')");
+ function reserve({id='a',workspace='w',account='owner',base=2900,environment=sandbox?'sandbox':'live',tax=true}={}){
+  db.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,created_at,updated_at) VALUES(?,?,?,?,?,?,'creating',?,?)").run(id,workspace,account,base===2900?'business':'business_plus',base===2900?'price_business':'price_pro',base,now-100,now-100);
+  if(tax)db.prepare("INSERT INTO checkout_tax_modes VALUES(?,?,'stripe_automatic_exclusive')").run(id,environment);
+  db.prepare("UPDATE checkout_attempts SET state='open',provider_session_id=?,updated_at=? WHERE id=?").run((sandbox?'cs_test_':'cs_live_')+id,now-10,id);
+ }
+ function install(){db.exec(readFileSync(proposal,'utf8'));}
+ function insert(patch={}){
+  const x={payment_id:'pi_1',event_id:'evt_1',invoice_id:'in_1',attempt_id:'a',customer_id:'cus_1',subscription_id:'sub_1',kind:'initial',base_minor:2900,tax_minor:174,gross_minor:3074,currency:'USD',country:'US',region:'KY',reason_codes:'["standard_rated"]',previous_end:null,period_end:now+month,paid_at:now,recorded_at:now,...patch};
+  db.prepare("INSERT INTO subscription_tax_payments("+Object.keys(x).join(',')+") VALUES("+Object.keys(x).map(()=>'?').join(',')+")").run(...Object.values(x));
+ }
+ const count=table=>db.prepare("SELECT COUNT(*) AS n FROM "+table).get().n;
+ return {db,reserve,install,insert,count};
+}
+test('proposed schema is additive for prior data and legacy unmarked activation still records catalog amount',t=>{
+ const {db,reserve,install,count}=setup(t);
+ reserve({id:'legacy',tax:false});
+ db.prepare("INSERT INTO initial_subscription_activations VALUES('legacy','evt_legacy','pi_legacy','cus_legacy','sub_legacy',?,?,?)").run(now,now+month,now);
+ install();assert.equal(db.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_legacy'").get().gross_minor,2900);
+ reserve({id:'legacy2',tax:false,workspace:'other-w',account:'other',base:5900});
+ db.prepare("INSERT INTO initial_subscription_activations VALUES('legacy2','evt_l2','pi_l2','cus_l2','sub_l2',?,?,?)").run(now,now+month,now);
+ assert.equal(db.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_l2'").get().gross_minor,5900);
+ assert.equal(count('subscription_tax_payments'),0);
+ assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+test('taxed initial and taxed renewal atomically store full gross, while base and entitlement remain accurate',t=>{
+ for(const sandbox of [false,true]){
+  const {db,reserve,install,insert,count}=setup(t,{sandbox});install();reserve();
+  assert.throws(()=>db.prepare("INSERT INTO initial_subscription_activations VALUES('a','evt_bypass','pi_bypass','cus_1','sub_1',?,?,?)").run(now,now+month,now),/tax evidence required/);
+  insert();
+  assert.equal(db.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_1'").get().gross_minor,3074);
+  assert.equal(db.prepare("SELECT amount_minor FROM checkout_attempts WHERE id='a'").get().amount_minor,2900);
+  assert.equal(db.prepare("SELECT plan_key FROM billing_accounts WHERE workspace_id='w'").get().plan_key,'business');
+  assert.throws(()=>db.prepare("INSERT INTO subscription_renewals VALUES('evt_bypass2','pi_bypass2','w','cus_1','sub_1','business','price_business',2900,?,?,?,?)").run(now+month,now+2*month,now+month,now+month),/tax evidence required/);
+  insert({payment_id:'pi_2',event_id:'evt_2',invoice_id:'in_2',kind:'renewal',tax_minor:203,gross_minor:3103,region:'IN',previous_end:now+month,period_end:now+2*month,paid_at:now+month,recorded_at:now+month});
+  assert.equal(db.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_2'").get().gross_minor,3103);
+  assert.equal(db.prepare("SELECT amount_minor FROM subscription_renewals WHERE payment_id='pi_2'").get().amount_minor,2900);
+  assert.equal(db.prepare("SELECT period_end FROM billing_accounts WHERE workspace_id='w'").get().period_end,now+2*month);
+  assert.equal(count('subscription_tax_payments'),2);assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(),[]);
+ }
+});
+test('tax records, reserved mode, duplicates and invalid or restricted payments fail closed with no partial writes',t=>{
+ const {db,reserve,install,insert,count}=setup(t);install();reserve();
+ for(const patch of [{gross_minor:2900},{base_minor:5900,tax_minor:354,gross_minor:6254},{tax_minor:-1,gross_minor:2899},{region:'ZZ'},{reason_codes:'["unapproved_reason"]'},{tax_minor:0,gross_minor:2900,reason_codes:'["standard_rated"]'},{attempt_id:'missing'},{kind:'renewal',previous_end:now-month},{reason_codes:'bad'}]){
+  assert.throws(()=>insert(patch));assert.equal(count('subscription_tax_payments'),0);assert.equal(count('payment_ledger'),0);assert.equal(count('initial_subscription_activations'),0);
+ }
+ db.exec("DELETE FROM memberships WHERE workspace_id='w' AND account_id='owner'");
+ assert.throws(()=>insert(),/checkout requires reconciliation/);assert.equal(count('subscription_tax_payments'),0);assert.equal(count('payment_ledger'),0);
+ db.exec("INSERT INTO memberships VALUES('w','owner','owner')");insert();assert.throws(()=>insert());
+ assert.throws(()=>db.exec("UPDATE subscription_tax_payments SET tax_minor=0,gross_minor=2900"));assert.throws(()=>db.exec("DELETE FROM subscription_tax_payments"));
+ assert.throws(()=>db.exec("UPDATE checkout_tax_modes SET environment='sandbox'"));assert.throws(()=>db.exec("DELETE FROM checkout_tax_modes"));
+ assert.equal(count('billing_events'),1);assert.equal(count('payment_ledger'),1);assert.equal(count('subscription_tax_payments'),1);
+ const renew={payment_id:'pi_2',event_id:'evt_2',invoice_id:'in_2',kind:'renewal',tax_minor:203,gross_minor:3103,previous_end:now+month,period_end:now+2*month,paid_at:now+month,recorded_at:now+month};
+ assert.throws(()=>insert({...renew,customer_id:'cus_wrong'}));assert.throws(()=>insert({...renew,previous_end:now+month-1}));assert.equal(count('subscription_tax_payments'),1);assert.equal(count('payment_ledger'),1);
+});
+test('sandbox/live environment mismatch never reserves tax mode or applies a payment',t=>{
+ const f=setup(t);f.install();
+ assert.throws(()=>f.reserve({environment:'sandbox'}),/tax mode reservation invalid/);
+ f.db.prepare("INSERT INTO checkout_tax_modes VALUES('a','live','stripe_automatic_exclusive')").run();
+ f.db.exec("UPDATE checkout_attempts SET provider_session_id='cs_test_a',state='open' WHERE id='a'");
+ assert.throws(()=>f.insert(),/tax payment requires reconciliation/);
+ assert.equal(f.count('payment_ledger'),0);
+});
