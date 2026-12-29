@@ -45,6 +45,33 @@ registration is initiated by this change.
   describe the automatic decrease for direct refunds of invoice/Checkout
   charges; a second manual tax reversal is not the correct default.
 
+- `stripe-tax-sandbox-checkout.js` is a separate, uncalled sandbox-only
+  candidate. It requires the staging origin and database marker, private
+  controlled account/workspace allowlist, exact new catalog, test key and
+  reviewed provider account. It atomically reserves the attempt and tax mode
+  in one D1 batch before any Checkout POST, retrieves active KY registration,
+  head-office state, exact exclusive recurring Price and SaaS Product defaults,
+  and requests automatic tax with required billing address. Ambiguous requests
+  remain blocked pending reconciliation; no browser redirect activates access.
+- `stripe-tax-sandbox-reconciliation.js` independently verifies signed
+  sandbox events and reconstructs initial/renewal evidence from authenticated
+  provider reads and immutable checkout/ledger records. It safely ignores
+  unpaid completion and rejects invalid location, zero tax, mismatched tax
+  or partial capture. It applies the proposal's single-statement gross ledger
+  insert and verifies an unpaid expiry before releasing an attempt.
+- `stripe-tax-sandbox-refund.js` verifies a signed refund event against the
+  exact individually approved customer request, original invoice/payment,
+  charge, cancelled subscription, full captured gross and sandbox identity.
+  It is read-only; it never initiates funds movement, releases reserves,
+  completes reviews or restricts accounts. Actual Stripe Tax report adjustment
+  remains mandatory and unverified. No application route imports these modules.
+- Local tests use fictional, mocked Stripe responses and all 34 real schema
+  migrations in SQLite. The existing disposable D1 upgrade test now includes
+  the proposal in a temporary local-only migration directory, exercises real
+  D1 batch/RETURNING/deferred-FK behavior and preserves populated history.
+  The proposal is still not a numbered repository migration. CI verification
+  for this revised candidate is pending.
+
 ## Sandbox provider evidence — December 29, 2026
 
 With owner confirmation, the sandbox Tax settings were completed and read
@@ -89,19 +116,22 @@ based on these previews.
    relevant official authorities and Stripe test-account configuration.
    This proposal initially handles US billing locations only; it should not
    be represented as international or universally tax compliant.
-2. Integrate a durable tax-mode reservation before provider session creation,
-   verified Checkout/subscription/invoice identities and signature gate,
-   reviewed automatic tax settings, address hierarchy and explicit receipt
-   presentation. Prove that unsupported zero-tax, address changes, delayed
-   success and webhook retries cannot activate or double-charge.
+2. Review the isolated adapter and route design, lifecycle/failure recovery,
+   controlled account allowlist, exact provider IDs and signed event dispatch.
+   The candidate rejects unsupported location/zero-tax only at reconciliation;
+   that is not a safe public purchase policy. Establish admission before money
+   movement and an individually reviewed correction/refund recovery for any
+   unexpected address or tax result. Review explicit receipt presentation and
+   verify delayed success, address changes and webhook retries in real sandbox.
 3. Review the real migration and exact schema/recovery target separately,
    test D1 atomic trigger behavior and preserve all existing records. This
-   rehearsal is local SQLite only, not remote schema application.
+   candidate adds a disposable local D1 rehearsal (CI pending), not remote schema application.
 4. Update expiry and renewal routing, restricted refund execution and
    reserve/reconciliation contracts. Today's live refund executor and
    migration 034 assume checkout price equals gross; they cannot safely
-   execute a taxed refund yet. Full gross refund and matching Stripe tax
-   report reversal must be independently observed in sandbox before release.
+   execute a taxed refund yet. A signed read-only monetary verification candidate
+   is not the dedicated refund executor. Full gross refund and matching Stripe
+   tax report reversal must be independently observed in sandbox before release.
 5. Perform isolated provider tax checkout, renewal and refund tests for both
    plans, including a legitimate externally reviewed zero-tax case, and
    restore all gates. Document exact tax reporting/filing and operational
@@ -109,6 +139,7 @@ based on these previews.
    until separate explicit approval.
 
 ## References
+- https://developers.cloudflare.com/d1/worker-api/d1-database/#batch
 - https://docs.stripe.com/tax/checkout/page
 - https://docs.stripe.com/tax/invoicing
 - https://docs.stripe.com/tax/zero-tax

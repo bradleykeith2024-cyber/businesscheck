@@ -1,0 +1,168 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {createHmac} from 'node:crypto';
+import {createTaxSandboxCheckout,reserveTaxSandboxCheckout,taxMode} from '../server-preparation/stripe-tax-sandbox-checkout.js';
+import {reconcileTaxSandboxEvent} from '../server-preparation/stripe-tax-sandbox-reconciliation.js';
+import {reconcileTaxSandboxRefund} from '../server-preparation/stripe-tax-sandbox-refund.js';
+const origin='https://businesscheck-staging.pages.dev',now=1800000000,month=30*86400,secret='sk_test_fixture',signing='whsec_fixture',expectedAccountId='acct_fixture';
+const pairs=[{account:'owner',workspace:'w'}];
+const policy={enabled:true,currency:'USD',interval:'month',prices:{business:{amountMinor:1900,providerPriceId:'price_business'},business_plus:{amountMinor:4900,providerPriceId:'price_pro'}}};
+const list=x=>({object:'list',has_more:false,data:[x]});
+const address={country:'US',state:'KY',postal_code:'40601'};
+const automaticTax={enabled:true,status:'complete',liability:{type:'self'}};
+function fixture(t,{plan='business',marker=true,proposal=true}={}){
+ const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());sql.exec('PRAGMA foreign_keys=ON');
+ const dir=new URL('../database/',import.meta.url);
+ for(const f of readdirSync(dir).filter(n=>/^\d+_.*\.sql$/.test(n)).sort())sql.exec(readFileSync(new URL(f,dir),'utf8'));
+ if(marker)sql.prepare("INSERT INTO payment_sandbox_environment VALUES(1,?,'isolated_test_only')").run(origin);
+ sql.exec("INSERT INTO accounts(id,email) VALUES('owner','owner@example.test'),('other','other@example.test'); INSERT INTO workspaces(id,name) VALUES('w','Fictional'),('other-w','Other'); INSERT INTO memberships VALUES('w','owner','owner'),('other-w','other','owner');");
+ if(proposal)sql.exec(readFileSync(new URL('../server-preparation/stripe-tax-ledger-proposal.sql',import.meta.url),'utf8'));
+ const statement=(query,args=[])=>({
+  bind(...a){return statement(query,a)},
+  execute(){const stmt=sql.prepare(query),before=sql.prepare('SELECT total_changes() AS c').get().c;
+   const results=/\bRETURNING\b|^\s*SELECT/i.test(query)?stmt.all(...args):(stmt.run(...args),[]);
+   return {success:true,results,meta:{changes:sql.prepare('SELECT total_changes() AS c').get().c-before}};},
+  async run(){return this.execute()},async all(){return this.execute()},async first(){return sql.prepare(query).get(...args)??null}
+ });
+ const db={prepare:statement,async batch(stmts){sql.exec('BEGIN');try{const results=stmts.map(s=>s.execute());sql.exec('COMMIT');return results;}catch(e){sql.exec('ROLLBACK');throw e;}}};
+ const base=policy.prices[plan].amountMinor,priceId=policy.prices[plan].providerPriceId,tax=base*6/100,gross=base+tax;
+ const metadata={checkout_id:'attempt',workspace_id:'w',purpose:'subscription',tax_mode:taxMode};
+ const price={object:'price',id:priceId,livemode:false,active:true,unit_amount:base,currency:'usd',type:'recurring',tax_behavior:'exclusive',billing_scheme:'per_unit',recurring:{interval:'month',interval_count:1,usage_type:'licensed'},product:'prod_fixture'};
+ const objects={
+  '/v1/account':{object:'account',id:expectedAccountId},
+  '/v1/tax/settings':{object:'tax.settings',livemode:false,status:'active',head_office:{address:{country:'US',state:'KY'}}},
+  '/v1/tax/registrations':list({livemode:false,status:'active',country:'US',country_options:{us:{state:'KY',type:'state_sales_tax'}}}),
+  ['/v1/prices/'+priceId]:price,
+  '/v1/products/prod_fixture':{object:'product',livemode:false,active:true,id:'prod_fixture',tax_code:'txcd_10103001',default_price:priceId}
+ };
+ const calls=[],writes=[];
+ let failPost=false;
+ const session={object:'checkout.session',livemode:false,id:'cs_test_fixture',status:'open',mode:'subscription',payment_status:'unpaid',automatic_tax:{enabled:true,status:null},client_reference_id:'attempt',metadata,amount_subtotal:base,amount_total:base,currency:'usd',url:'https://checkout.stripe.com/c/pay/cs_test_fixture'};
+ const fetcher=async(url,options)=>{
+  const u=new URL(url);calls.push({path:u.pathname,method:options.method});
+  assert.equal(u.origin,'https://api.stripe.com');assert.equal(options.redirect,'manual');assert.equal(options.headers.Authorization,'Bearer '+secret);
+  if(options.method==='POST'){
+   assert.equal(u.pathname,'/v1/checkout/sessions');writes.push(new URLSearchParams(options.body));
+   assert.equal(options.headers['Idempotency-Key'],'businesscheck/checkout/attempt');
+   assert.equal(sql.prepare("SELECT mode FROM checkout_tax_modes WHERE attempt_id='attempt'").get().mode,taxMode);
+   if(failPost)throw Error('Ambiguous provider response');
+   return Response.json(session);
+  }
+  assert.ok(objects[u.pathname],u.pathname);return Response.json(objects[u.pathname]);
+ };
+ const args={db,origin,enabled:true,pairs,account:'owner',workspace:'w',plan,policy,now,id:'attempt',secret,expectedAccountId,fetcher};
+ function settle({renewal=false,region='KY',invoiceId=renewal?'in_renewal':'in_fixture',paymentId=renewal?'pi_renewal':'pi_fixture',taxAmount=tax}={}){
+  const start=renewal?now+month:now,amount=base+taxAmount,loc={...address,state:region};
+  const taxLine={type:'tax_rate_details',amount:taxAmount,taxable_amount:base,tax_behavior:'exclusive',taxability_reason:taxAmount?'standard_rated':'not_collecting',tax_rate_details:{tax_rate:'txr_fixture'}};
+  const inv={object:'invoice',id:invoiceId,livemode:false,customer:'cus_fixture',parent:{type:'subscription_details',subscription_details:{subscription:'sub_fixture'}},billing_reason:renewal?'subscription_cycle':'subscription_create',status:'paid',automatic_tax:automaticTax,currency:'usd',subtotal:base,subtotal_excluding_tax:base,total_excluding_tax:base,total:amount,amount_due:amount,amount_paid:amount,amount_remaining:0,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,customer_address:loc,customer_shipping:null,shipping_cost:null,amount_shipping:0,starting_balance:0,ending_balance:0,customer_tax_exempt:'none',default_tax_rates:[],total_discount_amounts:[],total_pretax_credit_amounts:[],total_taxes:[taxLine],lines:list({quantity:1,amount:base,pricing:{price_details:{price:priceId}},parent:{type:'subscription_item_details',subscription_item_details:{proration:false,subscription_item:'si_fixture'}},period:{start,end:start+month},taxes:[taxLine],discount_amounts:[],pretax_credit_amounts:[]})};
+  objects['/v1/invoices/'+invoiceId]=inv;
+  objects['/v1/subscriptions/sub_fixture']={object:'subscription',livemode:false,id:'sub_fixture',status:'active',customer:'cus_fixture',latest_invoice:invoiceId,metadata,automatic_tax:{enabled:true,liability:{type:'self'}},default_tax_rates:[],items:list({id:'si_fixture',quantity:1,price,current_period_start:start,current_period_end:start+month})};
+  objects['/v1/invoice_payments']=list({object:'invoice_payment',livemode:false,invoice:invoiceId,status:'paid',currency:'usd',amount_paid:amount,payment:{type:'payment_intent',payment_intent:paymentId},status_transitions:{paid_at:start}});
+  objects['/v1/payment_intents/'+paymentId]={object:'payment_intent',livemode:false,id:paymentId,status:'succeeded',customer:'cus_fixture',currency:'usd',amount_received:amount,latest_charge:'ch_fixture'};
+  objects['/v1/charges/ch_fixture']={object:'charge',livemode:false,id:'ch_fixture',payment_intent:paymentId,customer:'cus_fixture',currency:'usd',amount,amount_captured:amount,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,payment_method_details:{type:'card'}};
+  objects['/v1/checkout/sessions/cs_test_fixture']={...session,status:'complete',payment_status:'paid',invoice:'in_fixture',subscription:'sub_fixture',customer:'cus_fixture',automatic_tax:automaticTax,amount_total:amount,total_details:{amount_tax:taxAmount,amount_discount:0,amount_shipping:0},customer_details:{address:loc,tax_exempt:'none'},shipping_cost:null,shipping_details:null};
+  return {invoiceId,paymentId,start,amount};
+ }
+ function event({type='checkout.session.completed',id='evt_fixture',objectId='cs_test_fixture',at=now,signature,handler=reconcileTaxSandboxEvent}={}){
+  const body=JSON.stringify({object:'event',livemode:false,id,type,created:at,data:{object:{id:objectId}}});
+  const sig=signature??'t='+at+',v1='+createHmac('sha256',signing).update(at+'.'+body).digest('hex');
+  return handler({...args,rawBody:new TextEncoder().encode(body),signature:sig,webhookSecret:signing,now:at});
+ }
+ const count=table=>sql.prepare('SELECT count(*) AS n FROM '+table).get().n;
+ return {sql,db,objects,calls,writes,session,args,base,tax,gross,settle,event,count,ambiguous(){failPost=true;}};
+}
+
+test('tax sandbox creation reserves mode in a single batch before the exact $19 or $49 POST',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=fixture(t,{plan});
+  assert.deepEqual(await createTaxSandboxCheckout(f.args),{created:true,sessionId:'cs_test_fixture',url:f.session.url});
+  assert.equal(f.count('checkout_attempts'),1);assert.equal(f.count('checkout_tax_modes'),1);
+  const p=f.writes[0];assert.equal(p.get('automatic_tax[enabled]'),'true');assert.equal(p.get('line_items[0][price]'),policy.prices[plan].providerPriceId);assert.equal(p.get('billing_address_collection'),'required');assert.equal(p.has('payment_method_types[0]'),false);
+  assert.equal(f.sql.prepare("SELECT state,amount_minor FROM checkout_attempts").get().state,'open');
+  assert.equal(f.sql.prepare("SELECT amount_minor FROM checkout_attempts").get().amount_minor,f.base);
+  assert.equal((await createTaxSandboxCheckout(f.args)).created,false);assert.equal(f.writes.length,1);
+  assert.equal(f.count('payment_ledger'),0);
+ }
+});
+test('missing marker, proposal, allowlist, live credentials, old price and wrong account all fail before Checkout POST',async t=>{
+ for(const options of [{marker:false},{proposal:false},{}]){
+  const f=fixture(t,options);
+  if(options.marker===false||options.proposal===false){assert.equal((await createTaxSandboxCheckout(f.args)).created,false);assert.equal(f.count('checkout_attempts'),0);assert.equal(f.writes.length,0);}
+  else{
+   for(const patch of [{enabled:false},{origin:'https://businesscheckai.com'},{pairs:[]},{workspace:'other-w'},{secret:'sk_live_wrong'},{policy:{...policy,prices:{...policy.prices,business:{amountMinor:2900,providerPriceId:'price_old'}}}}]){
+    assert.equal((await createTaxSandboxCheckout({...f.args,...patch})).created,false);assert.equal(f.count('checkout_attempts'),0);
+   }
+   assert.equal((await createTaxSandboxCheckout({...f.args,expectedAccountId:'acct_wrong'})).reason,'configuration_unavailable');assert.equal(f.writes.length,0);
+   assert.equal(f.sql.prepare("SELECT state FROM checkout_attempts").get().state,'failed');
+  }
+ }
+});
+test('invalid tax settings or ambiguous POST cannot grant entitlements or create duplicate checkout',async t=>{
+ const a=fixture(t);a.objects['/v1/tax/registrations'].data[0].country_options.us.state='IN';
+ assert.equal((await createTaxSandboxCheckout(a.args)).reason,'configuration_unavailable');assert.equal(a.writes.length,0);assert.equal(a.count('payment_ledger'),0);
+ const b=fixture(t);b.ambiguous();assert.equal((await createTaxSandboxCheckout(b.args)).reason,'reconciliation_required');
+ assert.equal(b.sql.prepare("SELECT state FROM checkout_attempts").get().state,'uncertain');
+ assert.equal((await createTaxSandboxCheckout(b.args)).created,false);assert.equal(b.writes.length,1);assert.equal(b.count('payment_ledger'),0);
+});
+test('invalid signature, forged tax/address, unsupported zero and unpaid completion do not activate',async t=>{
+ for(const mode of ['invalid_signature','other_region','zero','unpaid','partial']){
+  const f=fixture(t);assert.equal((await createTaxSandboxCheckout(f.args)).created,true);
+  f.settle({region:mode==='other_region'?'IN':'KY',taxAmount:mode==='zero'?0:f.tax});
+  if(mode==='unpaid')f.objects['/v1/checkout/sessions/cs_test_fixture'].payment_status='unpaid';
+  if(mode==='partial')f.objects['/v1/charges/ch_fixture'].amount_captured=f.base;
+  const before=f.calls.length,r=await f.event({signature:mode==='invalid_signature'?'invalid':undefined});
+  assert.equal(r.applied,false,mode);if(mode==='invalid_signature')assert.equal(f.calls.length,before);
+  assert.equal(f.count('subscription_tax_payments'),0);assert.equal(f.count('payment_ledger'),0);
+ }
+});
+test('initial and renewal signed events reconstruct captured gross, preserve base, and are idempotent for both plans',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=fixture(t,{plan});assert.equal((await createTaxSandboxCheckout(f.args)).created,true);f.settle();
+  assert.deepEqual(await f.event(),{applied:true});
+  assert.equal(f.sql.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_fixture'").get().gross_minor,f.gross);
+  assert.equal(f.sql.prepare("SELECT amount_minor FROM checkout_attempts").get().amount_minor,f.base);
+  assert.equal(f.sql.prepare("SELECT plan_key FROM billing_accounts").get().plan_key,plan);
+  assert.equal((await f.event()).reason,'already_applied');assert.equal(f.count('payment_ledger'),1);
+  const renew=f.settle({renewal:true});assert.deepEqual(await f.event({type:'invoice.paid',id:'evt_renewal',objectId:renew.invoiceId,at:now+month}),{applied:true});
+  assert.equal(f.sql.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_renewal'").get().gross_minor,f.gross);
+  assert.equal(f.sql.prepare("SELECT amount_minor FROM subscription_renewals").get().amount_minor,f.base);
+  assert.equal(f.sql.prepare("SELECT period_end FROM billing_accounts").get().period_end,now+2*month);
+  assert.equal((await f.event({type:'invoice.paid',id:'evt_renewal_other',objectId:renew.invoiceId,at:now+month})).reason,'already_applied');
+  assert.equal(f.count('payment_ledger'),2);assert.deepEqual(f.sql.prepare('PRAGMA foreign_key_check').all(),[]);
+ }
+});
+test('signed tax expiry releases only a verified unpaid reservation with no subscription or payment',async t=>{
+ const f=fixture(t);assert.equal((await createTaxSandboxCheckout(f.args)).created,true);
+ f.objects['/v1/checkout/sessions/cs_test_fixture']={...f.session,status:'expired',expires_at:now,amount_total:null,subscription:'sub_wrong'};
+ assert.equal((await f.event({type:'checkout.session.expired'})).applied,false);
+ f.objects['/v1/checkout/sessions/cs_test_fixture'].subscription=null;
+ assert.deepEqual(await f.event({type:'checkout.session.expired'}),{applied:true});
+ assert.equal(f.sql.prepare('SELECT state FROM checkout_attempts').get().state,'expired');assert.equal(f.count('payment_ledger'),0);
+ assert.equal((await f.event({type:'checkout.session.expired'})).reason,'already_applied');
+});
+
+test('signed refund evidence for each approved initial purchase verifies gross only; never completes the review or changes entitlements',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=fixture(t,{plan});assert.equal((await createTaxSandboxCheckout(f.args)).created,true);f.settle();assert.equal((await f.event()).applied,true);
+  const event=patch=>f.event({type:'refund.updated',id:'evt_refund',objectId:'re_fixture',at:now+30,handler:reconcileTaxSandboxRefund,...patch});
+  Object.assign(f.objects['/v1/charges/ch_fixture'],{refunded:true,amount_refunded:f.gross});
+  Object.assign(f.objects['/v1/subscriptions/sub_fixture'],{status:'canceled',ended_at:now+20});
+  f.objects['/v1/refunds/re_fixture']={object:'refund',livemode:false,id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now+25};
+  const calls=f.calls.length;assert.equal((await event({signature:'invalid'})).reason,'invalid_signature');assert.equal(f.calls.length,calls);
+  assert.equal((await event()).verified,false);
+  f.sql.prepare("INSERT INTO customer_refund_requests VALUES('review','w','owner','pi_fixture','satisfaction',?)").run(now+1);
+  f.sql.prepare("INSERT INTO satisfaction_refund_approvals VALUES('review','other',?,?)").run(now+1,now+10);
+  const refund=f.objects['/v1/refunds/re_fixture'];refund.amount=f.base;
+  assert.equal((await event()).verified,false);refund.amount=f.gross;refund.status='pending';
+  assert.equal((await event()).verified,false);refund.status='succeeded';refund.livemode=true;
+  assert.equal((await event()).verified,false);refund.livemode=false;
+  assert.deepEqual(await event(),{verified:true,taxReportVerified:false,completionAllowed:false,baseMinor:f.base,taxMinor:f.tax,grossMinor:f.gross,currency:'USD'});
+  assert.equal((await event()).verified,true);
+  assert.equal(f.sql.prepare("SELECT status FROM refund_reviews WHERE id='review'").get().status,'approved');
+  assert.equal(f.sql.prepare("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_fixture'").get().refunded_minor,0);
+  assert.equal(f.sql.prepare("SELECT plan_key FROM billing_accounts WHERE workspace_id='w'").get().plan_key,plan);
+  assert.equal(f.count('satisfaction_refund_completions'),0);assert.equal(f.count('account_restrictions'),0);assert.equal(f.writes.length,1);
+ }
+});

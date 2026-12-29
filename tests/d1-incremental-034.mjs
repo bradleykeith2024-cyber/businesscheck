@@ -1,6 +1,7 @@
 // Real disposable D1 upgrade from an already populated 032 database to 034.
 // No cloud bindings, credentials, network provider traffic or remote migration.
 import assert from 'node:assert/strict';
+import {reserveTaxSandboxCheckout,taxMode} from '../server-preparation/stripe-tax-sandbox-checkout.js';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
 import {copyFileSync,mkdirSync,mkdtempSync,readdirSync,rmSync,writeFileSync} from 'node:fs';
@@ -92,4 +93,40 @@ try{
  assert.deepEqual(await rows('SELECT * FROM live_refund_execution_attempts'),reserveAfter);
  assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
  console.log('PASS: protected runner on real local D1 032 to 034 preserves populated billing/identity/refund data, rejects unsafe reservations, and preserves an uncertain reservation on repeat apply.');
+ // Independent, disposable proposal rehearsal only. The proposal is never
+ // placed in the repository's real migration directory or applied remotely.
+ const origin='https://businesscheck-staging.pages.dev';
+ await write("INSERT INTO payment_sandbox_environment VALUES(1,?,'isolated_test_only')",origin);
+ await write("INSERT INTO accounts(id,email) VALUES('tax-fixture','tax-fixture@example.test')");
+ await write("INSERT INTO workspaces(id,name) VALUES('tax-a','Fictional tax A'),('tax-b','Fictional tax B')");
+ await write("INSERT INTO memberships VALUES('tax-a','tax-fixture','owner'),('tax-b','tax-fixture','owner')");
+ const policy={enabled:true,currency:'USD',interval:'month',prices:{business:{amountMinor:1900,providerPriceId:'price_fixture_a'},business_plus:{amountMinor:4900,providerPriceId:'price_fixture_b'}}};
+ const taxArgs={origin,enabled:true,pairs:[{account:'tax-fixture',workspace:'tax-a'},{account:'tax-fixture',workspace:'tax-b'}],account:'tax-fixture',workspace:'tax-a',plan:'business',policy,now,id:'tax-attempt-a'};
+ assert.equal(await reserveTaxSandboxCheckout({...taxArgs,db:platform.env.DB}),null);
+ assert.deepEqual(await rows("SELECT * FROM checkout_attempts WHERE workspace_id='tax-a'"),[]);
+ const beforeTax=await snapshot();
+ await close();
+ copyFileSync(fileURLToPath(new URL('../server-preparation/stripe-tax-ledger-proposal.sql',import.meta.url)),join(dir,'database','035_fixture_tax_proposal.sql'));
+ migrate();await connect();
+ assert.deepEqual(await snapshot(),beforeTax);
+ const a=await reserveTaxSandboxCheckout({...taxArgs,db:platform.env.DB});
+ assert.equal(a?.attemptId,'tax-attempt-a');
+ assert.deepEqual(await rows("SELECT * FROM checkout_tax_modes"),[{attempt_id:'tax-attempt-a',environment:'sandbox',mode:taxMode}]);
+ // Collision and wrong owner fail closed; no mode can be appended to an old row.
+ assert.equal(await reserveTaxSandboxCheckout({...taxArgs,db:platform.env.DB,id:'tax-attempt-duplicate'}),null);
+ assert.equal(await reserveTaxSandboxCheckout({...taxArgs,db:platform.env.DB,workspace:'w2',id:'tax-attempt-forbidden'}),null);
+ // Check real deferred FK, RETURNING, gross ledger and replay protection.
+ await write("UPDATE checkout_attempts SET state='open',provider_session_id='cs_test_fixture_a' WHERE id='tax-attempt-a'");
+ const paySQL="INSERT INTO subscription_tax_payments VALUES(?,?,?,?,?,?,'initial',?,?,?,'USD','US','KY','[\"standard_rated\"]',NULL,?,?,?) RETURNING payment_id,gross_minor";
+ const vals=['pi_tax_fixture','evt_tax_fixture','in_tax_fixture','tax-attempt-a','cus_tax_fixture','sub_tax_fixture',1900,114,2014,now+2592000,now,now];
+ const pay=await write(paySQL,...vals);assert.deepEqual(pay.results,[{payment_id:'pi_tax_fixture',gross_minor:2014}]);
+ assert.deepEqual(await rows("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_tax_fixture'"),[{gross_minor:2014}]);
+ assert.deepEqual(await rows("SELECT amount_minor,state FROM checkout_attempts WHERE id='tax-attempt-a'"),[{amount_minor:1900,state:'completed'}]);
+ await assert.rejects(write(paySQL,...vals));
+ const b=await reserveTaxSandboxCheckout({...taxArgs,db:platform.env.DB,workspace:'tax-b',plan:'business_plus',id:'tax-attempt-b'});
+ assert.equal(b?.price?.amountMinor,4900);
+ assert.deepEqual(await rows("SELECT attempt_id FROM checkout_tax_modes ORDER BY attempt_id"),[{attempt_id:'tax-attempt-a'},{attempt_id:'tax-attempt-b'}]);
+ assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
+ console.log('PASS: disposable D1 tax proposal preserves historical rows, atomically reserves mode for $19/$49, and records exact $20.14 gross, replay rejected; no Stripe traffic or remote migration.');
+
 }finally{await close();rmSync(dir,{recursive:true,force:true});}
