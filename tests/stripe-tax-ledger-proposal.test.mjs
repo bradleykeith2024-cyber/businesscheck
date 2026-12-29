@@ -73,3 +73,35 @@ test('sandbox/live environment mismatch never reserves tax mode or applies a pay
  assert.throws(()=>f.insert(),/tax payment requires reconciliation/);
  assert.equal(f.count('payment_ledger'),0);
 });
+
+test('tax mode including a synthetic zero-tax payment cannot use legacy refund execution or completion',t=>{
+ for(const sandbox of [false,true]){
+  for(const tax of [0,174]){
+   const {db,reserve,install,insert,count}=setup(t,{sandbox});install();reserve();
+   insert({tax_minor:tax,gross_minor:2900+tax,reason_codes:tax?'["standard_rated"]':'["product_exempt"]'});
+   // Preserve the customer's ability to request a refund and receive review.
+   db.prepare("INSERT INTO customer_refund_requests VALUES('review','w','owner','pi_1','satisfaction',?)").run(now+1);
+   db.prepare("INSERT INTO satisfaction_refund_approvals VALUES('review','other',?,?)").run(now+1,now+2);
+   assert.throws(()=>db.prepare("INSERT INTO live_refund_execution_attempts(review_id,payment_id,charge_id,amount_minor,executed_by,reserved_at,updated_at) VALUES('review','pi_1','ch_1',?,'other',?,?)").run(2900+tax,now+3,now+3));
+   assert.throws(()=>db.prepare("INSERT INTO satisfaction_refund_completions VALUES('review','evt_ref','re_1','pi_1','owner',?,?,?)").run(2900+tax,now+3,now+3),/tax refund completion requires dedicated reconciliation/);
+   assert.equal(count('live_refund_execution_attempts'),0);assert.equal(count('satisfaction_refund_completions'),0);
+   assert.equal(db.prepare("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_1'").get().refunded_minor,0);
+   assert.equal(db.prepare("SELECT status FROM refund_reviews WHERE id='review'").get().status,'approved');
+   assert.equal(db.prepare("SELECT status FROM billing_accounts WHERE workspace_id='w'").get().status,'active');
+   assert.equal(count('account_restrictions'),0);
+  }
+ }
+});
+
+test('legacy refund reservation and completion remain available on an unmarked live payment',t=>{
+ const {db,reserve,install,count}=setup(t);install();reserve({tax:false});
+ db.prepare("INSERT INTO initial_subscription_activations VALUES('a','evt_1','pi_1','cus_1','sub_1',?,?,?)").run(now,now+month,now);
+ db.prepare("INSERT INTO customer_refund_requests VALUES('review','w','owner','pi_1','satisfaction',?)").run(now+1);
+ db.prepare("INSERT INTO satisfaction_refund_approvals VALUES('review','other',?,?)").run(now+1,now+2);
+ db.prepare("INSERT INTO live_refund_execution_attempts(review_id,payment_id,charge_id,amount_minor,executed_by,reserved_at,updated_at) VALUES('review','pi_1','ch_1',2900,'other',?,?)").run(now+3,now+3);
+ db.prepare("INSERT INTO satisfaction_refund_completions VALUES('review','evt_ref','re_1','pi_1','owner',2900,?,?)").run(now+3,now+3);
+ assert.equal(count('live_refund_execution_attempts'),1);assert.equal(count('satisfaction_refund_completions'),1);
+ assert.equal(db.prepare("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_1'").get().refunded_minor,2900);
+ assert.equal(db.prepare("SELECT plan_key FROM billing_accounts WHERE workspace_id='w'").get().plan_key,'free');
+ assert.equal(count('account_restrictions'),1);
+});

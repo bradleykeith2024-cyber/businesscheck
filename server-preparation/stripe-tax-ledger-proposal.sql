@@ -123,3 +123,17 @@ CREATE TRIGGER subscription_tax_payment_apply AFTER INSERT ON subscription_tax_p
  SELECT NEW.event_id,NEW.payment_id,a.workspace_id,NEW.customer_id,NEW.subscription_id,a.plan_key,a.provider_price_id,NEW.base_minor,NEW.previous_end,NEW.period_end,NEW.paid_at,NEW.recorded_at
  FROM checkout_attempts a WHERE NEW.kind='renewal' AND a.id=NEW.attempt_id;
 END;
+
+-- A zero-tax automatic-tax transaction is STILL tax-mode. Neither the
+-- legacy approval executor nor the no-tax completion path may bypass the
+-- required gross refund and tax reversal evidence. Customer requests and
+-- individual review remain available; a later reviewed tax refund path is
+-- required before any tax-mode checkout is enabled.
+CREATE TRIGGER tax_refund_execution_requires_review
+BEFORE INSERT ON live_refund_execution_attempts
+WHEN EXISTS(SELECT 1 FROM subscription_tax_payments WHERE payment_id=NEW.payment_id)
+BEGIN SELECT RAISE(ABORT,'tax refund execution requires dedicated reconciliation'); END;
+CREATE TRIGGER tax_refund_completion_requires_review
+BEFORE INSERT ON satisfaction_refund_completions
+WHEN EXISTS(SELECT 1 FROM subscription_tax_payments WHERE payment_id=NEW.payment_id)
+BEGIN SELECT RAISE(ABORT,'tax refund completion requires dedicated reconciliation'); END;

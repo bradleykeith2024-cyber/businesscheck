@@ -28,7 +28,11 @@ registration is initiated by this change.
   guards, records exact gross in payment_ledger and preserves the previous
   base-price records. Existing unmarked historical records are unchanged.
   Tax evidence is append-only; separate privacy/retention review is needed
-  before adopting this as a real schema migration.
+  before adopting this as a real schema migration. Tax-mode refund requests
+  can still be submitted and reviewed, but both legacy execution and
+  completion are blocked even when automatic tax returned zero. The hold
+  is a pre-release safety guard pending a dedicated tax-aware refund path,
+  not permission to deny an eligible refund.
 
 ## Still blocking paid launch
 
