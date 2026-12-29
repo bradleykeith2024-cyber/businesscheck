@@ -2,19 +2,27 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {checkoutPrice,authorizeCheckout} from '../server-preparation/checkout-gate.js';
 const now=1800000000;
-const policy={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'test_price'}}};
+const policy={enabled:true,currency:'USD',interval:'month',prices:{professional:{amountMinor:1500,providerPriceId:'test_price'},business:{amountMinor:2900,providerPriceId:'price_business'}}};
 function setup({role='owner',restrictions=[],billing=null,success=true}={}){
  const db={prepare(sql){return {bind(...args){return {async first(){
   if(sql.includes('memberships')){assert.deepEqual(args,['account','workspace']);return {role};}
   if(sql.includes('billing_accounts')){assert.deepEqual(args,['workspace']);return billing;}
   throw Error('Unexpected query');
  },async all(){assert.match(sql,/account_restrictions/);assert.deepEqual(args,['account']);return {success,results:restrictions};}};}};}};
- return {db,run:extra=>authorizeCheckout(db,{account:'account',workspace:'workspace',plan:'professional',policy,now,...extra})};
+ return {db,run:extra=>authorizeCheckout(db,{account:'account',workspace:'workspace',plan:'business',policy,now,...extra})};
 }
 test('only explicitly enabled server-approved recurring USD prices are selected',()=>{
  assert.deepEqual(checkoutPrice(policy,'professional'),{plan:'professional',amountMinor:1500,providerPriceId:'test_price',currency:'USD',interval:'month'});
  for(const key of ['free','enterprise','constructor','__proto__','unknown'])assert.equal(checkoutPrice(policy,key),null);
  for(const patch of [{enabled:false},{currency:'EUR'},{interval:'year'},{prices:{professional:{amountMinor:0,providerPriceId:'test_price'}}},{prices:{professional:{amountMinor:1500,providerPriceId:'https://evil.test'}}}])assert.equal(checkoutPrice({...policy,...patch},'professional'),null);
+});
+test('legacy Professional price remains readable but cannot reserve a new purchase',async()=>{
+ const db={prepare(){assert.fail('retired plan must not query or write');}};
+ assert.equal(checkoutPrice(policy,'professional').amountMinor,1500);
+ assert.equal((await authorizeCheckout(db,{account:'account',workspace:'workspace',plan:'professional',policy,now})).reason,'checkout_unavailable');
+ assert.equal((await setup().run()).price.plan,'business');
+ const proPolicy={...policy,prices:{...policy.prices,business_plus:{amountMinor:5900,providerPriceId:'price_business_plus'}}};
+ assert.equal((await setup().run({plan:'business_plus',policy:proPolicy})).price.amountMinor,5900);
 });
 test('checkout is limited to workspace owners',async()=>{
  for(const role of ['admin','member',null])assert.equal((await setup({role}).run()).reason,'owner_required');
@@ -22,7 +30,7 @@ test('checkout is limited to workspace owners',async()=>{
 });
 test('disabled checkout never queries billing or membership',async()=>{
  const db={prepare(){assert.fail('unexpected DB query');}};
- assert.equal((await authorizeCheckout(db,{account:'account',workspace:'workspace',plan:'professional',policy:{...policy,enabled:false},now})).reason,'checkout_unavailable');
+ assert.equal((await authorizeCheckout(db,{account:'account',workspace:'workspace',plan:'business',policy:{...policy,enabled:false},now})).reason,'checkout_unavailable');
 });
 test('refund cooldown and permanent restrictions block paid access',async()=>{
  for(const kind of ['paid_cooldown','permanent'])assert.equal((await setup({restrictions:[{kind,starts_at:now-10,ends_at:now+10,revoked_at:null}]}).run()).reason,'paid_access_restricted');

@@ -58,7 +58,13 @@ test('sandbox fixtures can remain valid without matching approved commercial pri
  assert.equal(checks.testPricesMatchLaunchSchedule,false);
  const all=launchConfiguration(env,[{...prices[0],amountMinor:100},...prices.slice(1)],pilot);
  assert.equal(all.standardTestPricesConfigured,true);
- assert.equal(all.testPricesMatchLaunchSchedule,false);
+ assert.equal(all.testPricesMatchLaunchSchedule,true);
+ const noLegacy=launchConfiguration(env,prices.slice(1),pilot);
+ assert.equal(noLegacy.standardTestPricesConfigured,true);
+ assert.equal(noLegacy.testPricesMatchLaunchSchedule,true);
+ const wrongCommercial=launchConfiguration(env,[...prices.slice(0,2),{...prices[2],amountMinor:100}],pilot);
+ assert.equal(wrongCommercial.testPricesMatchLaunchSchedule,false);
+ for(const incomplete of [[prices[0],prices[1]],[prices[0],prices[2]],[prices[1],prices[1]]])assert.equal(launchConfiguration(env,incomplete,pilot).standardTestPricesConfigured,false);
 });
 test('missing, malformed, incomplete and mismatched allowance policies stay visibly incomplete',()=>{
  for(const raw of [undefined,'private invalid policy',JSON.stringify(example),JSON.stringify({...approved,plans:{free:approved.plans.free}})]){

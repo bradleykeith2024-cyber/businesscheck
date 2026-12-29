@@ -1,4 +1,4 @@
-import {checkoutPlans,checkoutPrice} from './checkout-gate.js';
+import {checkoutPlans,checkoutPrice,newCheckoutPlans} from './checkout-gate.js';
 import {sandboxReturnUrl,verifiedHostedCheckoutUrl} from './stripe-return-url.js';
 // Sandbox-only Stripe Checkout adapter. No live keys or browser credentials.
 // API reference: https://docs.stripe.com/api/checkout/sessions/create?api-version=2025-08-27.basil
@@ -52,7 +52,7 @@ export function createStripeSandbox({secret,enabled,origin,fetcher=fetch}){
  // is the explicit boundary after which an unknown result is uncertain.
  async function prepareSubscriptionCheckout({reservation,workspace}){
   const p=reservation?.price,attempt=reservation?.attemptId;
-  if(reservation?.allowed!==true||!validId(workspace)||!validId(attempt)||reservation.idempotencyKey!=='businesscheck/checkout/'+attempt||!validPrice(p))throw Error('Invalid reserved checkout');
+  if(reservation?.allowed!==true||!validId(workspace)||!validId(attempt)||reservation.idempotencyKey!=='businesscheck/checkout/'+attempt||!validPrice(p)||!newCheckoutPlans.includes(p.plan))throw Error('Invalid reserved checkout');
   if(await inspectSubscriptionPrice(p)!=='verified')throw Error('Stripe price preflight failed');
   const body=new URLSearchParams({mode:'subscription',success_url:returnUrl,cancel_url:returnUrl,'line_items[0][price]':p.providerPriceId,'line_items[0][quantity]':'1','payment_method_types[0]':'card','adaptive_pricing[enabled]':'false','automatic_tax[enabled]':'false',allow_promotion_codes:'false',client_reference_id:attempt,'metadata[checkout_id]':attempt,'metadata[workspace_id]':workspace,'metadata[purpose]':'subscription','subscription_data[metadata][checkout_id]':attempt,'subscription_data[metadata][workspace_id]':workspace,'subscription_data[metadata][purpose]':'subscription'});
   if(reservation.providerCustomerId!=null){
