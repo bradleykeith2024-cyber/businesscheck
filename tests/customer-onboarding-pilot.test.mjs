@@ -112,3 +112,27 @@ test('saved milestones verify records, not navigation or unsaved inputs',async()
  const failed=await loadSavedMilestones('fictional-workspace','owner',async()=>{throw Error('unavailable');});
  assert.ok(Object.values(failed).every(v=>v===null));
 });
+
+test('onboarding recognizes independently valid saved quotes without trusting malformed invoice or payment data',async()=>{
+ const quote={id:'q1',customer:'Fictional customer',createdAt:'2026-12-22T00:00:00Z',items:[{description:'Fictional service',quantity:1,price:5000}],subtotal:5000,taxCents:0,total:5000};
+ const invoice={...quote,id:'i1',quoteId:'q1',status:'issued',paidCents:5000,payments:[]}; // invalid payment sum
+ const read=financial=>async(w,k)=>{
+  assert.equal(w,'fictional-workspace');
+  if(k==='drafts')return {revision:1,payload:financial};
+  if(k==='performance')return {revision:1,payload:{expenses:[]}};
+  throw Object.assign(Error('not found'),{status:404});
+ };
+ const badInvoice=await loadSavedMilestones('fictional-workspace','admin',read({quotes:[quote],invoices:[invoice]}),'2026-12-28');
+ assert.deepEqual(badInvoice,{customers:false,quotes:true,finances:null});
+ for(const quotes of [[{...quote,total:1}],[quote,quote],null,{},Array.from({length:101},(_,i)=>({...quote,id:'q'+i}))]){
+  const result=await loadSavedMilestones('fictional-workspace','admin',read({quotes,invoices:[invoice]}),'2026-12-28');
+  assert.equal(result.quotes,null);assert.equal(result.finances,null);
+ }
+ for(const financial of [{invoices:[invoice]},{quotes:[],invoices:[invoice]}]){
+  const result=await loadSavedMilestones('fictional-workspace','admin',read(financial),'2026-12-28');
+  assert.equal(result.quotes,false);assert.equal(result.finances,null);
+ }
+ const validPayment={...invoice,payments:[{amountCents:5000,recordedAt:'2026-12-22T00:00:00Z'}]};
+ const valid=await loadSavedMilestones('fictional-workspace','admin',read({quotes:[quote],invoices:[validPayment]}),'2026-12-28');
+ assert.deepEqual(valid,{customers:false,quotes:true,finances:true});
+});
