@@ -1,3 +1,5 @@
+import {createTaxSandboxCheckout,controlledTaxPair} from '../../server-preparation/stripe-tax-sandbox-checkout.js';
+import {taxModeRequested,taxSandboxRouteConfig,taxSandboxSchema} from '../../server-preparation/stripe-tax-sandbox-routing.js';
 import {sandboxPaymentConfig} from '../../server-preparation/sandbox-access.js';
 import {restrictionStatus} from '../../server-preparation/restrictions.js';
 import {authenticatedAccount} from '../../server-preparation/sessions.js';
@@ -27,6 +29,14 @@ export async function onRequestPost({request,env}){
   let body;try{body=await smallJson(request);}catch{return reply({error:'Invalid request.'},400);}
   if(!body||typeof body!=='object'||Array.isArray(body)||!valid(body.workspace)||!['subscription','tip','portal'].includes(body.action))return reply({error:'Invalid request.'},400);
   const workspace=body.workspace;
+  const schema=await taxSandboxSchema(cfg.db);
+  if(taxModeRequested(env)||schema!=='absent'){
+   const tc=taxSandboxRouteConfig(env);
+   if(schema!=='installed'||!tc||!tc.checkoutEnabled||!controlledTaxPair(tc.pairs,account,workspace)||body.action!=='subscription')return reply({error:'Controlled tax checkout unavailable.'},409);
+   const result=await createTaxSandboxCheckout({...cfg,...tc,enabled:true,account,workspace,plan:body.plan,now});
+   if(result.created)return reply({testMode:true,url:result.url});
+   return reply({error:result.reason==='reservation_unavailable'?'Checkout unavailable or already pending.':'Tax checkout requires reconciliation.'},result.reason==='reservation_unavailable'?409:503);
+  }
   if(body.action==='portal'){
    const result=await createStripeBillingPortal({db:cfg.db,account,workspace,now,secret:cfg.secret,configurationId:env.STRIPE_TEST_PORTAL_CONFIGURATION,origin:cfg.origin,enabled:true});
    return result.allowed?reply({testMode:true,url:result.url}):reply({error:'Billing portal unavailable.'},404);
@@ -80,7 +90,11 @@ export async function onRequestGet({request,env}){
   const restriction=restrictionStatus(restrictions.results,now);
   if(restriction.blocked)return reply({error:'Unauthorized.'},401);
   let policy=null;try{policy=JSON.parse(env.PAYMENT_SANDBOX_POLICY||'null');}catch{}
+  const schema=await taxSandboxSchema(cfg.db),experiment=taxModeRequested(env)||schema!=='absent';
+  const tc=experiment?taxSandboxRouteConfig(env):null;
+  const taxReady=schema==='installed'&&tc?.checkoutEnabled===true;
+  if(experiment)policy=taxReady?tc.policy:null;
   const plans=(stripeSandboxPrices(policy)??[]).filter(p=>newCheckoutPlans.includes(p.plan)&&isLaunchSubscriptionPrice(p.plan,p.amountMinor)).map(({plan,amountMinor})=>({plan,amountMinor}));
-  return reply({testMode:true,plans,workspaces:workspaces.results.map(w=>({id:w.id,name:w.name,plan:w.plan_key??'free',checkoutAvailable:!restriction.paidBlocked&&w.provider_subscription_id==null&&(w.status==null||w.status==='free')&&(w.plan_key==null||w.plan_key==='free')&&plans.length>0,portalAvailable:typeof w.provider_customer_id==='string'&&w.provider_customer_id.startsWith('cus_')&&typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string',tipsAvailable:env.PAYMENT_SANDBOX_TIPS==='true'}))});
+  return reply({testMode:true,...(experiment?{taxExclusive:true}:{}),plans,workspaces:workspaces.results.map(w=>({id:w.id,name:w.name,plan:w.plan_key??'free',checkoutAvailable:(!experiment||taxReady&&controlledTaxPair(tc.pairs,account,w.id))&&!restriction.paidBlocked&&w.provider_subscription_id==null&&(w.status==null||w.status==='free')&&(w.plan_key==null||w.plan_key==='free')&&plans.length>0,portalAvailable:!experiment&&typeof w.provider_customer_id==='string'&&w.provider_customer_id.startsWith('cus_')&&typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string',tipsAvailable:!experiment&&env.PAYMENT_SANDBOX_TIPS==='true'}))});
  }catch{return reply({error:'Sandbox billing unavailable.'},503);}
 }

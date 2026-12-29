@@ -137,3 +137,38 @@ CREATE TRIGGER tax_refund_completion_requires_review
 BEFORE INSERT ON satisfaction_refund_completions
 WHEN EXISTS(SELECT 1 FROM subscription_tax_payments WHERE payment_id=NEW.payment_id)
 BEGIN SELECT RAISE(ABORT,'tax refund completion requires dedicated reconciliation'); END;
+
+-- Sandbox-only monetary observation. This is NOT refund completion, tax report
+-- verification or authorization to refund; no ledger or entitlement changes.
+CREATE TABLE sandbox_tax_refund_observations (
+ payment_id TEXT PRIMARY KEY REFERENCES subscription_tax_payments(payment_id),
+ review_id TEXT NOT NULL UNIQUE REFERENCES satisfaction_refund_approvals(review_id),
+ invoice_id TEXT NOT NULL UNIQUE,
+ refund_id TEXT NOT NULL UNIQUE,
+ event_id TEXT NOT NULL UNIQUE,
+ base_minor INTEGER NOT NULL CHECK(base_minor IN (1900,4900)),
+ tax_minor INTEGER NOT NULL CHECK(tax_minor>=0 AND typeof(tax_minor)='integer'),
+ gross_minor INTEGER NOT NULL CHECK(gross_minor=base_minor+tax_minor),
+ observed_at INTEGER NOT NULL CHECK(observed_at>=0),
+ CHECK(substr(refund_id,1,3)='re_' AND substr(event_id,1,4)='evt_')
+);
+CREATE TRIGGER sandbox_tax_refund_observation_guard BEFORE INSERT ON sandbox_tax_refund_observations BEGIN
+ SELECT CASE WHEN NOT EXISTS(
+  SELECT 1 FROM subscription_tax_payments t JOIN checkout_tax_modes m ON m.attempt_id=t.attempt_id
+  JOIN customer_refund_requests q ON q.payment_id=t.payment_id
+  JOIN refund_reviews r ON r.id=q.review_id AND r.provider_payment_id=t.payment_id
+  JOIN satisfaction_refund_approvals ap ON ap.review_id=r.id
+  JOIN payment_ledger p ON p.provider_payment_id=t.payment_id
+  WHERE t.payment_id=NEW.payment_id AND t.kind='initial' AND m.environment='sandbox'
+  AND t.invoice_id=NEW.invoice_id AND t.base_minor=NEW.base_minor AND t.tax_minor=NEW.tax_minor AND t.gross_minor=NEW.gross_minor
+  AND q.review_id=NEW.review_id AND q.category='satisfaction' AND r.status='approved'
+  AND ap.approved_at<=NEW.observed_at AND p.refunded_minor=0 AND p.gross_minor=t.gross_minor
+  AND EXISTS(SELECT 1 FROM payment_sandbox_environment WHERE id=1 AND origin='https://businesscheck-staging.pages.dev' AND purpose='isolated_test_only')
+ ) THEN RAISE(ABORT,'sandbox refund observation requires reconciliation') END;
+END;
+CREATE TRIGGER sandbox_tax_refund_observation_immutable BEFORE UPDATE ON sandbox_tax_refund_observations BEGIN
+ SELECT RAISE(ABORT,'sandbox observation immutable');
+END;
+CREATE TRIGGER sandbox_tax_refund_observation_no_delete BEFORE DELETE ON sandbox_tax_refund_observations BEGIN
+ SELECT RAISE(ABORT,'sandbox observation immutable');
+END;

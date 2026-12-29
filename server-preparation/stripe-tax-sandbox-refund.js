@@ -1,4 +1,4 @@
-// Isolated read-only candidate; no route invokes it. Never issues a refund,
+// Isolated reconciliation candidate. Never issues a refund,
 // cancels a subscription, completes a review, or releases a restriction/reserve.
 // The actual Stripe Tax report adjustment remains a separate review gate.
 import {verifyStripeSandboxEvent} from './stripe-webhook-signature.js';
@@ -6,8 +6,9 @@ import {verifyFullTaxedRefund} from './stripe-tax-refund-evidence.js';
 import {controlledTaxPair,taxSandboxReader,stripeId} from './stripe-tax-sandbox-checkout.js';
 import {sandboxMarkerVerified} from './sandbox-access.js';
 import {isSandboxOrigin} from './stripe-return-url.js';
+import {confirmedBillingWrite} from './billing-write-confirmation.js';
 const stop=reason=>({verified:false,reason});
-export async function reconcileTaxSandboxRefund({db,origin,enabled,pairs,rawBody,signature,webhookSecret,secret,expectedAccountId,now,fetcher=fetch}){
+export async function reconcileTaxSandboxRefund({db,origin,enabled,pairs,rawBody,signature,webhookSecret,secret,expectedAccountId,now,fetcher=fetch,recordObservation=false}){
  try{
   if(enabled!==true||!isSandboxOrigin(origin))return stop('sandbox_disabled');
   const event=await verifyStripeSandboxEvent({rawBody,signature,secret:webhookSecret,now});
@@ -36,6 +37,16 @@ export async function reconcileTaxSandboxRefund({db,origin,enabled,pairs,rawBody
   const [invoice,paymentIntent,charge,subscription]=await Promise.all([get('invoices/'+record.invoice_id),get('payment_intents/'+record.payment_id),get('charges/'+refund.charge),get('subscriptions/'+record.subscription_id)]);
   const evidence=verifyFullTaxedRefund({record,invoice,paymentIntent,charge,refund,subscription,live:false,now});
   if(!evidence)return stop('reconciliation_required');
+  if(recordObservation===true){
+   const prior=await db.prepare('SELECT * FROM sandbox_tax_refund_observations WHERE payment_id=? OR refund_id=?').bind(evidence.paymentId,evidence.refundId).first();
+   if(prior){
+    if(prior.payment_id!==evidence.paymentId||prior.refund_id!==evidence.refundId||prior.review_id!==record.review_id||prior.invoice_id!==evidence.invoiceId||prior.gross_minor!==evidence.grossMinor||prior.tax_minor!==evidence.taxMinor||prior.base_minor!==evidence.baseMinor)return stop('reconciliation_required');
+   }else{
+    const w=await db.prepare(`INSERT INTO sandbox_tax_refund_observations(payment_id,review_id,invoice_id,refund_id,event_id,base_minor,tax_minor,gross_minor,observed_at)
+    VALUES(?,?,?,?,?,?,?,?,?) RETURNING payment_id,review_id,refund_id,event_id`).bind(evidence.paymentId,record.review_id,evidence.invoiceId,evidence.refundId,event.id,evidence.baseMinor,evidence.taxMinor,evidence.grossMinor,now).run();
+    if(!confirmedBillingWrite(w,{payment_id:evidence.paymentId,review_id:record.review_id,refund_id:evidence.refundId,event_id:event.id}))return stop('reconciliation_required');
+   }
+  }
   return {verified:true,taxReportVerified:false,completionAllowed:false,baseMinor:evidence.baseMinor,taxMinor:evidence.taxMinor,grossMinor:evidence.grossMinor,currency:evidence.currency};
  }catch{return stop('reconciliation_required');}
 }

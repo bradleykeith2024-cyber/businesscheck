@@ -1,6 +1,7 @@
 // Real disposable D1 upgrade from an already populated 032 database to 034.
 // No cloud bindings, credentials, network provider traffic or remote migration.
 import assert from 'node:assert/strict';
+import {taxSandboxSchema} from '../server-preparation/stripe-tax-sandbox-routing.js';
 import {reserveTaxSandboxCheckout,taxMode} from '../server-preparation/stripe-tax-sandbox-checkout.js';
 import {execFileSync} from 'node:child_process';
 import {createRequire} from 'node:module';
@@ -104,11 +105,13 @@ try{
  const taxArgs={origin,enabled:true,pairs:[{account:'tax-fixture',workspace:'tax-a'},{account:'tax-fixture',workspace:'tax-b'}],account:'tax-fixture',workspace:'tax-a',plan:'business',policy,now,id:'tax-attempt-a'};
  assert.equal(await reserveTaxSandboxCheckout({...taxArgs,db:platform.env.DB}),null);
  assert.deepEqual(await rows("SELECT * FROM checkout_attempts WHERE workspace_id='tax-a'"),[]);
+ assert.equal(await taxSandboxSchema(platform.env.DB),'absent');
  const beforeTax=await snapshot();
  await close();
  copyFileSync(fileURLToPath(new URL('../server-preparation/stripe-tax-ledger-proposal.sql',import.meta.url)),join(dir,'database','035_fixture_tax_proposal.sql'));
  migrate();await connect();
  assert.deepEqual(await snapshot(),beforeTax);
+ assert.equal(await taxSandboxSchema(platform.env.DB),'installed');
  const a=await reserveTaxSandboxCheckout({...taxArgs,db:platform.env.DB});
  assert.equal(a?.attemptId,'tax-attempt-a');
  assert.deepEqual(await rows("SELECT * FROM checkout_tax_modes"),[{attempt_id:'tax-attempt-a',environment:'sandbox',mode:taxMode}]);
@@ -126,6 +129,15 @@ try{
  const b=await reserveTaxSandboxCheckout({...taxArgs,db:platform.env.DB,workspace:'tax-b',plan:'business_plus',id:'tax-attempt-b'});
  assert.equal(b?.price?.amountMinor,4900);
  assert.deepEqual(await rows("SELECT attempt_id FROM checkout_tax_modes ORDER BY attempt_id"),[{attempt_id:'tax-attempt-a'},{attempt_id:'tax-attempt-b'}]);
+ await write("INSERT INTO customer_refund_requests VALUES('tax-review','tax-a','tax-fixture','pi_tax_fixture','satisfaction',?)",now+1);
+ await write("INSERT INTO satisfaction_refund_approvals VALUES('tax-review','reviewer',?,?)",now+1,now+2);
+ const observeSQL="INSERT INTO sandbox_tax_refund_observations VALUES('pi_tax_fixture','tax-review','in_tax_fixture','re_tax_fixture','evt_tax_refund',1900,114,2014,?) RETURNING payment_id,gross_minor";
+ assert.deepEqual((await write(observeSQL,now+3)).results,[{payment_id:'pi_tax_fixture',gross_minor:2014}]);
+ await assert.rejects(write(observeSQL,now+4));
+ await assert.rejects(write("UPDATE sandbox_tax_refund_observations SET tax_minor=0"));
+ assert.deepEqual(await rows("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_tax_fixture'"),[{refunded_minor:0}]);
+ assert.deepEqual(await rows("SELECT status FROM refund_reviews WHERE id='tax-review'"),[{status:'approved'}]);
+ assert.deepEqual(await rows("SELECT * FROM satisfaction_refund_completions WHERE payment_id='pi_tax_fixture'"),[]);
  assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
  console.log('PASS: disposable D1 tax proposal preserves historical rows, atomically reserves mode for $19/$49, and records exact $20.14 gross, replay rejected; no Stripe traffic or remote migration.');
 

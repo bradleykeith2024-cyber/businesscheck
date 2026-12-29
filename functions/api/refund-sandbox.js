@@ -1,3 +1,5 @@
+import {taxModeRequested,taxSandboxRouteConfig,taxSandboxSchema} from '../../server-preparation/stripe-tax-sandbox-routing.js';
+import {controlledTaxPair} from '../../server-preparation/stripe-tax-sandbox-checkout.js';
 import {sandboxAdminAllowed} from '../../server-preparation/sandbox-access.js';
 import {confirmedBillingWrite} from '../../server-preparation/billing-write-confirmation.js';
 import {sandboxConfig} from './payment-sandbox.js';
@@ -32,7 +34,7 @@ export async function onRequestGet({request,env}){
   const membership=await c.db.prepare("SELECT role FROM memberships WHERE workspace_id=? AND account_id=? AND role='owner'").bind(workspace,c.account).first();
   if(!membership)return reply({error:'Not found.'},404);
   // Opaque attempt ID identifies initial subscription purchases, never card data.
-  const r=await c.db.prepare("SELECT a.id AS purchaseId,a.amount_minor AS amountMinor,i.paid_at AS paidAt,q.review_id AS reviewId,r.status AS reviewStatus FROM initial_subscription_activations i JOIN checkout_attempts a ON a.id=i.attempt_id LEFT JOIN customer_refund_requests q ON q.payment_id=i.payment_id LEFT JOIN refund_reviews r ON r.id=q.review_id WHERE a.workspace_id=? AND a.account_id=? ORDER BY i.paid_at DESC LIMIT 50").bind(workspace,c.account).all();
+  const r=await c.db.prepare("SELECT a.id AS purchaseId,p.gross_minor AS amountMinor,i.paid_at AS paidAt,q.review_id AS reviewId,r.status AS reviewStatus FROM initial_subscription_activations i JOIN checkout_attempts a ON a.id=i.attempt_id JOIN payment_ledger p ON p.provider_payment_id=i.payment_id AND p.workspace_id=a.workspace_id LEFT JOIN customer_refund_requests q ON q.payment_id=i.payment_id LEFT JOIN refund_reviews r ON r.id=q.review_id WHERE a.workspace_id=? AND a.account_id=? ORDER BY i.paid_at DESC LIMIT 50").bind(workspace,c.account).all();
   if(!r.success||!Array.isArray(r.results))throw Error('Query failed');
   return reply({testMode:true,purchases:r.results});
  }catch{return reply({error:'Sandbox refunds unavailable.'},503);}
@@ -43,15 +45,19 @@ export async function onRequestPost({request,env}){
   if(request.headers.get('Origin')!==c.origin)return reply({error:'Origin denied.'},403);
   let b;try{b=await readBody(request);}catch{return reply({error:'Invalid request.'},400);}
   if(!b||typeof b!=='object'||Array.isArray(b))return reply({error:'Invalid request.'},400);
+  const schema=await taxSandboxSchema(c.db),experiment=taxModeRequested(env)||schema!=='absent';
+  const tc=experiment?taxSandboxRouteConfig(env):null;
+  if(experiment&&(schema!=='installed'||!tc))return reply({error:'Controlled tax refund unavailable.'},503);
   if(b.action==='approve'){
    if(!admin(env,c.account))return reply({error:'Forbidden.'},403);
    if(!valid(b.reviewId))return reply({error:'Invalid review.'},400);
-   const row=await c.db.prepare("SELECT requested_at,account_id,category FROM customer_refund_requests WHERE review_id=?").bind(b.reviewId).first();
-   if(!row||row.account_id===c.account||row.category!=='satisfaction')return reply({error:'Individual review required.'},409);
+   const row=await c.db.prepare("SELECT requested_at,account_id,workspace_id,category FROM customer_refund_requests WHERE review_id=?").bind(b.reviewId).first();
+   if(!row||row.account_id===c.account||row.category!=='satisfaction'||(experiment&&!controlledTaxPair(tc.pairs,row.account_id,row.workspace_id)))return reply({error:'Individual review required.'},409);
    try{await approveSatisfactionRefund(c.db,{reviewId:b.reviewId,actor:c.account,requestedAt:row.requested_at,now:c.now});}catch{return reply({error:'Review unavailable or no longer eligible.'},409);}
    return reply({testMode:true,approved:true,refundSent:false});
   }
   if(b.action!=='request'||!valid(b.workspace)||!valid(b.purchaseId)||!['satisfaction','billing_error','legal','other'].includes(b.category))return reply({error:'Invalid request.'},400);
+  if(experiment&&!controlledTaxPair(tc.pairs,c.account,b.workspace))return reply({error:'Controlled tax refund unavailable.'},403);
   const reviewId=crypto.randomUUID();
   let r;
   try{

@@ -19,7 +19,7 @@ async function refresh(){
   model=d;$('workspace').replaceChildren();$('plan').replaceChildren();
   for(const w of d.workspaces){if(typeof w.id!=='string')continue;const option=document.createElement('option');option.value=w.id;option.textContent=typeof w.name==='string'?w.name:'Test business';$('workspace').append(option);}
   if(d.workspaces.some(w=>w.id===prior))$('workspace').value=prior;
-  for(const p of d.plans){if(!Object.hasOwn(names,p.plan)||!Number.isSafeInteger(p.amountMinor)||p.amountMinor<=0)continue;const o=document.createElement('option');o.value=p.plan;o.textContent=names[p.plan]+' — '+new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(p.amountMinor/100)+'/month';$('plan').append(o);}
+  for(const p of d.plans){if(!Object.hasOwn(names,p.plan)||!Number.isSafeInteger(p.amountMinor)||p.amountMinor<=0)continue;const o=document.createElement('option');o.value=p.plan;o.textContent=names[p.plan]+' — '+new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(p.amountMinor/100)+'/month'+(d.taxExclusive===true?' + applicable tax':'');$('plan').append(o);}
   setStatus(selected()?'Sandbox available. Choose an action below.':'No owned test businesses are available.');
  }catch(e){setStatus(e.status===401?'Sign in using a staging test account.':'Sandbox billing is unavailable on this host. No live payment can be initiated here.');}
  finally{busy=false;render();}

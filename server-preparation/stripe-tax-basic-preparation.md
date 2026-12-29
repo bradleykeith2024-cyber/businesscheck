@@ -22,7 +22,7 @@ registration is initiated by this change.
   verification entry points for sandbox/live. They reconstruct the invoice
   payment, PaymentIntent and captured charge using gross (not price) while
   checking the durable expected catalog price. Old wrappers remain on
-  their no-collection contract. No current API route calls the new wrappers.
+  their no-collection contract. Only the exact controlled sandbox route can call the sandbox wrapper; no live route is enabled.
 - `stripe-tax-ledger-proposal.sql` is **not in database/** and is not a
   numbered migration. It is exercised against disposable copies of the
   complete 34-migration schema. It reserves tax mode before checkout,
@@ -45,8 +45,7 @@ registration is initiated by this change.
   describe the automatic decrease for direct refunds of invoice/Checkout
   charges; a second manual tax reversal is not the correct default.
 
-- `stripe-tax-sandbox-checkout.js` is a separate, uncalled sandbox-only
-  candidate. It requires the staging origin and database marker, private
+- `stripe-tax-sandbox-checkout.js` is an explicitly gated sandbox-only adapter. It requires the staging origin and database marker, private
   controlled account/workspace allowlist, exact new catalog, test key and
   reviewed provider account. It atomically reserves the attempt and tax mode
   in one D1 batch before any Checkout POST, retrieves active KY registration,
@@ -62,9 +61,10 @@ registration is initiated by this change.
 - `stripe-tax-sandbox-refund.js` verifies a signed refund event against the
   exact individually approved customer request, original invoice/payment,
   charge, cancelled subscription, full captured gross and sandbox identity.
-  It is read-only; it never initiates funds movement, releases reserves,
-  completes reviews or restricts accounts. Actual Stripe Tax report adjustment
-  remains mandatory and unverified. No application route imports these modules.
+  It records immutable monetary observations only when called by the controlled
+  signature-verified staging route. It never initiates funds movement, releases
+  reserves, completes reviews or restricts accounts. Actual Stripe Tax report
+  adjustment remains mandatory and unverified.
 - Local tests use fictional, mocked Stripe responses and all 34 real schema
   migrations in SQLite. The existing disposable D1 upgrade test now includes
   the proposal in a temporary local-only migration directory, exercises real
@@ -74,6 +74,47 @@ registration is initiated by this change.
   populated history, reserving $19/$49 modes, recording $20.14 gross with a
   $19 catalog amount, and rejecting replay. All 597 application tests passed, as did mobile
   smoke and database regression workflows on that revision.
+
+## Controlled staging route integration (configuration remains off)
+
+The existing `payment-sandbox` and `stripe-webhook-sandbox` routes now select
+the tax path only for the canonical sandbox marker, completed proposal schema,
+and exact server-side experiment settings. No main/live route changes. Once
+the proposal schema is present, new legacy no-tax purchases are blocked even
+if experimental config is disabled. Tips and portal actions are unavailable
+in the experiment. Test-only refunds use the existing authenticated customer
+request and separate admin approval, gross amount shown on the review, manual
+sandbox-provider cancel/full refund, and a durable signed monetary observation.
+A report-pending cancellation cannot release a ledger or account restriction.
+A signed tax event must not fall back to a legacy payment handler.
+
+### Private configuration checklist
+
+- Staging project primary origin (not production application) and distinct D1
+  binding verified; current staging migration history 034, marker intact,
+  pending checkout attempts zero at preflight. No production DB change.
+- Keep `PAYMENT_SANDBOX_ENABLED=false` until the exact candidate is deployed
+  to the staging project (not the production application) and proposal schema
+  installed using an atomic, reviewed local/remote procedure with recovery
+  bookmark and pre/postchecks. No public admission change.
+- Set `PAYMENT_SANDBOX_TAX_MODE=stripe_automatic_exclusive`,
+  `PAYMENT_SANDBOX_TAX_WEBHOOK_ENABLED=true`, exact controlled account/workspace
+  pairs in `PAYMENT_SANDBOX_TAX_TEST_PAIRS`, new $19/$49 exclusive recurring
+  IDs in `PAYMENT_SANDBOX_TAX_POLICY` (not historical policy), and reviewed
+  test account ID in `STRIPE_TEST_EXPECTED_ACCOUNT_ID`. Keep
+  `PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED=false` until preflight. Never publish
+  private IDs or secrets. Do not remove tax mode while events remain pending.
+- Enable sandbox-only purchase switch for the selected test fixture(s), use
+  fictional KY billing details and Stripe's test card (never a real card).
+  Verify provider object identities and exact ledger base/tax/gross, then
+  disable new checkout. Keep reconciliation enabled until events clear.
+  For test refund, approve the individual request with a distinct test admin,
+  cancel the exact sandbox subscription (no proration), refund full captured
+  gross once, then check immutable monetary observation. Tax report evidence
+  is separate and remains pending until independently matched.
+- Production paid launch remains blocked: no live route authorization,
+  public location policy, tax-aware live refund execution/completion,
+  report evidence or legal filing readiness is implied by this experiment.
 
 ## Sandbox provider evidence — December 29, 2026
 
