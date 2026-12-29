@@ -4,17 +4,21 @@
 
 This is an internal execution checklist, not a claim of production readiness or an instruction to enable paid services. Tracking issue: #64; workstreams #57–#63.
 
+## Current launch path — owner decision, December 28, 2026
+
+Proceed directly toward commercial release without admitting free external pilot testers. External pilot recruitment, enrollment, feedback collection and expansion are **skipped, not completed**; leave external pilot admission disabled and do not send any pending pilot invitation or follow-up. Test with the existing authorized controlled accounts and fictional records only. Retain all internal acceptance, recovery, security, support, commercial billing, refund, privacy, cost and owner-approval gates. Skipping a pilot is not permission to charge customers, spend money, modify production data or activate paid AI, public registration or live billing. Pilot-specific historical drafts below are archived, not current launch material.
+
 ## Release order and acceptance
 
 1. **Autopilot (#57):** prove owner-only access, explicit approve/postpone/restore, no duplicate pending tasks, one recorded review per day, revision-conflict recovery, persistence across reload, and no externally executed effects. Background scheduling remains off until a bounded, idempotent server-side worker with a kill switch and private staging evidence exists.
 2. **AI Advisor (#58):** verify the draft derives from evidence, goal, approved task counts and focus. Do not include customers' names, contact details, individual records or competitor free text. Mock provider acceptance first. Real provider connectivity and consumption remain separately gated; workspace and global reservation must be enforced server-side. Approved initial planning ceiling: $25 estimated per month after verification, not permission to incur expense.
 3. **Website Builder (#59):** test layouts, themes, input escaping, preview sandbox, valid contact links, mobile rendering, save/reload and HTML export. Never publish automatically. Public lead form needs verified tenant-bound routing, consent, rate limits, spam controls and no secrets in HTML. Explicit owner confirmation is required to publish; self-hosted export is available first.
 4. **Onboarding (#60):** as owner, save a fictional profile, open customers/quotes/finances, open health dashboard, observe insufficiency honestly, review growth goal, then save a website draft. As member/viewer, confirm restricted tools aren't offered. Verify narrow screens and keyboard navigation. Record real results, not guessed completion.
-5. **Pilot acceptance (#61):** use separate controlled owner accounts and an ordinary member test to confirm account isolation, create/reload only fictional records, test revision conflicts, verify logout and anonymous protected APIs; keep registration invitation-only, no paid AI, no live payments, no external notification delivery. Test feedback with authorized access. Never admit a new external business until the readiness gates are confirmed and its invite is approved. Max three no-charge external pilot businesses. Track consent, test dates, feedback, issues and follow-up permission. Do not store personal details in the public repo.
+5. **Controlled internal acceptance (#61):** use separate existing authorized controlled owner accounts and an ordinary member test to confirm account isolation, create/reload only fictional records, test revision conflicts, verify logout and anonymous protected APIs; keep registration closed, no paid AI, no live payments, no external notification delivery. Test feedback and withdrawal with authorized access. No external free-pilot recruitment or admission. Record actual internal test dates, redacted results, failures and fixes; do not claim external validation or store personal details in the public repo.
 6. **Launch readiness (#62):** run database, AI endpoint, responsive browser and live revision checks; compare test pricing and allowance policy, check Stripe sandbox flags and signed test webhook reconciliation, support routing, DNS and DMARC reporting, export and account isolation. Obtain separate approval before paid provider calls, live checkout or opening public registration. Preserve clear membership terms, dispute/refund review, published cost limits and abuse protections. No additional spending.
-7. **Customer acquisition (#63):** use truthful preview landing page and owner-reviewed drafts. Start with direct outreach to suitable small service businesses, pilot feedback and free channels. No unsolicited sending from this runbook, paid advertising, contact harvesting or claims of results.
+7. **Customer acquisition (#63):** use truthful preview landing page and owner-reviewed drafts. Prepare truthful commercial launch material for suitable small service businesses and free acquisition channels; do not imply external pilot feedback or active paid features. No unsolicited sending from this runbook, paid advertising, contact harvesting or claims of results.
 
-## Pilot walkthrough (fictional data, controlled test account)
+## Internal acceptance walkthrough (fictional data, controlled test account)
 - Sign in; personalize business profile and choose correct workspace.
 - Save fictional customers and follow-up dates. Create and record a fictional invoice payment/expense in the legitimate workspace workflow; never actually transact.
 - Review Health Dashboard: record evidence percentage; insufficient data must be honest. Use two completed reporting months when checking momentum.
@@ -22,9 +26,9 @@ This is an internal execution checklist, not a claim of production readiness or 
 - Select an advisor focus, prepare a draft; do not submit it if provider use is not enabled/approved.
 - Save website draft and preview all layouts. Download HTML and check call/text/email actions, no real publishing.
 - Verify sign-out and role/tenant isolation via authenticated controlled accounts and anonymous endpoint tests.
-- Log pass, fail, blocked and evidence separately. Resolve failures before invitations; collect optional feedback after controlled acceptance.
+- Log pass, fail, blocked and evidence separately. Resolve failures before commercial activation; collect optional internal feedback after controlled acceptance.
 
-## Release communication drafts (not sent)
+## Release communication drafts (not sent; pilot materials archived)
 
 **Landing-page headline:** Your business. Understood. Improved. Growing.
 
@@ -64,7 +68,7 @@ Before an isolated scheduled execution is approved, verify the physical staging 
 | One isolated staging scheduled review | Confirm distinct D1 identity/marker, controlled owner/workspace, explicit owner opt-in, all optional services off, test idempotence and restore kill switch | Do not install trigger |
 | Real AI connection | Mock succeeds; exact paid provider estimate, server-side budget/rate/allowances verified, no history/profile by default for Advisor | No real provider or spend |
 | Website publishing | Owner reviews exact public details and destination/privacy notice, tenant routing, consent, spam controls, unpublish and browser tests | Export locally only; lead intake off |
-| External no-charge pilot | Controlled real-account isolation and logout, feedback access, privacy/export and observed no-charge behavior; identify and approve each invitee | No external admissions or sends |
+| Controlled internal acceptance | Controlled real-account isolation and logout, feedback access, privacy/export, withdrawal and observed no-charge behavior | No external admissions or sends; external pilot skipped |
 | Test billing/provider inspection | Isolated staging role and key formats, signed mock reconciliation, explicit scope and test restoration | No actual provider call |
 | Live billing and public registration | Review commercial terms, refund/support route, test checkout/webhook, recovery and privacy, cost guardrails, release sign-off | Disabled |
 | Outreach | Review exact recipients, message, channel and follow-up permission | Drafts only |
@@ -76,7 +80,7 @@ Before an isolated scheduled execution is approved, verify the physical staging 
 - Approved preparation pricing: Free $0, Professional $15, Business $39 (5 users), Business Plus $79 (20 users), Enterprise custom. Workspace AI request/search quotas respectively 20/3, 200/30, 500/100, 1,000/200; web search uses an AI request too. No credit packs, overage purchases or mandatory tips. Actual live checkout remains off. Review applicable terms, refund and abuse policy before charging; do not treat legitimate refund requests as abuse. Manual review required before permanent restrictions.
 - The local test suite uses fictional records, synthetic sessions, SQLite and mock providers. It can prove application-level tenant/role checks, revision conflict, data export scope, manual deletion workflow, logout, disabled provider and billing gates, and publication denial. It cannot prove deployed OIDC identity, physical D1 isolation, real Stripe event delivery, DNS, actual support response or external customer consent. Track those as blocked until evidence is available.
 
-## Acquisition preparation — reusable drafts, not sent or published
+## Acquisition preparation — reusable drafts, not sent or published (pilot-specific drafts archived)
 
 **Landing-page subheading draft:** Know what needs attention, choose your next improvement, and manage business growth in one place. Designed for small service businesses. The current preview includes private workspaces and planning tools; AI provider access, background scheduling and hosted customer publishing are not yet generally available.
 
@@ -87,6 +91,16 @@ Before an isolated scheduled execution is approved, verify the physical staging 
 **Qualification rubric:** Small service business with an owner who wants to improve record-keeping, follow-up or website clarity; willing to test with fictional data first and provide voluntary feedback. No minimum revenue claims or automatic enrollment. Ask for consent before collecting any contact information or using feedback publicly. Store only approved contact channel, stage, next action and consent status in private authorized storage; never commit names or emails to GitHub.
 
 **Pilot follow-up questions (unsent):** Which daily business task is hardest? Did the health score explain missing evidence? Was the next step understandable? Could you save and preview your website? What was confusing? Would you choose to continue? Feedback is voluntary; do not imply answers affect eligibility.
+
+## Direct commercial activation sequence (not approved or enabled)
+
+- [ ] Exact current release revision; passed post-upgrade closed-state monitor and application/database/mobile regression; resolve any onboarding record-verification warning and repeat controlled account acceptance.
+- [ ] Confirm isolated staging migration 034, production's exact migration history and database identity, recovery point and non-destructive plan; separately approve the production migration only when ready.
+- [ ] Verify actual commercial catalog/terms and entitlements, tax/business registration status, Stripe test-mode checkout and signed webhook reconciliation, refund execution safeguards and reserves, privacy/export and support; no actual charge in verification.
+- [ ] Confirm AI policy and actual provider cost/limits, including server-side reservation cap; separate approval for a bounded real provider test and any commercial paid AI activation. No spending without approval.
+- [ ] Obtain explicit approval for exact production live configuration, including rollback/disable plan, public registration and live billing; verify readiness and activation with narrow, non-customer-mutating checks. Use truthful launch communications only after individual authorization for publishing/sending.
+
+No external participant evidence is required by the new path. Any unresolved technical, compliance or payment gate remains a blocker. Record pass/fail/pending evidence in #64; do not treat a skipped pilot as passed.
 
 ## Live refund execution gate (implementation, not enabled)
 
