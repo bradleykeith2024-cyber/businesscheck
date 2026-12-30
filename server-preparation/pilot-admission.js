@@ -51,15 +51,25 @@ export async function verifiedPilotAdmission(identity,env,request){
  if(identity?.emailVerified!==true)return false;
  const email=normalize(identity.email);if(!email)return false;
  const origin=sandboxRequestOrigin(request,env);
- // Temporary, owner-designated internal acceptance identity, scoped to this
- // sandbox branch. Preserve the encrypted existing allowlist and reject all
- // other identities; never allow this path on a live/preview host or marker.
- const acceptanceEmail=normalize(env.CUSTOMER_STAGING_ACCEPTANCE_EMAIL);
+ // An already verified Google identity can be admitted only for the two
+ // exact operator-approved staging tax fixtures. Never provision via this
+ // narrow acceptance path or replace the encrypted internal pilot list.
  if(origin&&env.CUSTOMER_STAGING_ACCEPTANCE_ENABLED==='true'&&env.CUSTOMER_PILOT_ENABLED==='true'&&
     env.OIDC_LOGIN_ENABLED==='true'&&env.OIDC_REDIRECT_URI===origin+'/api/auth-callback'&&
     new URL(request.url).pathname==='/api/auth-callback'&&env.WORKSPACE_PRIVACY_ENABLED==='true'&&
-    env.CUSTOMER_EXTERNAL_PILOT_ENABLED!=='true'&&pilotEmailList(env)&&acceptanceEmail===email&&
-    await sandboxMarkerVerified(env.DB,origin))return true;
+    env.CUSTOMER_EXTERNAL_PILOT_ENABLED!=='true'&&env.PAYMENT_SANDBOX_TAX_MODE==='stripe_automatic_exclusive'&&
+    identity.issuer==='https://accounts.google.com'&&typeof identity.subject==='string'&&identity.subject.length>0&&identity.subject.length<=512&&
+    await sandboxMarkerVerified(env.DB,origin)){
+  let pairs;try{pairs=JSON.parse(env.PAYMENT_SANDBOX_TAX_TEST_PAIRS??'[]');}catch{pairs=null;}
+  const localId=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
+  if(Array.isArray(pairs)&&pairs.length===2&&pairs.every(p=>p&&typeof p==='object'&&Object.keys(p).length===2&&localId(p.account)&&localId(p.workspace))&&pairs[0].account===pairs[1].account&&pairs[0].workspace!==pairs[1].workspace){
+   const existing=await env.DB.prepare('SELECT a.id AS account_id,a.email FROM account_identities i JOIN accounts a ON a.id=i.account_id WHERE i.issuer=? AND i.subject=?').bind(identity.issuer,identity.subject).first();
+   if(existing?.account_id===pairs[0].account&&normalize(existing.email)===email){
+    const owned=await env.DB.prepare("SELECT COUNT(*) AS n FROM memberships WHERE account_id=? AND role='owner' AND workspace_id IN (?,?)").bind(existing.account_id,pairs[0].workspace,pairs[1].workspace).first();
+    if(owned?.n===2)return true;
+   }
+  }
+ }
  if(!origin||!externalPilotConfiguration(env,origin).admissionConfigured||!externalPilotEmailList(env)?.includes(email))return false;
  return sandboxMarkerVerified(env.DB,origin);
 }
