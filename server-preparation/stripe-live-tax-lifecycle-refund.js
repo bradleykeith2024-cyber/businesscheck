@@ -7,6 +7,8 @@ import {taxSandboxSchema} from './stripe-tax-sandbox-routing.js';
 import {readLiveNotice} from './stripe-live-lifecycle.js';
 import {applySubscriptionNotice} from './subscription-notices.js';
 import {verifyFullTaxedRefund} from './stripe-tax-refund-evidence.js';
+import {confirmedBillingWrite} from './billing-write-confirmation.js';
+import {liveTaxRefundSchemaVerified,confirmCompletedLiveRefundEvent} from './stripe-live-tax-refund-completion.js';
 const mode='stripe_automatic_exclusive';
 const valid=(s,p)=>typeof s==='string'&&s.startsWith(p)&&s.length>p.length&&/^[A-Za-z0-9_]{1,200}$/.test(s);
 const time=v=>Number.isSafeInteger(v)&&v>=0;
@@ -90,6 +92,8 @@ export async function verifyLiveTaxRefundEvent(args){
   if(!valid(id,'re_'))return reject();
   const refund=await get('refunds/'+id);
   if(refund?.id!==id||refund.object!=='refund'||!valid(refund.payment_intent,'pi_')||!valid(refund.charge,'ch_')||!time(refund.created)||refund.created>event.created)return reject();
+  if(args.recordObservation===true&&args.env.LIVE_TAX_REFUND_OBSERVATION_ENABLED==='true'&&args.env.LIVE_TAX_REFUND_COMPLETION_ENABLED==='true'&&args.env.LIVE_TAX_ADMISSION_SCOPE==='kentucky_only'&&await liveTaxRefundSchemaVerified(db)&&
+   await confirmCompletedLiveRefundEvent({...c,refund,now}))return {verified:true,reason:'already_completed',taxReportVerified:true,completionAllowed:false};
   const r=await db.prepare(`SELECT t.*,p.refunded_minor,q.review_id,q.account_id,q.workspace_id,ap.approved_at,ap.approved_by
    FROM subscription_tax_payments t JOIN checkout_attempts a ON a.id=t.attempt_id
    JOIN checkout_tax_modes m ON m.attempt_id=a.id
@@ -114,6 +118,18 @@ export async function verifyLiveTaxRefundEvent(args){
   if(!matches(subscription,r)||subscription.automatic_tax?.enabled!==true)return reject();
   const e=verifyFullTaxedRefund({record:r,invoice,paymentIntent,charge,refund,subscription,live:true,now});
   if(!e)return reject();
+  if(args.recordObservation===true){
+   if(args.env.LIVE_TAX_REFUND_OBSERVATION_ENABLED!=='true'||args.env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only'||!await liveTaxRefundSchemaVerified(db))return reject();
+   const prior=await db.prepare('SELECT * FROM live_tax_refund_observations WHERE payment_id=? OR refund_id=? OR event_id=?').bind(e.paymentId,e.refundId,event.id).first();
+   if(prior){
+    if(prior.payment_id!==e.paymentId||prior.review_id!==r.review_id||prior.invoice_id!==e.invoiceId||prior.refund_id!==e.refundId||prior.charge_id!==refund.charge||
+     prior.provider_account_id!==c.accountId||prior.base_minor!==e.baseMinor||prior.tax_minor!==e.taxMinor||prior.gross_minor!==e.grossMinor||prior.refund_created_at!==refund.created)return reject();
+   }else{
+    const w=await db.prepare(`INSERT INTO live_tax_refund_observations(payment_id,review_id,invoice_id,refund_id,charge_id,event_id,provider_account_id,base_minor,tax_minor,gross_minor,refund_created_at,event_created_at,observed_at)
+     VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING payment_id,review_id,refund_id,event_id`).bind(e.paymentId,r.review_id,e.invoiceId,e.refundId,refund.charge,event.id,c.accountId,e.baseMinor,e.taxMinor,e.grossMinor,refund.created,event.created,now).run();
+    if(!confirmedBillingWrite(w,{payment_id:e.paymentId,review_id:r.review_id,refund_id:e.refundId,event_id:event.id}))return reject();
+   }
+  }
   return {verified:true,reason:'tax_report_review_required',taxReportVerified:false,completionAllowed:false,baseMinor:e.baseMinor,taxMinor:e.taxMinor,grossMinor:e.grossMinor,currency:e.currency};
  }catch{return {verified:false,reason:'reconciliation_required'};}
 }

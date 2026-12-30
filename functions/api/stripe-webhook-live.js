@@ -59,10 +59,11 @@ export async function onRequestPost({request,env}){
   else if(kind==='tax_expiry')result=await reconcileLiveTaxCheckoutExpiry(args);
   else if(kind==='tax_lifecycle')result=await reconcileLiveTaxLifecycle(args);
   else if(kind==='tax_refund'){
-   // Verify money returned, but leave delivery retryable until a durable
-   // live report-evidence and completion workflow is reviewed. Do not allow
-   // the old no-tax refund completion or acknowledge a monetary-only snapshot.
-   await verifyLiveTaxRefundEvent(args);
+   // Only the independently gated draft observation may persist monetary
+   // evidence. Authoritative accounting requires an independent receipt;
+   // never fall back to the no-tax refund handler or acknowledge money alone.
+   const refund=await verifyLiveTaxRefundEvent({...args,recordObservation:env.LIVE_TAX_REFUND_OBSERVATION_ENABLED==='true'});
+   if(refund.verified===true&&refund.reason==='already_completed'&&refund.taxReportVerified===true)return reply({received:true});
    return reply({error:'Tax refund reconciliation required.'},503);
   }
   else if(kind==='tax_risk')result=await reconcileLiveRiskEvent(args);

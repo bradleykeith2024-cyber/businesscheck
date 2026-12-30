@@ -572,3 +572,54 @@ test('signed paid initial webhook requires an indefinite provider renewal hold b
   if(allowed){assert.equal((await f.event(opts)).reason,'already_applied');assert.equal(posts,1);}
  }
 });
+
+import {completeLiveTaxRefund} from '../server-preparation/stripe-live-tax-refund-completion.js';
+test('production-shaped refund completion needs signed observation, exact independently reviewed Kentucky reversal and independent session; atomic, replay safe and read-only',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=liveFixture(t,{plan});f.settle();assert.equal((await f.event()).applied,true);
+  f.sql.exec(readFileSync(new URL('../server-preparation/stripe-live-tax-refund-completion-proposal.sql',import.meta.url),'utf8'));
+  const flags={CUSTOMER_AUTH_ENABLED:'true',LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true',LIVE_TAX_REFUND_OBSERVATION_ENABLED:'true',LIVE_TAX_REFUND_COMPLETION_ENABLED:'true',LIVE_TAX_REFUND_OPERATOR_ACCOUNTS:'["other"]'};
+  const event=overrides=>f.event({handler:args=>verifyLiveTaxRefundEvent({...args,recordObservation:true}),type:'refund.updated',id:'evt_live_refund',objectId:'re_fixture',at:now+30,override:flags,...overrides});
+  Object.assign(f.objects['/v1/charges/ch_fixture'],{refunded:true,amount_refunded:f.gross});
+  Object.assign(f.objects['/v1/subscriptions/sub_fixture'],{status:'canceled',ended_at:now+20});
+  f.objects['/v1/refunds/re_fixture']={object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now+25};
+  f.sql.prepare("INSERT INTO customer_refund_requests VALUES('review','w','owner','pi_fixture','satisfaction',?)").run(now+1);
+  f.sql.prepare("INSERT INTO satisfaction_refund_approvals VALUES('review','other',?,?)").run(now+1,now+10);
+  const tokens={owner:'a'.repeat(64),other:'b'.repeat(64)};
+  for(const account of Object.keys(tokens))f.sql.prepare('INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,?,?,?)').run(await sessionHash(tokens[account]),account,now-60,now+3600);
+  const receipt={reviewId:'review',invoiceId:'in_fixture',refundId:'re_fixture',reportReference:'report_fixture',reportKind:'refund',environment:'live',currency:'USD',country:'US',region:'KY',reversedBaseMinor:-f.base,reversedTaxMinor:-f.tax,reversedGrossMinor:-f.gross,reviewedBy:'other',verifiedAt:now+40};
+  const complete=({actor='other',r=receipt,origin='https://businesscheckai.com',extra={},clock=()=>now+50}={})=>completeLiveTaxRefund({request:new Request('https://businesscheckai.com/api/future',{method:'POST',headers:{Origin:origin,Cookie:'__Host-bc_session='+tokens[actor]}}),env:{...f.env,...flags,LIVE_TAX_REFUND_REVIEWED_RECEIPTS:JSON.stringify({expectedAccountId,receipts:[r]}),...extra},reviewId:'review',clock,fetcher:f.fetcher});
+  assert.equal((await complete()).completed,false);
+  assert.equal((await event({signature:'invalid'})).verified,false);
+  assert.equal((await event()).verified,true);
+  assert.equal((await event()).verified,true);
+  assert.equal(f.count('live_tax_refund_observations'),1);
+  assert.equal(f.count('live_tax_refund_receipts'),0);
+  assert.equal(f.count('satisfaction_refund_completions'),0);
+  assert.throws(()=>f.sql.exec("UPDATE live_tax_refund_observations SET charge_id='ch_other'"));
+  assert.equal((await complete({actor:'owner'})).completed,false);
+  assert.equal((await complete({origin:'https://example.test'})).completed,false);
+  assert.equal((await complete({r:{...receipt,region:'IN'}})).completed,false);
+  assert.equal((await complete({r:{...receipt,reversedTaxMinor:-f.tax-1,reversedGrossMinor:-f.gross-1}})).completed,false);
+  assert.equal((await complete({extra:{LIVE_TAX_REFUND_COMPLETION_ENABLED:'false'}})).completed,false);
+  assert.equal((await complete({r:{...receipt,verifiedAt:now+10}})).completed,false);
+  f.sql.exec("CREATE TRIGGER fictional_audit_failure BEFORE INSERT ON admin_audit WHEN NEW.action='verify_live_tax_refund_receipt' BEGIN SELECT RAISE(ABORT,'fault'); END;");
+  assert.equal((await complete()).completed,false);
+  assert.equal(f.count('live_tax_refund_receipts'),0);
+  assert.equal(f.count('account_restrictions'),0);
+  assert.equal(f.sql.prepare('SELECT refunded_minor FROM payment_ledger').get().refunded_minor,0);
+  f.sql.exec('DROP TRIGGER fictional_audit_failure');
+  assert.deepEqual(await complete(),{status:200,completed:true,alreadyCompleted:false});
+  assert.deepEqual(await complete(),{status:200,completed:true,alreadyCompleted:true});
+  assert.deepEqual(await event(),{verified:true,reason:'already_completed',taxReportVerified:true,completionAllowed:false});
+  assert.equal((await event({id:'evt_second_refund_notice'})).reason,'already_completed');
+  f.objects['/v1/refunds/re_fixture'].amount=f.base;
+  assert.equal((await event()).verified,false);
+  f.objects['/v1/refunds/re_fixture'].amount=f.gross;
+  assert.equal(f.count('live_tax_refund_receipts'),1);
+  assert.equal(f.count('satisfaction_refund_completions'),1);
+  assert.equal(f.count('account_restrictions'),1);
+  assert.equal(f.sql.prepare('SELECT refunded_minor FROM payment_ledger').get().refunded_minor,f.gross);
+  assert.ok(f.calls.every(c=>c.method==='GET'));
+ }
+});
