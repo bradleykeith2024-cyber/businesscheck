@@ -22,6 +22,21 @@ async function fingerprint(key,values){
  const h=await crypto.subtle.sign('HMAC',k,new TextEncoder().encode(JSON.stringify(values)));
  return [...new Uint8Array(h)].map(v=>v.toString(16).padStart(2,'0')).join('');
 }
+// Recompute an immutable KY receipt against a frozen billing-address snapshot.
+// Receipt expiry controls session creation, not later settlement or renewal.
+// Policy changes and address changes need a separately reviewed admission.
+export async function matchesKyAdmissionAddress({receipt,address,privateDigestKey}={}){
+ try{
+  if(!receipt||receipt.region!=='KY'||!local(receipt.account_id)||!local(receipt.workspace_id)||!local(receipt.attempt_id)||
+   !provider(receipt.provider_account_id,'acct_')||!provider(receipt.customer_id,'cus_')||!field(receipt.policy_version)||
+   !/^[a-f0-9]{64}$/.test(receipt.address_digest??'')||!(privateDigestKey instanceof Uint8Array)||privateDigestKey.length<32||privateDigestKey.length>64)return false;
+  const a=canonicalAddress(address);if(!a||a[1]!=='KY')return false;
+  const d=await fingerprint(privateDigestKey,[receipt.provider_account_id,receipt.account_id,receipt.workspace_id,receipt.attempt_id,receipt.customer_id,'kentucky_only',receipt.policy_version,...a]);
+  // Exact fixed-length comparison without logging or returning either digest.
+  let diff=0;for(let i=0;i<64;i++)diff|=d.charCodeAt(i)^receipt.address_digest.charCodeAt(i);
+  return diff===0;
+ }catch{return false;}
+}
 // A result is not a legal tax opinion or a provider-enforced payment lock.
 // The provider's not_collecting value is only acceptable for a separately
 // reviewed no-collection region. The provider status alone proves nothing.

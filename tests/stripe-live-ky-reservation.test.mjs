@@ -144,3 +144,30 @@ test('proposal blocks a direct live tax payment without the extra receipt',async
  VALUES('pi_bypass','evt_bypass','in_bypass','bypass','cus_bypass','sub_bypass','initial',1900,114,2014,'USD','US','KY','["standard_rated"]',NULL,?,?,?)`).run(now+30*86400,now+2,now+2),/Kentucky admission/);
  assert.equal(f.count('payment_ledger'),0);
 });
+
+test('paid event address evidence binds frozen invoice and initial checkout to the exact reserved KY address; renewal does not need an unexpired initial receipt',async t=>{
+ const {verifyKyPaidAddress}=await import('../server-preparation/stripe-live-tax-payment-reconciliation.js');
+ const f=fixture(t);assert.equal((await f.provision()).candidateReady,true);assert.equal((await f.reserve()).candidateReady,true);
+ f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_fixture',updated_at=? WHERE id='attempt'").run(now+1);
+ const a=f.sql.prepare("SELECT * FROM checkout_attempts WHERE id='attempt'").get();
+ const invoice={object:'invoice',id:'in_fixture',livemode:true,customer:'cus_fixture',customer_address:{...address},customer_tax_exempt:'none',customer_shipping:null};
+ const session={object:'checkout.session',id:'cs_live_fixture',livemode:true,invoice:invoice.id,customer:invoice.customer,customer_details:{address:{...address},tax_exempt:'none'}};
+ const args={db:f.env.DB,attempt:a,invoice,session,providerAccount:account,privateDigestKey:digestKey};
+ assert.equal(await verifyKyPaidAddress(args),true);
+ assert.equal(await verifyKyPaidAddress({...args,session:null}),true);
+ for(const patch of [
+  {invoice:{...invoice,customer_address:{...address,line1:'2 Example Street'}}},
+  {invoice:{...invoice,customer_address:{...address,state:'IN'}}},
+  {invoice:{...invoice,customer:'cus_wrong'}},
+  {invoice:{...invoice,customer_tax_exempt:'exempt'}},
+  {invoice:{...invoice,customer_shipping:{address}}},
+  {session:{...session,customer_details:{...session.customer_details,address:{...address,city:'Other'}}}},
+  {session:{...session,invoice:'in_wrong'}},
+  {attempt:{...a,workspace_id:'other-w'}},
+  {providerAccount:'acct_wrong'},
+  {privateDigestKey:new Uint8Array(32).fill(2)}
+ ])assert.equal(await verifyKyPaidAddress({...args,...patch}),false);
+ const g=fixture(t,{proposal:false});
+ assert.equal(await verifyKyPaidAddress({...args,db:g.env.DB}),false);
+ assert.equal(f.count('payment_ledger'),0);
+});
