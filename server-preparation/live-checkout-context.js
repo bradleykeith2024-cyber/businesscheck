@@ -10,10 +10,19 @@ import {configuredTeamSeatLimits} from './seat-limits.js';
 // New charges require the wider release to be ready, not merely a valid price.
 // Refund execution and actual reserve verification are separate owner-approved
 // operational gates, intentionally not implied by code deployment.
-export async function liveCheckoutContext(env,request){
+export async function liveCheckoutContext(env,request,{taxMode='reviewed_no_collection'}={}){
+ if(!['reviewed_no_collection','stripe_automatic_exclusive'].includes(taxMode))return null;
+ // KY-specific commercial release requires separately reviewed operational
+ // paths, not just a successful catalog read or a provider sandbox payment.
+ if(taxMode==='stripe_automatic_exclusive'&&(env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only'||
+  env.LIVE_KY_CHECKOUT_ENABLED!=='true'||env.LIVE_KY_RENEWAL_HOLD_ENABLED!=='true'||
+  env.LIVE_KY_INITIAL_HOLD_RECOVERY_READY!=='true'||env.LIVE_KY_RENEWAL_RELEASE_READY!=='true'||
+  env.LIVE_KY_TAX_REFUND_READY!=='true'||env.LIVE_KY_RELEASE_MONITOR_READY!=='true'||
+  env.LIVE_TAX_RECONCILIATION_ENABLED!=='true'||env.LIVE_TAX_TERMINAL_RECONCILIATION_ENABLED!=='true'||
+  env.LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED!=='true'||! /^[a-f0-9]{64}$/.test(env.LIVE_KY_ADDRESS_DIGEST_KEY??'')))return null;
  if(new URL(request.url).origin!==PUBLIC_ORIGIN||env.LIVE_CHECKOUT_ENABLED!=='true'||env.LIVE_BILLING_PREFLIGHT_ENABLED!=='true'||
   env.LIVE_REFUND_RESERVE_VERIFIED!=='true'||env.LIVE_REFUND_EXECUTION_READY!=='true'||env.LIVE_REFUND_EXECUTION_ENABLED!=='true'||env.LIVE_REFUND_ADMIN_ENABLED!=='true'||env.LIVE_REFUND_REQUESTS_ENABLED!=='true'||
-  env.LIVE_TAX_MODE!=='reviewed_no_collection'||env.PAYMENT_SANDBOX_ENABLED==='true'||!livePortalConfigured(env)||
+  env.LIVE_TAX_MODE!==taxMode||env.PAYMENT_SANDBOX_ENABLED==='true'||!livePortalConfigured(env)||
   env.CUSTOMER_TEAM_PLAN_REQUIRED!=='true')return null;
  let admins;try{admins=JSON.parse(env.LIVE_REFUND_ADMIN_ACCOUNTS??'null');}catch{return null;}
  if(!Array.isArray(admins)||!admins.length||!admins.every(account=>liveRefundAdmin(env,account)))return null;

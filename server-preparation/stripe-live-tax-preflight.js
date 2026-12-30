@@ -9,10 +9,10 @@ const denied=reason=>({catalogVerified:false,checkoutReady:false,reason});
 // Internal read-only pre-launch gate; intentionally not wired to a public API
 // or a Checkout creator. An active collection registration is not proof of
 // invoice taxability, location admission, reconciliation or refund readiness.
-export async function inspectLiveTaxCatalog({env,request,fetcher=fetch}={}){
+export async function inspectLiveTaxCatalog({env,request,fetcher=fetch,release=false}={}){
  try{
   if(new URL(request.url).origin!==PUBLIC_ORIGIN||env.LIVE_TAX_PREFLIGHT_ENABLED!=='true'||
-     env.LIVE_CHECKOUT_ENABLED==='true'||env.PUBLIC_REGISTRATION_ENABLED==='true'||typeof fetcher!=='function')return denied('prelaunch_access_unavailable');
+     (release?(env.LIVE_CHECKOUT_ENABLED!=='true'||env.LIVE_KY_CHECKOUT_ENABLED!=='true'||env.LIVE_TAX_MODE!=='stripe_automatic_exclusive'||env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only'):(env.LIVE_CHECKOUT_ENABLED==='true'||env.PUBLIC_REGISTRATION_ENABLED==='true'))||typeof fetcher!=='function')return denied('prelaunch_access_unavailable');
   const marker=await env.DB.prepare('SELECT id FROM payment_sandbox_environment LIMIT 1').all();
   if(marker?.success!==true||!Array.isArray(marker.results)||marker.results.length!==0)return denied('prelaunch_access_unavailable');
   const secret=env.STRIPE_LIVE_RESTRICTED_KEY,expected=env.STRIPE_LIVE_ACCOUNT_ID,

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync,readdirSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {prepareLiveKyCustomer,reserveLiveKyTaxCheckout,recheckLiveKyTaxCheckout} from '../server-preparation/stripe-live-ky-reservation.js';
+import {prepareLiveKyCustomer,reserveLiveKyTaxCheckout,recheckLiveKyTaxCheckout,createLiveKyTaxCheckout} from '../server-preparation/stripe-live-ky-reservation.js';
 const origin='https://businesscheckai.com',now=1800000000,account='acct_fixture',key='rk_live_fictionalfixturekey',mode='stripe_automatic_exclusive';
 const address={country:'US',state:'KY',postal_code:'40601',city:'Fictional',line1:'1 Example Street',line2:null};
 const token='a'.repeat(64),hash=createHash('sha256').update(token).digest('hex'),digestKey=new Uint8Array(32).fill(1);
@@ -43,6 +43,21 @@ function fixture(t,{marker=false,proposal=true}={}){
  const fetcher=async(url,opts)=>{
   const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(opts.headers.Authorization,'Bearer '+key);assert.equal(opts.redirect,'manual');
   f.calls.push({method:opts.method,path:u.pathname});if(f.onRead)f.onRead(u.pathname,opts.method);
+  if(opts.method==='POST'&&u.pathname==='/v1/checkout/sessions'){
+   const p=new URLSearchParams(opts.body);f.posts.push(p);
+   assert.equal(opts.headers['Idempotency-Key'],'businesscheck/ky-checkout/attempt');
+   assert.equal(sql.prepare("SELECT state FROM checkout_attempts WHERE id='attempt'").get().state,'creating');
+   assert.equal(sql.prepare("SELECT region FROM live_ky_checkout_admissions WHERE attempt_id='attempt'").get().region,'KY');
+   const base=p.get('line_items[0][price]')==='price_business'?1900:4900,tax=base===1900?114:294;
+   if(f.checkoutFailure==='transport')throw Error('Unknown Checkout response');
+   if(f.checkoutFailure==='change_address')customer.address.line1='2 Example Street';
+   return Response.json({object:'checkout.session',id:'cs_live_fixture',livemode:true,mode:'subscription',status:'open',payment_status:'unpaid',
+    customer:'cus_fixture',client_reference_id:'attempt',metadata:{checkout_id:'attempt',workspace_id:'w',purpose:'subscription',tax_mode:mode},
+    automatic_tax:{enabled:true,provider:'stripe',status:'complete',liability:{type:'self'}},adaptive_pricing:{enabled:false},billing_address_collection:'auto',shipping_address_collection:null,
+    allow_promotion_codes:false,payment_method_collection:'always',payment_method_types:['card'],allowed_payment_method_types:['card'],subscription:null,invoice:null,payment_intent:null,currency:'usd',amount_subtotal:base,
+    amount_total:base+tax,total_details:{amount_tax:f.checkoutFailure==='wrong_tax'?0:tax,amount_discount:0,amount_shipping:0},expires_at:Number(p.get('expires_at')),
+    success_url:origin+'/account.html',cancel_url:origin+'/account.html',url:'https://checkout.stripe.com/c/pay/cs_live_fixture'});
+  }
   if(opts.method==='POST'){
    f.posts.push(new URLSearchParams(opts.body));assert.equal(u.pathname,'/v1/customers');
    assert.equal(opts.headers['Idempotency-Key'],'businesscheck/ky-customer/provision');
@@ -228,4 +243,57 @@ test('Kentucky pre-charge renewal guard requires the provider hold, current exac
  assert.equal((await inspectHeldKyRenewal({...req,subscriptionId:'sub_wrong'})).candidateReady,false);assert.equal(f.calls.length,reads);
  f.env.LIVE_KY_TAX_REVIEW='{}';assert.equal((await inspectHeldKyRenewal(req)).candidateReady,false);assert.equal(f.calls.length,reads);
  assert.equal(f.count('payment_ledger'),1);assert.equal(f.posts.length,1);
+});
+
+function releaseFixture(f){
+ Object.assign(f.env,{
+  LIVE_CHECKOUT_ENABLED:'true',LIVE_BILLING_PREFLIGHT_ENABLED:'true',LIVE_KY_CHECKOUT_ENABLED:'true',LIVE_KY_RENEWAL_HOLD_ENABLED:'true',
+  LIVE_KY_INITIAL_HOLD_RECOVERY_READY:'true',LIVE_KY_RENEWAL_RELEASE_READY:'true',LIVE_KY_TAX_REFUND_READY:'true',LIVE_KY_RELEASE_MONITOR_READY:'true',
+  LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_TERMINAL_RECONCILIATION_ENABLED:'true',LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED:'true',
+  LIVE_KY_ADDRESS_DIGEST_KEY:'01'.repeat(32),LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',STRIPE_LIVE_WEBHOOK_SECRET:'whsec_fictional',
+  LIVE_REFUND_RESERVE_VERIFIED:'true',LIVE_REFUND_EXECUTION_READY:'true',LIVE_REFUND_EXECUTION_ENABLED:'true',LIVE_REFUND_ADMIN_ENABLED:'true',LIVE_REFUND_REQUESTS_ENABLED:'true',
+  LIVE_REFUND_ADMIN_ACCOUNTS:'["other"]',LIVE_PORTAL_ENABLED:'true',STRIPE_LIVE_PORTAL_CONFIGURATION:'bpc_fixture',
+  CUSTOMER_TEAM_PLAN_REQUIRED:'true',CUSTOMER_TEAM_SEAT_LIMITS:'{"business":5,"business_plus":20}',
+  PUBLIC_CUSTOMER_ACCESS_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',WORKSPACE_PRIVACY_ENABLED:'true',OIDC_ISSUER:'https://accounts.google.com',
+  OIDC_REDIRECT_URI:origin+'/api/auth-callback',OIDC_AUTHORIZATION_ENDPOINT:'https://accounts.google.com/o/oauth2/v2/auth',OIDC_CLIENT_ID:'fixture_client',OIDC_CLIENT_SECRET:'fixture_secret',
+  REGISTRATION_RATE_SECRET:'f'.repeat(32)
+ });
+ const args={...f.args,confirmation:'START PAID SUBSCRIPTION',provisionId:'provision',attemptId:'attempt'};
+ return patch=>createLiveKyTaxCheckout({...args,...patch});
+}
+test('gated KY Checkout creation uses durable verified saved Customer, no editable consumption address, tax-inclusive provider total and exact hosted URL',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=fixture(t),create=releaseFixture(f);
+  const r=await create({plan});assert.deepEqual(r,{created:true,url:'https://checkout.stripe.com/c/pay/cs_live_fixture'});
+  assert.equal(f.posts.length,2);const p=f.posts[1];
+  assert.equal(p.get('customer'),'cus_fixture');assert.equal(p.get('automatic_tax[enabled]'),'true');
+  for(const k of ['address','name','shipping'])assert.equal(p.get('customer_update['+k+']'),'never');
+  assert.equal(p.get('allowed_payment_method_types[0]'),'card');assert.equal(p.get('billing_address_collection'),'auto');
+  assert.equal(p.get('line_items[0][price]'),plan==='business'?'price_business':'price_pro');
+  assert.equal(f.sql.prepare("SELECT state FROM checkout_attempts").get().state,'open');
+  assert.equal(f.count('payment_ledger'),0);assert.equal((await create({plan,attemptId:'second'})).created,false);assert.equal(f.posts.length,2);
+ }
+});
+test('KY Checkout cannot open before release flags or with ambiguous provider response or changed saved address',async t=>{
+ for(const flag of ['LIVE_KY_RENEWAL_RELEASE_READY','LIVE_KY_INITIAL_HOLD_RECOVERY_READY','LIVE_KY_TAX_REFUND_READY','LIVE_KY_RELEASE_MONITOR_READY','LIVE_KY_CHECKOUT_ENABLED','LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED']){
+  const f=fixture(t),create=releaseFixture(f);f.env[flag]='false';
+  assert.equal((await create()).created,false,flag);assert.equal(f.posts.length,0,flag);
+ }
+ for(const kind of ['transport','wrong_tax','change_address']){
+  const f=fixture(t),create=releaseFixture(f);f.checkoutFailure=kind;
+  const r=await create();assert.equal(r.created,false,kind);assert.equal(r.reason,'reconciliation_required',kind);
+  assert.equal(f.sql.prepare("SELECT state FROM checkout_attempts").get().state,'uncertain');
+  assert.equal(f.count('payment_ledger'),0);assert.equal(f.posts.length,2);
+  assert.equal((await create({attemptId:'second'})).created,false);assert.equal(f.posts.length,2);
+ }
+});
+
+test('real Checkout route refuses the KY release when any new operational gate is off, without contacting Stripe',async t=>{
+ const {onRequestPost}=await import('../functions/api/checkout-live.js');
+ const f=fixture(t);releaseFixture(f);
+ t.mock.method(globalThis,'fetch',()=>assert.fail('provider operation before review'));
+ f.env.LIVE_KY_RENEWAL_RELEASE_READY='false';
+ const r=await onRequestPost({env:f.env,request:new Request(origin+'/api/checkout-live',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+token},
+  body:JSON.stringify({workspace:'w',plan:'business',confirmation:'START PAID SUBSCRIPTION',billingAddress:address})})});
+ assert.equal(r.status,503);assert.equal(f.count('checkout_attempts'),0);assert.equal(f.count('live_ky_customer_provisions'),0);
 });

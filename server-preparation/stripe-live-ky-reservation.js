@@ -1,4 +1,5 @@
-// Draft server-only, closed-launch rehearsal. No route imports this module.
+// Server-only Kentucky admission and gated Checkout draft; preparation
+// defaults to closed-launch rehearsal. Never pass release=true from client data.
 // The customer preparation POST creates no payment, invoice, or subscription.
 // Checkout reservation/recheck only produce private evidence; no Checkout POST.
 import {PUBLIC_ORIGIN} from './public-registration.js';
@@ -10,6 +11,8 @@ import {inspectLiveTaxCatalog} from './stripe-live-tax-preflight.js';
 import {verifiedLivePricePolicy} from './stripe-live-preflight.js';
 import {authorizeCheckout} from './checkout-gate.js';
 import {confirmedBillingWrite} from './billing-write-confirmation.js';
+import {liveCheckoutContext} from './live-checkout-context.js';
+import {verifiedLiveCheckoutUrl} from './stripe-live-checkout.js';
 
 const mode='stripe_automatic_exclusive',scope='kentucky_only';
 const local=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
@@ -30,13 +33,14 @@ function sameAddress(a,b){
  const x=address(a),y=address(b);
  return !!x&&!!y&&Object.keys(x).every(k=>x[k]===y[k]);
 }
-async function context({env,request,now,fetcher}){
+async function context({env,request,now,fetcher,release=false}){
  if(!time(now)||request?.method!=='POST'||new URL(request.url).origin!==PUBLIC_ORIGIN||request.headers.get('Origin')!==PUBLIC_ORIGIN||
-  env.LIVE_TAX_KY_PREPARATION_ENABLED!=='true'||env.LIVE_CHECKOUT_ENABLED!=='false'||env.PUBLIC_REGISTRATION_ENABLED!=='false'||
+  env.LIVE_TAX_KY_PREPARATION_ENABLED!=='true'||(release?env.LIVE_CHECKOUT_ENABLED!=='true':(env.LIVE_CHECKOUT_ENABLED!=='false'||env.PUBLIC_REGISTRATION_ENABLED!=='false'))||
   env.CUSTOMER_AUTH_ENABLED!=='true'||env.LIVE_TAX_MODE!==mode||env.LIVE_TAX_ADMISSION_SCOPE!==scope||
   !/^rk_live_[A-Za-z0-9_]{16,}$/.test(env.STRIPE_LIVE_RESTRICTED_KEY??'')||!provider(env.STRIPE_LIVE_ACCOUNT_ID,'acct_')||
   !inspectKyTaxAdmissionReview(env.LIVE_KY_TAX_REVIEW,now).reviewComplete)return null;
  const db=env.DB;if(!db||typeof fetcher!=='function')return null;
+ if(release&&!await liveCheckoutContext(env,request,{taxMode:mode}))return null;
  const marker=await db.prepare('SELECT id FROM payment_sandbox_environment LIMIT 1').all();
  if(marker?.success!==true||!Array.isArray(marker.results)||marker.results.length!==0||await taxSandboxSchema(db)!=='installed')return null;
  const schema=await db.prepare(`SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('live_ky_customer_provisions','live_ky_checkout_admissions')) AS tables,
@@ -46,7 +50,7 @@ async function context({env,request,now,fetcher}){
  if(!account||!session)return null;
  const prices=verifiedLivePricePolicy(env.LIVE_SUBSCRIPTION_POLICY);if(!prices)return null;
  const policy={enabled:true,currency:'USD',interval:'month',prices:Object.fromEntries(prices.map(p=>[p.plan,p]))};
- const catalog=await inspectLiveTaxCatalog({env,request,fetcher});if(!catalog.catalogVerified)return null;
+ const catalog=await inspectLiveTaxCatalog({env,request,fetcher,release});if(!catalog.catalogVerified)return null;
  return {db,account,session,policy};
 }
 async function providerCall(env,fetcher,path,body=null,id=null){
@@ -80,11 +84,19 @@ async function recordProvision(db,{workspace,id,state,customer,now,session,accou
  RETURNING workspace_id,provision_id,state,customer_id`).bind(state,customer,now,workspace,id,state,session,account,now,now).run();
  return confirmedBillingWrite(r,{workspace_id:workspace,provision_id:id,state,customer_id:customer});
 }
-export async function prepareLiveKyCustomer({env,request,workspace,plan,billingAddress,confirmation,clock=wallClock,now=clock(),fetcher=fetch,id=crypto.randomUUID()}={}){
+export async function prepareLiveKyCustomer({env,request,workspace,plan,billingAddress,confirmation,clock=wallClock,now=clock(),fetcher=fetch,id=crypto.randomUUID(),release=false}={}){
  const a=address(billingAddress);
  if(!a||!local(id)||confirmation!=='VERIFY KENTUCKY BILLING ADDRESS')return denied();
  try{
-  const started=now;currentTime(clock,started);const c=await context({env,request,now,fetcher});now=currentTime(clock,started);if(!c||!await ownerGate(c,workspace,plan,now))return denied();
+  const started=now;currentTime(clock,started);const c=await context({env,request,now,fetcher,release});now=currentTime(clock,started);if(!c||!await ownerGate(c,workspace,plan,now))return denied();
+  if(release){
+   const existing=await c.db.prepare('SELECT state FROM live_ky_customer_provisions WHERE workspace_id=?').bind(workspace).first();
+   if(existing){
+    const cp=await readReadyCustomer(c,env,workspace,fetcher);now=currentTime(clock,started);
+    if(!cp||!sameAddress(cp.stripe.address,a)||await authenticatedAccount(c.db,request,now)!==c.account||!await ownerGate(c,workspace,plan,now))return denied();
+    return {candidateReady:true,paymentAllowed:false,reason:'customer_provision_verified'};
+   }
+  }
   const r=await c.db.prepare(`INSERT INTO live_ky_customer_provisions(workspace_id,account_id,provision_id,provider_account_id,state,created_at,updated_at)
    SELECT ?,?,?,?,'creating',?,? WHERE EXISTS(SELECT 1 FROM account_sessions WHERE token_hash=? AND account_id=? AND revoked_at IS NULL AND created_at<=? AND expires_at>?)
    RETURNING workspace_id,account_id,provision_id,state`).bind(workspace,c.account,id,env.STRIPE_LIVE_ACCOUNT_ID,now,now,c.session,c.account,now,now).run();
@@ -123,10 +135,10 @@ async function verifyCandidate({c,env,workspace,id,now,clock,started,fetcher,pri
 }
 // Atomic, server-owned checkout reservation and matching private location
 // receipt. No session creation, URL, or authorization to charge is returned.
-export async function reserveLiveKyTaxCheckout({env,request,workspace,plan,clock=wallClock,now=clock(),privateDigestKey,fetcher=fetch,id=crypto.randomUUID()}={}){
+export async function reserveLiveKyTaxCheckout({env,request,workspace,plan,clock=wallClock,now=clock(),privateDigestKey,fetcher=fetch,id=crypto.randomUUID(),release=false}={}){
  if(!local(id))return denied();
  try{
-  const started=now;currentTime(clock,started);const c=await context({env,request,now,fetcher});now=currentTime(clock,started);if(!c)return denied();
+  const started=now;currentTime(clock,started);const c=await context({env,request,now,fetcher,release});now=currentTime(clock,started);if(!c)return denied();
   const gate=await ownerGate(c,workspace,plan,now);if(!gate)return denied();
   const a=await verifyCandidate({c,env,workspace,id,now,clock,started,fetcher,privateDigestKey});if(!a)return denied();
   const e=a.evidence,p=gate.price;now=currentTime(clock,started);if(e.expiresAt<=now)return denied();
@@ -146,10 +158,10 @@ export async function reserveLiveKyTaxCheckout({env,request,workspace,plan,clock
 }
 // Read-only pre-POST rehearsal, re-authenticating the owner and re-reading
 // exact saved provider address. Receipt cannot be extended or replaced.
-export async function recheckLiveKyTaxCheckout({env,request,workspace,attemptId,clock=wallClock,now=clock(),privateDigestKey,fetcher=fetch}={}){
+export async function recheckLiveKyTaxCheckout({env,request,workspace,attemptId,clock=wallClock,now=clock(),privateDigestKey,fetcher=fetch,release=false}={}){
  if(!local(attemptId)||!local(workspace))return denied();
  try{
-  const started=now;currentTime(clock,started);const c=await context({env,request,now,fetcher});now=currentTime(clock,started);if(!c)return denied();
+  const started=now;currentTime(clock,started);const c=await context({env,request,now,fetcher,release});now=currentTime(clock,started);if(!c)return denied();
   const r=await c.db.prepare(`SELECT a.plan_key,a.provider_price_id,a.amount_minor,k.* FROM checkout_attempts a
    JOIN checkout_tax_modes m ON m.attempt_id=a.id JOIN live_ky_checkout_admissions k ON k.attempt_id=a.id
    WHERE a.id=? AND a.workspace_id=? AND a.account_id=? AND a.state='creating' AND a.provider_session_id IS NULL
@@ -163,4 +175,83 @@ export async function recheckLiveKyTaxCheckout({env,request,workspace,attemptId,
   if(current?.state!=='creating'||current.provider_session_id!==null)return denied();
   return {candidateReady:true,paymentAllowed:false,reason:'verified_for_provider_enforcement_rehearsal'};
  }catch{return denied();}
+}
+
+// The only draft live taxable Checkout POST boundary. A successful Stripe
+// response is not a paid subscription. All independent release readiness
+// flags, authenticated owner and exact durable admission must pass. The
+// endpoint is not deployed/activated by this code change.
+export async function createLiveKyTaxCheckout({env,request,workspace,plan,billingAddress,confirmation,clock=wallClock,fetcher=fetch,provisionId=crypto.randomUUID(),attemptId=crypto.randomUUID()}={}){
+ let c=null,started,now,posted=false,reserved=false;
+ const fail=async(state)=>{
+  if(!reserved||!c)return {created:false,reason:'checkout_unavailable'};
+  try{
+   const write=await c.db.prepare(`UPDATE checkout_attempts SET state=?,updated_at=? WHERE id=? AND workspace_id=? AND account_id=? AND state='creating' AND provider_session_id IS NULL
+    AND EXISTS(SELECT 1 FROM checkout_tax_modes WHERE attempt_id=? AND environment='live' AND mode=?) RETURNING id,state`)
+    .bind(state,Math.max(clock(),now),attemptId,workspace,c.account,attemptId,mode).run();
+   if(confirmedBillingWrite(write,{id:attemptId,state})&&state==='failed')return {created:false,reason:'checkout_unavailable'};
+  }catch{}
+  return {created:false,reason:'reconciliation_required'};
+ };
+ try{
+  const rawKey=env.LIVE_KY_ADDRESS_DIGEST_KEY;
+  if(confirmation!=='START PAID SUBSCRIPTION'||!address(billingAddress)||!local(workspace)||!local(provisionId)||!local(attemptId)||typeof rawKey!=='string'||!/^[a-f0-9]{64}$/.test(rawKey))return {created:false,reason:'checkout_unavailable'};
+  const key=Uint8Array.from(rawKey.match(/../g),x=>parseInt(x,16));
+  started=clock();now=started;
+  c=await context({env,request,now,fetcher,release:true});now=currentTime(clock,started);
+  if(!c||!await ownerGate(c,workspace,plan,now))return {created:false,reason:'checkout_unavailable'};
+  const provision=await prepareLiveKyCustomer({env,request,workspace,plan,billingAddress,confirmation:'VERIFY KENTUCKY BILLING ADDRESS',clock,fetcher,id:provisionId,release:true});
+  now=currentTime(clock,started);
+  if(!provision.candidateReady)return {created:false,reason:provision.reason};
+  const reservation=await reserveLiveKyTaxCheckout({env,request,workspace,plan,clock,privateDigestKey:key,fetcher,id:attemptId,release:true});
+  if(!reservation.candidateReady)return {created:false,reason:reservation.reason};
+  reserved=true;
+  const recheck=await recheckLiveKyTaxCheckout({env,request,workspace,attemptId,clock,privateDigestKey:key,fetcher,release:true});
+  now=currentTime(clock,started);
+  if(!recheck.candidateReady)return fail('failed');
+  const row=await c.db.prepare(`SELECT a.plan_key,a.provider_price_id,a.amount_minor,k.* FROM checkout_attempts a JOIN live_ky_checkout_admissions k ON k.attempt_id=a.id
+   JOIN checkout_tax_modes m ON m.attempt_id=a.id WHERE a.id=? AND a.account_id=? AND a.workspace_id=? AND a.state='creating' AND a.provider_session_id IS NULL AND m.environment='live' AND m.mode=?`).bind(attemptId,c.account,workspace,mode).first();
+  const gate=await ownerGate(c,workspace,plan,now);
+  if(!row||row.plan_key!==plan||row.provider_account_id!==env.STRIPE_LIVE_ACCOUNT_ID||row.expires_at<=now||!provider(row.customer_id,'cus_')||
+   !gate||gate.price.providerPriceId!==row.provider_price_id||gate.price.amountMinor!==row.amount_minor||await authenticatedAccount(c.db,request,now)!==c.account)return fail('failed');
+  const expires=now+35*60,returnUrl=PUBLIC_ORIGIN+'/account.html';
+  const body=new URLSearchParams({mode:'subscription',customer:row.customer_id,success_url:returnUrl,cancel_url:returnUrl,
+   'line_items[0][price]':row.provider_price_id,'line_items[0][quantity]':'1','automatic_tax[enabled]':'true','adaptive_pricing[enabled]':'false',
+   'allowed_payment_method_types[0]':'card',payment_method_collection:'always',allow_promotion_codes:'false',billing_address_collection:'auto',
+   'customer_update[address]':'never','customer_update[name]':'never','customer_update[shipping]':'never',expires_at:String(expires),
+   client_reference_id:attemptId,'metadata[checkout_id]':attemptId,'metadata[workspace_id]':workspace,'metadata[purpose]':'subscription','metadata[tax_mode]':mode,
+   'subscription_data[metadata][checkout_id]':attemptId,'subscription_data[metadata][workspace_id]':workspace,
+   'subscription_data[metadata][purpose]':'subscription','subscription_data[metadata][tax_mode]':mode});
+  // A final exact provider customer read before writing; tax location cannot
+  // be inferred merely from address fields or an unverified tax total.
+  const prior={accountId:c.account,workspaceId:workspace,attemptId,customerId:row.customer_id,policyVersion:row.policy_version,country:'US',region:'KY',admissionScope:scope,addressDigest:row.address_digest,expiresAt:row.expires_at};
+  const before=await verifyCandidate({c,env,workspace,id:attemptId,now,clock,started,fetcher,privateDigestKey:key,priorEvidence:prior});
+  now=currentTime(clock,started);
+  if(!before||row.expires_at<=now||await authenticatedAccount(c.db,request,now)!==c.account||!await ownerGate(c,workspace,plan,now))return fail('failed');
+  posted=true;
+  const response=await fetcher('https://api.stripe.com/v1/checkout/sessions',{method:'POST',redirect:'manual',
+   headers:{Authorization:'Bearer '+env.STRIPE_LIVE_RESTRICTED_KEY,'Stripe-Version':'2026-12-16.endive','Content-Type':'application/x-www-form-urlencoded',
+    'Idempotency-Key':'businesscheck/ky-checkout/'+attemptId},body:body.toString(),signal:AbortSignal.timeout(10000)});
+  if(!response.ok)throw Error('Ambiguous Checkout response');
+  const s=await response.json();now=currentTime(clock,started);
+  const tax=s?.total_details?.amount_tax,base=row.amount_minor;
+  if(!provider(s?.id,'cs_live_')||s.object!=='checkout.session'||s.livemode!==true||s.mode!=='subscription'||s.status!=='open'||s.payment_status!=='unpaid'||
+   s.customer!==row.customer_id||s.client_reference_id!==attemptId||s.metadata?.checkout_id!==attemptId||s.metadata?.workspace_id!==workspace||
+   s.metadata?.purpose!=='subscription'||s.metadata?.tax_mode!==mode||s.automatic_tax?.enabled!==true||s.automatic_tax?.provider!=='stripe'||s.automatic_tax.status!=='complete'||
+   s.automatic_tax.liability?.type!=='self'||s.adaptive_pricing?.enabled!==false||s.billing_address_collection!=='auto'||s.shipping_address_collection!==null||
+   s.allow_promotion_codes!==false||s.payment_method_collection!=='always'||!Array.isArray(s.payment_method_types)||s.payment_method_types.length!==1||s.payment_method_types[0]!=='card'||!Array.isArray(s.allowed_payment_method_types)||s.allowed_payment_method_types.length!==1||s.allowed_payment_method_types[0]!=='card'||
+   s.subscription!==null||s.invoice!==null||s.payment_intent!==null||s.currency!=='usd'||s.amount_subtotal!==base||!Number.isSafeInteger(tax)||tax<=0||
+   s.amount_total!==base+tax||s.total_details.amount_discount!==0||s.total_details.amount_shipping!==0||s.expires_at!==expires||
+   s.success_url!==returnUrl||s.cancel_url!==returnUrl)throw Error('Unexpected Checkout evidence');
+  const url=verifiedLiveCheckoutUrl(s.url,s.id);
+  const after=await verifyCandidate({c,env,workspace,id:attemptId,now,clock,started,fetcher,privateDigestKey:key,priorEvidence:prior});
+  now=currentTime(clock,started);
+  if(!after||row.expires_at<=now||await authenticatedAccount(c.db,request,now)!==c.account||!await ownerGate(c,workspace,plan,now))throw Error('Checkout access changed');
+  const write=await c.db.prepare(`UPDATE checkout_attempts SET state='open',provider_session_id=?,updated_at=? WHERE id=? AND account_id=? AND workspace_id=? AND state='creating' AND provider_session_id IS NULL
+   AND EXISTS(SELECT 1 FROM account_sessions WHERE token_hash=? AND account_id=? AND revoked_at IS NULL AND created_at<=? AND expires_at>?)
+   AND EXISTS(SELECT 1 FROM live_ky_checkout_admissions WHERE attempt_id=? AND customer_id=? AND address_digest=? AND expires_at>?)
+   RETURNING id,state,provider_session_id`).bind(s.id,now,attemptId,c.account,workspace,c.session,c.account,now,now,attemptId,row.customer_id,row.address_digest,now).run();
+  if(!confirmedBillingWrite(write,{id:attemptId,state:'open',provider_session_id:s.id}))throw Error('Checkout outcome uncertain');
+  return {created:true,url};
+ }catch{return fail(posted?'uncertain':'failed');}
 }
