@@ -213,6 +213,7 @@ try{
  // production migration authorization.
  await close();
  copyFileSync(fileURLToPath(new URL('../server-preparation/stripe-live-ky-admission-proposal.sql',import.meta.url)),join(dir,'database','037_fixture_ky_admission.sql'));
+ copyFileSync(fileURLToPath(new URL('../server-preparation/stripe-live-ky-renewal-release-proposal.sql',import.meta.url)),join(dir,'database','038_fixture_ky_renewal_release.sql'));
  migrate();await connect();
  await write("INSERT INTO accounts(id,email) VALUES('live-tax-fixture','live-tax-fixture@example.test')");
  await write("INSERT INTO workspaces(id,name) VALUES('live-tax-w','Fictional live-shaped tax')");
@@ -264,6 +265,17 @@ try{
  const initialReads=liveReads;
  assert.equal((await liveEvent('checkout.session.completed','evt_live_tax_initial','cs_live_tax_fixture',now)).reason,'already_applied');
  assert.equal(liveReads,initialReads);
+ const reserveRenewal=`INSERT INTO live_ky_renewal_releases(invoice_id,subscription_id,attempt_id,previous_end,period_end,base_minor,tax_minor,gross_minor,state,reserved_at,updated_at)
+ VALUES(?,'sub_live_fixture','live-tax-attempt',?,?,4900,294,5194,'reserved',?,?)`;
+ await write(reserveRenewal,'in_live_renewal',now+month,now+2*month,now+month,now+month);
+ await assert.rejects(write(reserveRenewal,'in_live_other',now+month,now+2*month,now+month,now+month));
+ await assert.rejects(write("UPDATE live_ky_renewal_releases SET state='charging',invoice_payment_id='inpay_fixture',payment_id='pi_live_renewal'"));
+ await write("UPDATE live_ky_renewal_releases SET state='finalizing'");
+ await write("UPDATE live_ky_renewal_releases SET state='finalized',invoice_payment_id='inpay_fixture',payment_id='pi_live_renewal'");
+ await write("UPDATE live_ky_renewal_releases SET state='charging'");
+ await write("UPDATE live_ky_renewal_releases SET state='submitted'");
+ await assert.rejects(write("UPDATE live_ky_renewal_releases SET state='charging'"));
+ await assert.rejects(write("DELETE FROM live_ky_renewal_releases"));
  const nextInvoice=livePayment(true);
  liveObjects['invoices/'+nextInvoice].customer_address={...loc,postal_code:'40508'};
  assert.equal((await liveEvent('invoice.paid','evt_live_tax_bad_renewal',nextInvoice,now+month)).applied,false);
