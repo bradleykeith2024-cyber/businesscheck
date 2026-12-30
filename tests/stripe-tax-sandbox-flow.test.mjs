@@ -15,7 +15,7 @@ const origin='https://businesscheck-staging.pages.dev',now=1800000000,month=30*8
 const pairs=[{account:'owner',workspace:'w'}];
 const policy={enabled:true,currency:'USD',interval:'month',prices:{business:{amountMinor:1900,providerPriceId:'price_business'},business_plus:{amountMinor:4900,providerPriceId:'price_pro'}}};
 const list=x=>({object:'list',has_more:false,data:[x]});
-const address={country:'US',state:'KY',postal_code:'40601'};
+const address={country:'US',state:'KY',postal_code:'40601',city:'Fictional',line1:'1 Example Street',line2:null};
 const automaticTax={enabled:true,status:'complete',liability:{type:'self'}};
 function fixture(t,{plan='business',marker=true,proposal=true,dynamicSession=false}={}){
  const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());sql.exec('PRAGMA foreign_keys=ON');
@@ -307,9 +307,19 @@ import {reconcileLiveTaxLifecycle,verifyLiveTaxRefundEvent} from '../server-prep
 function liveFixture(t,{plan='business',marker=false,proposal=true,taxMarked=true}={}){
  const f=fixture(t,{plan,marker,proposal});
  const secret='rk_'+'live_'+'x'.repeat(24),liveOrigin='https://businesscheckai.com',sessionId='cs_live_fixture';
- const env={DB:f.db,LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_MODE:taxMode,LIVE_TAX_COLLECTION_POLICY:JSON.stringify({country:'US',regions:['KY'],zeroTaxRules:[]}),STRIPE_LIVE_RESTRICTED_KEY:secret,STRIPE_LIVE_ACCOUNT_ID:expectedAccountId,STRIPE_LIVE_WEBHOOK_SECRET:signing,LIVE_SUBSCRIPTION_POLICY:JSON.stringify(policy),LIVE_CHECKOUT_ENABLED:'false',PUBLIC_REGISTRATION_ENABLED:'false'};
+ const env={DB:f.db,LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_MODE:taxMode,LIVE_TAX_COLLECTION_POLICY:JSON.stringify({country:'US',regions:['KY'],zeroTaxRules:[]}),STRIPE_LIVE_RESTRICTED_KEY:secret,STRIPE_LIVE_ACCOUNT_ID:expectedAccountId,STRIPE_LIVE_WEBHOOK_SECRET:signing,LIVE_SUBSCRIPTION_POLICY:JSON.stringify(policy),LIVE_CHECKOUT_ENABLED:'false',PUBLIC_REGISTRATION_ENABLED:'false',LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',LIVE_KY_ADDRESS_DIGEST_KEY:'01'.repeat(32)};
+ const kyAdmission=proposal&&taxMarked&&!marker;
+ if(kyAdmission){
+  f.sql.exec(readFileSync(new URL('../server-preparation/stripe-live-ky-admission-proposal.sql',import.meta.url),'utf8'));
+  f.sql.prepare("INSERT INTO live_ky_customer_provisions(workspace_id,account_id,provision_id,provider_account_id,state,created_at,updated_at) VALUES('w','owner','provision',?,'creating',?,?)").run(expectedAccountId,now,now);
+  f.sql.exec("UPDATE live_ky_customer_provisions SET state='ready',customer_id='cus_fixture' WHERE workspace_id='w'");
+ }
  f.sql.prepare('INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run('attempt','w','owner',plan,policy.prices[plan].providerPriceId,f.base,now,now);
  if(proposal&&taxMarked)f.sql.prepare('INSERT INTO checkout_tax_modes VALUES(?,?,?)').run('attempt',marker?'sandbox':'live',taxMode);
+ if(kyAdmission){
+  const version='fictional-ky-1',digest=createHmac('sha256',Buffer.from(env.LIVE_KY_ADDRESS_DIGEST_KEY,'hex')).update(JSON.stringify([expectedAccountId,'owner','w','attempt','cus_fixture','kentucky_only',version,address.country,address.state,address.postal_code,address.city,address.line1,address.line2??''])).digest('hex');
+  f.sql.prepare("INSERT INTO live_ky_checkout_admissions VALUES('attempt','w','owner','cus_fixture',?,?,?,'KY',?,?)").run(expectedAccountId,version,digest,now,now+300);
+ }
  f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id=? WHERE id='attempt'").run(marker?'cs_test_fixture':sessionId);
  const calls=[];
  function convert(o){
@@ -357,7 +367,7 @@ test('draft live-shaped signed tax initial and renewal apply exact gross once, i
  }
 });
 test('draft live tax adapter rejects signature, sandbox mode, wrong host, missing flags, incomplete schema and unreviewed tax policy before provider access',async t=>{
- for(const mode of ['bad_signature','test_event','host','flag','webhook','credentials','collection','marker','schema']){
+ for(const mode of ['bad_signature','test_event','host','flag','webhook','credentials','collection','marker','schema','scope','digest_key']){
   const f=liveFixture(t,{marker:mode==='marker',proposal:mode!=='schema'});f.settle();
   const patch={};if(mode==='bad_signature')patch.signature='invalid';
   if(mode==='test_event')patch.providerLive=false;
@@ -365,12 +375,14 @@ test('draft live tax adapter rejects signature, sandbox mode, wrong host, missin
   if(mode==='flag')patch.override={LIVE_TAX_RECONCILIATION_ENABLED:'false'};
   if(mode==='webhook')patch.override={LIVE_WEBHOOK_RECONCILIATION_ENABLED:'false'};
   if(mode==='credentials')patch.override={STRIPE_LIVE_RESTRICTED_KEY:'rk_'+'test_'+'x'.repeat(24)};
+  if(mode==='scope')patch.override={LIVE_TAX_ADMISSION_SCOPE:'50_states_and_dc'};
+  if(mode==='digest_key')patch.override={LIVE_KY_ADDRESS_DIGEST_KEY:''};
   if(mode==='collection')patch.override={LIVE_TAX_COLLECTION_POLICY:JSON.stringify({country:'US',regions:['KY','IN'],zeroTaxRules:[]})};
   assert.equal((await f.event(patch)).applied,false,mode);assert.equal(f.calls.length,0,mode);assert.equal(f.count('payment_ledger'),0);
  }
 });
 test('draft live tax initial fails closed for missing durable mode, wrong provider, mismatched workspace, tax address, partial capture or unpaid invoice',async t=>{
- for(const mode of ['unmarked','wrong_account','test_account','wrong_workspace','tax_region','zero','partial','unpaid','wrong_price']){
+ for(const mode of ['unmarked','wrong_account','test_account','wrong_workspace','tax_region','same_region_changed_address','wrong_checkout_address','zero','partial','unpaid','wrong_price']){
   const f=liveFixture(t,{taxMarked:mode!=='unmarked'});f.settle({region:mode==='tax_region'?'IN':'KY',taxAmount:mode==='zero'?0:f.tax});
   if(mode==='wrong_account')f.objects['/v1/account'].id='acct_other';
   if(mode==='test_account')f.objects['/v1/account'].livemode=false;
@@ -378,14 +390,17 @@ test('draft live tax initial fails closed for missing durable mode, wrong provid
   if(mode==='partial')f.objects['/v1/charges/ch_fixture'].amount_captured=f.base;
   if(mode==='unpaid')f.objects['/v1/invoices/in_fixture'].status='open';
   if(mode==='wrong_price')f.objects['/v1/subscriptions/sub_fixture'].items.data[0].price.id='price_wrong';
+  if(mode==='same_region_changed_address')f.objects['/v1/invoices/in_fixture'].customer_address={...address,line1:'2 Example Street'};
+  if(mode==='wrong_checkout_address')f.objects['/v1/checkout/sessions/'+f.sessionId].customer_details.address={...address,line1:'2 Example Street'};
   assert.equal((await f.event()).applied,false,mode);assert.equal(f.count('payment_ledger'),0,mode);
   assert.equal(f.count('initial_subscription_activations'),0);
  }
 });
 test('draft live tax renewal does not advance paid-through when invoice location changes or payment is partial; then recovers once',async t=>{
  const f=liveFixture(t);f.settle();assert.equal((await f.event()).applied,true);
- for(const mode of ['address','partial','unpaid','zero']){
+ for(const mode of ['address','same_region_changed_address','partial','unpaid','zero']){
   const renewal=f.settle({renewal:true,region:mode==='address'?'IN':'KY',taxAmount:mode==='zero'?0:f.tax});
+  if(mode==='same_region_changed_address')f.objects['/v1/invoices/in_renewal'].customer_address={...address,line1:'2 Example Street'};
   if(mode==='partial')f.objects['/v1/payment_intents/pi_renewal'].amount_received=f.base;
   if(mode==='unpaid')f.objects['/v1/invoices/in_renewal'].status='open';
   assert.equal((await f.event({type:'invoice.paid',id:'evt_'+mode,objectId:renewal.invoiceId,at:now+month})).applied,false);
@@ -529,3 +544,4 @@ test('draft live endpoint does not acknowledge a tax refund even with valid mone
   assert.equal(f.count('live_payment_risk_observations'),0);
  }
 });
+
