@@ -239,13 +239,44 @@ test('Kentucky pre-charge renewal guard requires the provider hold, current exac
  f.objects['/v1/subscriptions/sub_fixture']=subscription;f.objects['/v1/invoices/in_renewal']=invoice;
  const req={env:f.env,request:f.request(),subscriptionId:'sub_fixture',invoiceId:'in_renewal',phase:'draft',now:renewal+1,fetcher:f.args.fetcher};
  assert.equal((await inspectHeldKyRenewal(req)).candidateReady,true);
+ const openInvoice={...open,default_source:null,default_payment_method:null};
+ f.objects['/v1/invoices/in_renewal']=openInvoice;
+ subscription.default_source=null;subscription.default_payment_method='pm_fixture';
+ f.objects['/v1/invoice_payments']={object:'list',url:'/v1/invoice_payments',has_more:false,data:[{object:'invoice_payment',id:'inpay_fixture',livemode:true,invoice:'in_renewal',is_default:true,
+  amount_requested:2014,amount_paid:null,currency:'usd',status:'open',status_transitions:{paid_at:null,canceled_at:null},payment:{type:'payment_intent',payment_intent:'pi_renewal'}}]};
+ f.objects['/v1/payment_intents/pi_renewal']={object:'payment_intent',id:'pi_renewal',livemode:true,customer:'cus_fixture',currency:'usd',amount:2014,amount_received:0,amount_capturable:0,
+  latest_charge:null,capture_method:'automatic',confirmation_method:'automatic',payment_method_types:['card'],status:'requires_payment_method',payment_method:null};
+ f.objects['/v1/payment_methods/pm_fixture']={object:'payment_method',id:'pm_fixture',livemode:true,customer:'cus_fixture',type:'card'};
+ const proof=await inspectHeldKyRenewal({...req,phase:'open'});assert.equal(proof.invoicePaymentVerified,true);assert.equal(proof.paymentAllowed,false);
+ f.objects['/v1/payment_intents/pi_renewal'].status='processing';assert.equal((await inspectHeldKyRenewal({...req,phase:'open'})).candidateReady,false);
+ f.objects['/v1/payment_intents/pi_renewal'].status='requires_payment_method';
  const reads=f.calls.length;
  assert.equal((await inspectHeldKyRenewal({...req,subscriptionId:'sub_wrong'})).candidateReady,false);assert.equal(f.calls.length,reads);
  f.env.LIVE_KY_TAX_REVIEW='{}';assert.equal((await inspectHeldKyRenewal(req)).candidateReady,false);assert.equal(f.calls.length,reads);
  assert.equal(f.count('payment_ledger'),1);assert.equal(f.posts.length,1);
+ // Proposal stays separate from production migrations. Exercise exact
+ // durable ownership and its irreversible execution phases on disposable DB.
+ f.sql.exec(readFileSync(new URL('../server-preparation/stripe-live-ky-renewal-release-proposal.sql',import.meta.url),'utf8'));
+ const reserve=f.sql.prepare(`INSERT INTO live_ky_renewal_releases(invoice_id,subscription_id,attempt_id,previous_end,period_end,base_minor,tax_minor,gross_minor,state,reserved_at,updated_at)
+ VALUES(?,?,?,?,?,1900,114,2014,'reserved',?,?)`);
+ assert.throws(()=>reserve.run('in_wrong','sub_other','attempt',renewal,end,renewal+1,renewal+1));
+ reserve.run('in_renewal','sub_fixture','attempt',renewal,end,renewal+1,renewal+1);
+ assert.throws(()=>reserve.run('in_other','sub_fixture','attempt',renewal,end,renewal+1,renewal+1));
+ assert.throws(()=>f.sql.exec("UPDATE live_ky_renewal_releases SET state='charging',invoice_payment_id='inpay_fixture',payment_id='pi_renewal'"));
+ f.sql.exec("UPDATE live_ky_renewal_releases SET state='finalizing'");
+ assert.throws(()=>f.sql.exec("UPDATE live_ky_renewal_releases SET gross_minor=2015,tax_minor=115"));
+ f.sql.exec("UPDATE live_ky_renewal_releases SET state='finalized',invoice_payment_id='inpay_fixture',payment_id='pi_renewal'");
+ f.sql.exec("UPDATE live_ky_renewal_releases SET state='charging'");
+ f.sql.exec("UPDATE live_ky_renewal_releases SET state='uncertain'");
+ assert.throws(()=>f.sql.exec("UPDATE live_ky_renewal_releases SET state='charging'"));
+ assert.throws(()=>f.sql.exec("DELETE FROM live_ky_renewal_releases"));
+ assert.equal(f.count('payment_ledger'),1);assert.deepEqual(f.sql.prepare('PRAGMA foreign_key_check').all(),[]);
 });
 
 function releaseFixture(f){
+ if(f.sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='live_ky_checkout_admissions'").get()){
+  f.sql.exec(readFileSync(new URL('../server-preparation/stripe-live-ky-renewal-release-proposal.sql',import.meta.url),'utf8'));
+ }
  Object.assign(f.env,{
   LIVE_CHECKOUT_ENABLED:'true',LIVE_BILLING_PREFLIGHT_ENABLED:'true',LIVE_KY_CHECKOUT_ENABLED:'true',LIVE_KY_RENEWAL_HOLD_ENABLED:'true',
   LIVE_KY_INITIAL_HOLD_RECOVERY_READY:'true',LIVE_KY_RENEWAL_RELEASE_READY:'true',LIVE_KY_TAX_REFUND_READY:'true',LIVE_KY_RELEASE_MONITOR_READY:'true',
@@ -300,10 +331,11 @@ test('real Checkout route refuses the KY release when any new operational gate i
 
 test('membership choices are read-only and gated by current KY review, schema and provision ownership/status',async t=>{
  const {liveCheckoutContext,availableLiveCheckoutPlans}=await import('../server-preparation/live-checkout-context.js');
- for(const kind of ['ready','missing_schema','expired_review','missing_gate','pending_checkout']){
+ for(const kind of ['ready','missing_schema','missing_renewal_schema','expired_review','missing_gate','pending_checkout']){
   const f=fixture(t,{proposal:kind!=='missing_schema'});releaseFixture(f);
   if(kind==='expired_review')f.env.LIVE_KY_TAX_REVIEW=rawPolicy.replace('"expiresAt":1800086400','"expiresAt":1799999999');
   if(kind==='missing_gate')f.env.LIVE_KY_RENEWAL_RELEASE_READY='false';
+  if(kind==='missing_renewal_schema')f.sql.exec('DROP TABLE live_ky_renewal_releases');
   if(kind==='pending_checkout'){
    f.env.LIVE_CHECKOUT_ENABLED='false';
    assert.equal((await f.provision()).candidateReady,true);
@@ -311,7 +343,7 @@ test('membership choices are read-only and gated by current KY review, schema an
    f.env.LIVE_CHECKOUT_ENABLED='true';
   }
   const cfg=await liveCheckoutContext(f.env,f.request(),{taxMode:mode,now});
-  if(['missing_schema','expired_review','missing_gate'].includes(kind)){assert.equal(cfg,null,kind);assert.equal(f.posts.length,0);continue;}
+  if(['missing_schema','missing_renewal_schema','expired_review','missing_gate'].includes(kind)){assert.equal(cfg,null,kind);assert.equal(f.posts.length,0);continue;}
   assert.ok(cfg,kind);
   const choices=await availableLiveCheckoutPlans(cfg,{account:'owner',workspace:'w',now});
   assert.deepEqual(choices.map(p=>p.plan),kind==='ready'?['business','business_plus']:[],kind);

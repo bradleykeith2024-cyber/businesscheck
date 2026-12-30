@@ -8,6 +8,7 @@ import {PUBLIC_ORIGIN} from './public-registration.js';
 import {reviewedKyTaxTreatment} from './ky-tax-admission-review.js';
 import {matchesKyAdmissionAddress} from './stripe-live-saved-tax-address.js';
 import {isLaunchSubscriptionPrice} from './launch-catalog.js';
+import {verifyKyUnpaidDefaultInvoicePayment} from './stripe-live-ky-renewal-payment-proof.js';
 import {taxSandboxSchema} from './stripe-tax-sandbox-routing.js';
 
 const mode='stripe_automatic_exclusive';
@@ -107,6 +108,21 @@ export async function inspectHeldKyRenewal({env,request,subscriptionId,invoiceId
   const account=await get('account');if(account?.object!=='account'||account.id!==env.STRIPE_LIVE_ACCOUNT_ID||account.livemode===false)return blocked();
   const [customer,subscription,invoice]=await Promise.all([get('customers/'+r.customer_id+'?expand%5B%5D=tax'),get('subscriptions/'+subscriptionId),get('invoices/'+invoiceId)]);
   if(invoice?.id!==invoiceId)return blocked();
-  return verifyHeldKyRenewalSnapshot({receipt:r,customer,subscription,invoice,privateDigestKey:policyKey(env),now,phase});
+  const snapshot=await verifyHeldKyRenewalSnapshot({receipt:r,customer,subscription,invoice,privateDigestKey:policyKey(env),now,phase});
+  if(!snapshot.candidateReady||phase!=='open')return snapshot;
+  // Future explicit payment needs a single default InvoicePayment and a
+  // saved card attached to this customer, never a competing/partial payment.
+  // Refuse legacy Sources and let a future reviewed pay adapter specify this
+  // exact payment method. No payment intent is confirmed here.
+  if(invoice.default_source!==null||subscription.default_source!==null||customer.default_source!==null)return blocked();
+  const paymentMethodId=invoice.default_payment_method??subscription.default_payment_method??customer.invoice_settings?.default_payment_method;
+  if(!id(paymentMethodId,'pm_'))return blocked();
+  const invoicePayments=await get('invoice_payments?invoice='+invoiceId+'&limit=2');
+  const paymentId=invoicePayments?.data?.length===1?invoicePayments.data[0]?.payment?.payment_intent:null;
+  if(!id(paymentId,'pi_'))return blocked();
+  const [paymentIntent,paymentMethod]=await Promise.all([get('payment_intents/'+paymentId),get('payment_methods/'+paymentMethodId)]);
+  const verified=verifyKyUnpaidDefaultInvoicePayment({invoiceId,customerId:r.customer_id,grossMinor:snapshot.grossMinor,invoicePayments,paymentIntent,paymentMethodId,paymentMethod});
+  if(!verified.verified)return blocked();
+  return {...snapshot,invoicePaymentVerified:true};
  }catch{return blocked();}
 }

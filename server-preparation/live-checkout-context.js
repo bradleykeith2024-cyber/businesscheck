@@ -54,6 +54,10 @@ export async function liveCheckoutContext(env,request,{taxMode='reviewed_no_coll
   const schema=await webhook.db.prepare(`SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('live_ky_customer_provisions','live_ky_checkout_admissions')) AS tables,
   (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('live_ky_customer_provision_guard','live_ky_customer_provision_transition','live_ky_customer_provision_no_delete','live_ky_checkout_admission_guard','live_ky_checkout_admission_immutable','live_ky_checkout_admission_no_delete','live_ky_tax_payment_requires_admission')) AS triggers`).first();
   if(schema?.tables!==2||schema.triggers!==7)return null;
+  const renewalSchema=await webhook.db.prepare(`SELECT
+   (SELECT count(*) FROM sqlite_master WHERE type='table' AND name='live_ky_renewal_releases') AS tables,
+   (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('live_ky_renewal_release_insert_guard','live_ky_renewal_release_update_guard','live_ky_renewal_release_no_delete')) AS triggers`).first();
+  if(renewalSchema?.tables!==1||renewalSchema.triggers!==3)return null;
  }
  return {db:webhook.db,seats,taxMode,policy:{enabled:true,currency:'USD',interval:'month',prices:Object.fromEntries(prices.map(p=>[p.plan,p]))}};
 }
