@@ -171,3 +171,61 @@ test('paid event address evidence binds frozen invoice and initial checkout to t
  assert.equal(await verifyKyPaidAddress({...args,db:g.env.DB}),false);
  assert.equal(f.count('payment_ledger'),0);
 });
+
+test('Kentucky pre-charge renewal guard requires the provider hold, current exact customer and frozen invoice addresses, reviewed amounts and zero payment attempts',async t=>{
+ const {verifyHeldKyRenewalSnapshot,inspectHeldKyRenewal}=await import('../server-preparation/stripe-live-ky-renewal-guard.js');
+ const f=fixture(t);await f.provision();await f.reserve();
+ f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_fixture',updated_at=? WHERE id='attempt'").run(now+1);
+ const renewal=now+30*86400,end=renewal+30*86400;
+ f.sql.prepare(`INSERT INTO subscription_tax_payments(payment_id,event_id,invoice_id,attempt_id,customer_id,subscription_id,kind,base_minor,tax_minor,gross_minor,currency,country,region,reason_codes,previous_end,period_end,paid_at,recorded_at)
+ VALUES('pi_fixture','evt_fixture','in_fixture','attempt','cus_fixture','sub_fixture','initial',1900,114,2014,'USD','US','KY','["standard_rated"]',NULL,?,?,?)`).run(renewal,now+2,now+2);
+ const receipt={...f.sql.prepare('SELECT * FROM live_ky_checkout_admissions').get(),provision_id:'provision',provider_subscription_id:'sub_fixture',provider_price_id:'price_business',plan_key:'business',amount_minor:1900,period_end:renewal};
+ const tax={type:'tax_rate_details',tax_behavior:'exclusive',taxability_reason:'standard_rated',tax_rate_details:{tax_rate:'txr_fixture'},amount:114,taxable_amount:1900};
+ const invoice={object:'invoice',id:'in_renewal',livemode:true,customer:'cus_fixture',parent:{type:'subscription_details',subscription_details:{subscription:'sub_fixture'}},billing_reason:'subscription_cycle',status:'draft',
+  auto_advance:false,collection_method:'charge_automatically',attempted:false,attempt_count:0,amount_paid:0,currency:'usd',customer_tax_exempt:'none',customer_shipping:null,customer_address:{...address},shipping_cost:null,
+  amount_shipping:0,starting_balance:0,ending_balance:0,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,default_tax_rates:[],total_discount_amounts:[],total_pretax_credit_amounts:[],
+  automatic_tax:{provider:'stripe',enabled:true,status:'complete',liability:{type:'self'}},subtotal:1900,subtotal_excluding_tax:1900,total_excluding_tax:1900,total:2014,amount_due:2014,amount_remaining:2014,total_taxes:[tax],
+  status_transitions:{finalized_at:null,paid_at:null,marked_uncollectible_at:null,voided_at:null},
+  lines:{has_more:false,data:[{quantity:1,amount:1900,pricing:{price_details:{price:'price_business'}},parent:{type:'subscription_item_details',subscription_item_details:{subscription:'sub_fixture',subscription_item:'si_fixture',proration:false}},period:{start:renewal,end},taxes:[{...tax}],discount_amounts:[],pretax_credit_amounts:[]}]}};
+ const subscription={object:'subscription',id:'sub_fixture',livemode:true,customer:'cus_fixture',status:'active',collection_method:'charge_automatically',pause_collection:{behavior:'keep_as_draft',resumes_at:null},cancel_at_period_end:false,cancel_at:null,ended_at:null,
+  automatic_tax:{enabled:true,liability:{type:'self'}},default_tax_rates:[],metadata:{checkout_id:'attempt',workspace_id:'w',purpose:'subscription',tax_mode:mode},latest_invoice:invoice.id,
+  items:{has_more:false,data:[{id:'si_fixture',quantity:1,price:f.objects['/v1/prices/price_business'],current_period_start:renewal,current_period_end:end}]}};
+ const args={receipt,customer:f.customer,subscription,invoice,privateDigestKey:digestKey,now:renewal+1,phase:'draft'};
+ const result=await verifyHeldKyRenewalSnapshot(args);
+ assert.deepEqual(result,{candidateReady:true,paymentAllowed:false,reason:'verified_held_draft',baseMinor:1900,taxMinor:114,grossMinor:2014,currency:'USD',periodStart:renewal,periodEnd:end});
+ const open={...invoice,status:'open',status_transitions:{...invoice.status_transitions,finalized_at:renewal+1}};
+ assert.equal((await verifyHeldKyRenewalSnapshot({...args,invoice:open,phase:'open'})).candidateReady,true);
+ for(const patch of [
+  {subscription:{...subscription,pause_collection:null}},
+  {subscription:{...subscription,pause_collection:{behavior:'keep_as_draft',resumes_at:renewal+99}}},
+  {subscription:{...subscription,cancel_at_period_end:true}},
+  {subscription:{...subscription,latest_invoice:'in_wrong'}},
+  {customer:{...f.customer,address:{...address,state:'IN'}}},
+  {customer:{...f.customer,address:{...address,line1:'2 Example Street'}}},
+  {customer:{...f.customer,tax:{...f.customer.tax,automatic_tax:'not_collecting'}}},
+  {invoice:{...invoice,customer_address:{...address,state:'IN'}}},
+  {invoice:{...invoice,customer_address:{...address,line1:'2 Example Street'}}},
+  {invoice:{...invoice,auto_advance:true}},
+  {invoice:{...invoice,attempt_count:1}},
+  {invoice:{...invoice,amount_paid:1}},
+  {invoice:{...invoice,amount_due:1900}},
+  {invoice:{...invoice,total:1900}},
+  {invoice:{...invoice,total_taxes:[]}},
+  {invoice:{...invoice,customer_tax_exempt:'exempt'}},
+  {invoice:{...invoice,status:'paid'}},
+  {invoice:{...invoice,status:'open'},phase:'open'},
+  {receipt:{...receipt,period_end:renewal-86400}},
+  {privateDigestKey:new Uint8Array(32).fill(2)}
+ ]) assert.equal((await verifyHeldKyRenewalSnapshot({...args,...patch})).candidateReady,false,JSON.stringify(Object.keys(patch)));
+ // Full internal adapter uses durable ownership and reviewed scope, not
+ // caller-supplied billing identities. Its provider reads remain GET-only.
+ f.env.LIVE_KY_RENEWAL_REHEARSAL_ENABLED='true';f.env.LIVE_KY_ADDRESS_DIGEST_KEY='01'.repeat(32);
+ f.env.LIVE_KY_TAX_REVIEW=JSON.stringify({...JSON.parse(rawPolicy),reviewedAt:renewal-1,expiresAt:renewal+86400});
+ f.objects['/v1/subscriptions/sub_fixture']=subscription;f.objects['/v1/invoices/in_renewal']=invoice;
+ const req={env:f.env,request:f.request(),subscriptionId:'sub_fixture',invoiceId:'in_renewal',phase:'draft',now:renewal+1,fetcher:f.args.fetcher};
+ assert.equal((await inspectHeldKyRenewal(req)).candidateReady,true);
+ const reads=f.calls.length;
+ assert.equal((await inspectHeldKyRenewal({...req,subscriptionId:'sub_wrong'})).candidateReady,false);assert.equal(f.calls.length,reads);
+ f.env.LIVE_KY_TAX_REVIEW='{}';assert.equal((await inspectHeldKyRenewal(req)).candidateReady,false);assert.equal(f.calls.length,reads);
+ assert.equal(f.count('payment_ledger'),1);assert.equal(f.posts.length,1);
+});
