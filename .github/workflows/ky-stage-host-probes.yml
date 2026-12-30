@@ -1,0 +1,33 @@
+name: Kentucky isolated staging verification
+on:
+  push:
+    branches: ['sandbox/tax-acceptance']
+  pull_request:
+    branches: ['sandbox/tax-acceptance']
+    paths:
+      - 'scripts/ky-stage-host-probes.mjs'
+      - '.github/workflows/ky-stage-host-probes.yml'
+permissions:
+  contents: read
+concurrency:
+  group: businesscheck-ky-staging-${{ github.event_name }}
+  cancel-in-progress: false
+jobs:
+  closed-gates:
+    if: github.repository == 'bradleykeith2024-cyber/businesscheck'
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify anonymous gate failure detection
+        run: node scripts/ky-stage-host-probes.mjs
+        env:
+          STAGE_HOST_PROBE_SELF_TEST: '1'
+      - name: Verify canonical isolated staging revision and closed gates
+        if: github.event_name == 'push' && github.ref == 'refs/heads/sandbox/tax-acceptance'
+        run: node scripts/ky-stage-host-probes.mjs
