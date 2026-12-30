@@ -141,4 +141,39 @@ try{
  assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
  console.log('PASS: disposable D1 tax proposal preserves historical rows, atomically reserves mode for $19/$49, and records exact $20.14 gross, replay rejected; no Stripe traffic or remote migration.');
 
+ // Rehearse only in the disposable database: the separate tax refund
+ // completion proposal must not alter populated rows on installation.
+ const beforeCompletion=await snapshot();
+ const observations=await rows('SELECT * FROM sandbox_tax_refund_observations');
+ await close();
+ copyFileSync(fileURLToPath(new URL('../server-preparation/stripe-tax-sandbox-completion-proposal.sql',import.meta.url)),join(dir,'database','036_fixture_tax_completion_proposal.sql'));
+ migrate();await connect();
+ assert.deepEqual(await snapshot(),beforeCompletion);
+ assert.deepEqual(await rows('SELECT * FROM sandbox_tax_refund_observations'),observations);
+ assert.deepEqual(await rows('SELECT * FROM sandbox_tax_refund_completion_evidence'),[]);
+ const completionSQL="INSERT INTO sandbox_tax_refund_completion_evidence VALUES('pi_tax_fixture','tax-review','in_tax_fixture','re_tax_fixture','receipt_fixture','refund','sandbox','USD','US','KY',-1900,?, ?, ?,'reviewer',?) RETURNING payment_id,review_id";
+ await assert.rejects(write(completionSQL,-115,-2015,now+3,now+5));
+ assert.deepEqual(await snapshot(),beforeCompletion);
+ assert.deepEqual(await rows('SELECT * FROM sandbox_tax_refund_completion_evidence'),[]);
+ // An unrelated downstream duplicate audit is a deliberate fault; neither
+ // the completion record nor any policy/ledger mutation may survive.
+ await write("INSERT INTO admin_audit(id,actor_id,action,target_type,target_id,reason_code) VALUES('sandbox-tax-report-review:tax-review','reviewer','fixture','fixture','fixture','fixture')");
+ const faultSnapshot=await snapshot();
+ await assert.rejects(write(completionSQL,-114,-2014,now+3,now+5));
+ assert.deepEqual(await snapshot(),faultSnapshot);
+ assert.deepEqual(await rows('SELECT * FROM sandbox_tax_refund_completion_evidence'),[]);
+ await write("DELETE FROM admin_audit WHERE id='sandbox-tax-report-review:tax-review'");
+ const result=await write(completionSQL,-114,-2014,now+3,now+5);
+ assert.deepEqual(result.results,[{payment_id:'pi_tax_fixture',review_id:'tax-review'}]);
+ assert.deepEqual(await rows("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_tax_fixture'"),[{refunded_minor:2014}]);
+ assert.deepEqual(await rows("SELECT status FROM refund_reviews WHERE id='tax-review'"),[{status:'completed'}]);
+ assert.deepEqual(await rows("SELECT plan_key,status,provider_subscription_id,period_end FROM billing_accounts WHERE workspace_id='tax-a'"),[{plan_key:'free',status:'free',provider_subscription_id:null,period_end:null}]);
+ assert.deepEqual(await rows("SELECT kind FROM account_restrictions WHERE review_id='tax-review'"),[{kind:'paid_cooldown'}]);
+ const completed=await snapshot();
+ await assert.rejects(write(completionSQL,-114,-2014,now+3,now+5));
+ await assert.rejects(write("DELETE FROM sandbox_tax_refund_completion_evidence"));
+ assert.deepEqual(await snapshot(),completed);
+ assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
+ console.log('PASS: disposable D1 tax refund completion proposal requires reviewed reversal evidence; downstream failure fully rolls back, full gross completion and policy are atomic; no provider or remote operation.');
+
 }finally{await close();rmSync(dir,{recursive:true,force:true});}
