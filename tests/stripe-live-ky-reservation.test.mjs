@@ -354,3 +354,30 @@ test('membership choices are read-only and gated by current KY review, schema an
  assert.deepEqual(await availableLiveCheckoutPlans(cfg,{account:'owner',workspace:'w',now}),[]);
  assert.equal(uncertain.posts.length,1);
 });
+
+test('read-only hold monitor flags paid Checkout without hold, missed settlement, ambiguous provider and cursor boundary',async t=>{
+ const {inspectKyRenewalHolds}=await import('../server-preparation/stripe-live-ky-hold-monitor.js');
+ const f=fixture(t);await f.provision();await f.reserve();
+ f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_fixture' WHERE id='attempt'").run();
+ Object.assign(f.env,{LIVE_KY_HOLD_MONITOR_REHEARSAL_ENABLED:'true',LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',STRIPE_LIVE_WEBHOOK_SECRET:'whsec_fictional'});
+ const metadata={checkout_id:'attempt',workspace_id:'w',purpose:'subscription',tax_mode:mode};
+ const session={object:'checkout.session',id:'cs_live_fixture',livemode:true,mode:'subscription',status:'open',payment_status:'unpaid',client_reference_id:'attempt',
+  customer:'cus_fixture',subscription:null,invoice:null,metadata,automatic_tax:{enabled:true}};
+ f.objects['/v1/checkout/sessions/cs_live_fixture']=session;
+ const req={env:f.env,request:f.request(),fetcher:f.args.fetcher};
+ assert.deepEqual(await inspectKyRenewalHolds(req),{monitorComplete:true,hasMore:false,nextCursor:null,checked:1,issues:[],paymentAllowed:false});
+ session.status='complete';session.payment_status='paid';session.subscription='sub_fixture';session.invoice='in_fixture';
+ const sub={object:'subscription',id:'sub_fixture',livemode:true,customer:'cus_fixture',status:'active',collection_method:'charge_automatically',pause_collection:null,metadata};
+ f.objects['/v1/subscriptions/sub_fixture']=sub;
+ assert.deepEqual((await inspectKyRenewalHolds(req)).issues,[{attemptId:'attempt',reason:'renewal_hold_missing'}]);
+ sub.pause_collection={behavior:'keep_as_draft',resumes_at:null};
+ assert.deepEqual((await inspectKyRenewalHolds(req)).issues,[{attemptId:'attempt',reason:'paid_checkout_reconciliation_required'}]);
+ sub.customer='cus_wrong';
+ assert.deepEqual((await inspectKyRenewalHolds(req)).issues,[{attemptId:'attempt',reason:'subscription_identity_review'}]);
+ sub.customer='cus_fixture';
+ f.sql.exec("UPDATE checkout_attempts SET state='uncertain' WHERE id='attempt'");
+ assert.deepEqual((await inspectKyRenewalHolds(req)).issues,[{attemptId:'attempt',reason:'checkout_recovery_required'}]);
+ assert.equal((await inspectKyRenewalHolds({...req,cursor:'attempt'})).checked,0);
+ f.env.LIVE_KY_HOLD_MONITOR_REHEARSAL_ENABLED='false';assert.equal((await inspectKyRenewalHolds(req)).monitorComplete,false);
+ assert.equal(f.posts.length,1);assert.equal(f.count('payment_ledger'),0);
+});
