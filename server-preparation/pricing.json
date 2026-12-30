@@ -12,11 +12,11 @@
       "legacyOnly": true
     },
     "business": {
-      "priceMinor": 2900,
+      "priceMinor": 1900,
       "maxUsers": 5
     },
     "business_plus": {
-      "priceMinor": 5900,
+      "priceMinor": 4900,
       "maxUsers": 20
     },
     "enterprise": {
