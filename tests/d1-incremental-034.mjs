@@ -1,6 +1,8 @@
 // Real disposable D1 upgrade from an already populated 032 database to 034.
 // No cloud bindings, credentials, network provider traffic or remote migration.
 import assert from 'node:assert/strict';
+import {createHmac} from 'node:crypto';
+import {reconcileLiveTaxPaidEvent} from '../server-preparation/stripe-live-tax-payment-reconciliation.js';
 import {completeTaxSandboxRefund} from '../server-preparation/stripe-tax-sandbox-completion.js';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {taxSandboxSchema} from '../server-preparation/stripe-tax-sandbox-routing.js';
@@ -201,5 +203,57 @@ try{
  assert.deepEqual(await snapshot(),completed);
  assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
  console.log('PASS: disposable D1 tax refund completion proposal requires reviewed reversal evidence; downstream failure fully rolls back, full gross completion and policy are atomic; authenticated adapter and replay verified; no provider or remote operation.');
+
+ // Production-shaped verification in the SAME disposable D1 test only.
+ // Remove the fixture marker, add an unrelated fictitious account/workspace;
+ // no production binding, Stripe credential, or real monetary action.
+ await write('DELETE FROM payment_sandbox_environment');
+ await write("INSERT INTO accounts(id,email) VALUES('live-tax-fixture','live-tax-fixture@example.test')");
+ await write("INSERT INTO workspaces(id,name) VALUES('live-tax-w','Fictional live-shaped tax')");
+ await write("INSERT INTO memberships VALUES('live-tax-w','live-tax-fixture','owner')");
+ await write("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES('live-tax-attempt','live-tax-w','live-tax-fixture','business_plus','price_fixture_b',4900,?,?)",now,now);
+ await write("INSERT INTO checkout_tax_modes VALUES('live-tax-attempt','live',?)",taxMode);
+ await write("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_tax_fixture' WHERE id='live-tax-attempt'");
+ const liveOrigin='https://businesscheckai.com',liveKey='rk_'+'live_'+'x'.repeat(24),signing='whsec_fictional',month=2592000;
+ const liveEnv={DB:platform.env.DB,LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_MODE:taxMode,
+  LIVE_TAX_COLLECTION_POLICY:JSON.stringify({country:'US',regions:['KY'],zeroTaxRules:[]}),STRIPE_LIVE_RESTRICTED_KEY:liveKey,STRIPE_LIVE_ACCOUNT_ID:'acct_fixture',
+  STRIPE_LIVE_WEBHOOK_SECRET:signing,LIVE_SUBSCRIPTION_POLICY:JSON.stringify(policy),LIVE_CHECKOUT_ENABLED:'false',PUBLIC_REGISTRATION_ENABLED:'false'};
+ const liveObjects={account:{object:'account',id:'acct_fixture'}};
+ const metadata={checkout_id:'live-tax-attempt',workspace_id:'live-tax-w',purpose:'subscription',tax_mode:taxMode},loc={country:'US',state:'KY',postal_code:'40601'};
+ const automaticTax={enabled:true,status:'complete',liability:{type:'self'}},price={id:'price_fixture_b',livemode:true,unit_amount:4900,currency:'usd',tax_behavior:'exclusive',recurring:{interval:'month',interval_count:1,usage_type:'licensed'}};
+ const list=x=>({object:'list',has_more:false,data:[x]});
+ function livePayment(renewal=false){
+  const start=now+(renewal?month:0),invoiceId=renewal?'in_live_renewal':'in_live_initial',pi=renewal?'pi_live_renewal':'pi_live_initial',charge=renewal?'ch_live_renewal':'ch_live_initial';
+  const tax={type:'tax_rate_details',amount:294,taxable_amount:4900,tax_behavior:'exclusive',taxability_reason:'standard_rated',tax_rate_details:{tax_rate:'txr_fictional'}};
+  liveObjects['invoices/'+invoiceId]={object:'invoice',livemode:true,id:invoiceId,customer:'cus_live_fixture',parent:{type:'subscription_details',subscription_details:{subscription:'sub_live_fixture'}},
+   billing_reason:renewal?'subscription_cycle':'subscription_create',status:'paid',automatic_tax:automaticTax,currency:'usd',subtotal:4900,subtotal_excluding_tax:4900,total_excluding_tax:4900,total:5194,amount_due:5194,amount_paid:5194,amount_remaining:0,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0,
+   customer_address:loc,customer_shipping:null,shipping_cost:null,amount_shipping:0,starting_balance:0,ending_balance:0,customer_tax_exempt:'none',default_tax_rates:[],total_discount_amounts:[],total_pretax_credit_amounts:[],total_taxes:[tax],
+   lines:list({quantity:1,amount:4900,pricing:{price_details:{price:'price_fixture_b'}},parent:{type:'subscription_item_details',subscription_item_details:{proration:false,subscription_item:'si_live_fixture'}},period:{start,end:start+month},taxes:[tax],discount_amounts:[],pretax_credit_amounts:[]})};
+  liveObjects['subscriptions/sub_live_fixture']={object:'subscription',livemode:true,id:'sub_live_fixture',status:'active',customer:'cus_live_fixture',latest_invoice:invoiceId,metadata,automatic_tax:{enabled:true,liability:{type:'self'}},default_tax_rates:[],items:list({id:'si_live_fixture',quantity:1,price,current_period_start:start,current_period_end:start+month})};
+  liveObjects['invoice_payments?invoice='+invoiceId+'&limit=2&status=paid']=list({object:'invoice_payment',livemode:true,invoice:invoiceId,status:'paid',currency:'usd',amount_paid:5194,payment:{type:'payment_intent',payment_intent:pi},status_transitions:{paid_at:start}});
+  liveObjects['payment_intents/'+pi]={object:'payment_intent',livemode:true,id:pi,status:'succeeded',customer:'cus_live_fixture',currency:'usd',amount_received:5194,latest_charge:charge};
+  liveObjects['charges/'+charge]={object:'charge',livemode:true,id:charge,payment_intent:pi,customer:'cus_live_fixture',currency:'usd',amount:5194,amount_captured:5194,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false};
+  if(!renewal)liveObjects['checkout/sessions/cs_live_tax_fixture']={object:'checkout.session',livemode:true,id:'cs_live_tax_fixture',status:'complete',mode:'subscription',payment_status:'paid',automatic_tax:automaticTax,client_reference_id:'live-tax-attempt',metadata,amount_subtotal:4900,amount_total:5194,currency:'usd',invoice:invoiceId,subscription:'sub_live_fixture',customer:'cus_live_fixture',total_details:{amount_tax:294,amount_discount:0,amount_shipping:0},customer_details:{address:loc,tax_exempt:'none'},shipping_cost:null,shipping_details:null};
+  return invoiceId;
+ }
+ let liveReads=0;
+ const liveFetcher=async(url,opts)=>{assert.equal(opts.method,'GET');assert.equal(opts.headers.Authorization,'Bearer '+liveKey);const key=url.replace('https://api.stripe.com/v1/','');assert.ok(Object.hasOwn(liveObjects,key),key);liveReads++;return Response.json(liveObjects[key]);};
+ function liveEvent(type,id,objectId,at){
+  const payload=JSON.stringify({object:'event',livemode:true,id,type,created:at,data:{object:{id:objectId}}});
+  const signature='t='+at+',v1='+createHmac('sha256',signing).update(at+'.'+payload).digest('hex');
+  return reconcileLiveTaxPaidEvent({env:liveEnv,request:new Request(liveOrigin+'/api/stripe-webhook-live',{method:'POST'}),rawBody:new TextEncoder().encode(payload),signature,now:at,fetcher:liveFetcher});
+ }
+ livePayment();
+ assert.deepEqual(await liveEvent('checkout.session.completed','evt_live_tax_initial','cs_live_tax_fixture',now),{applied:true});
+ const initialReads=liveReads;
+ assert.equal((await liveEvent('checkout.session.completed','evt_live_tax_initial','cs_live_tax_fixture',now)).reason,'already_applied');
+ assert.equal(liveReads,initialReads);
+ const nextInvoice=livePayment(true);
+ assert.deepEqual(await liveEvent('invoice.paid','evt_live_tax_renewal',nextInvoice,now+month),{applied:true});
+ assert.equal((await liveEvent('invoice.paid','evt_live_tax_renewal_duplicate',nextInvoice,now+month)).reason,'already_applied');
+ assert.deepEqual(await rows("SELECT gross_minor FROM payment_ledger WHERE workspace_id='live-tax-w' ORDER BY provider_payment_id"),[{gross_minor:5194},{gross_minor:5194}]);
+ assert.deepEqual(await rows("SELECT plan_key,period_end FROM billing_accounts WHERE workspace_id='live-tax-w'"),[{plan_key:'business_plus',period_end:now+2*month}]);
+ assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
+ console.log('PASS: real disposable D1 live-shaped signed tax initial and renewal, exact gross, replay protection and paid-through verified using fictional provider reads only.');
 
 }finally{await close();rmSync(dir,{recursive:true,force:true});}

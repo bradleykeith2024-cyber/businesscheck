@@ -298,3 +298,108 @@ test('signed failed tax renewal retains paid-through date and later verified pay
  assert.equal((await f.webhook({...event,type:'invoice.paid',id:'evt_paid_after_failure'})).status,200);
  assert.equal(f.count('payment_ledger'),2);
 });
+
+// Fictional provider objects carrying *live-mode shape*, never a real live
+// credential or provider request. The database has no staging marker and is
+// disposable; no actual production database is accessed.
+import {reconcileLiveTaxPaidEvent} from '../server-preparation/stripe-live-tax-payment-reconciliation.js';
+function liveFixture(t,{plan='business',marker=false,proposal=true,taxMarked=true}={}){
+ const f=fixture(t,{plan,marker,proposal});
+ const secret='rk_'+'live_'+'x'.repeat(24),liveOrigin='https://businesscheckai.com',sessionId='cs_live_fixture';
+ const env={DB:f.db,LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_MODE:taxMode,LIVE_TAX_COLLECTION_POLICY:JSON.stringify({country:'US',regions:['KY'],zeroTaxRules:[]}),STRIPE_LIVE_RESTRICTED_KEY:secret,STRIPE_LIVE_ACCOUNT_ID:expectedAccountId,STRIPE_LIVE_WEBHOOK_SECRET:signing,LIVE_SUBSCRIPTION_POLICY:JSON.stringify(policy),LIVE_CHECKOUT_ENABLED:'false',PUBLIC_REGISTRATION_ENABLED:'false'};
+ f.sql.prepare('INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)').run('attempt','w','owner',plan,policy.prices[plan].providerPriceId,f.base,now,now);
+ if(proposal&&taxMarked)f.sql.prepare('INSERT INTO checkout_tax_modes VALUES(?,?,?)').run('attempt',marker?'sandbox':'live',taxMode);
+ f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id=? WHERE id='attempt'").run(marker?'cs_test_fixture':sessionId);
+ const calls=[];
+ function convert(o){
+  if(!o||typeof o!=='object')return;
+  if(Object.hasOwn(o,'livemode'))o.livemode=true;
+  for(const v of Object.values(o))convert(v);
+ }
+ function settle(options){
+  const r=f.settle(options);
+  for(const obj of Object.values(f.objects))convert(obj);
+  const s=f.objects['/v1/checkout/sessions/cs_test_fixture'];s.id=sessionId;
+  f.objects['/v1/checkout/sessions/'+sessionId]=s;
+  return r;
+ }
+ const fetcher=async(url,opts)=>{
+  const u=new URL(url);calls.push({path:u.pathname,method:opts.method});
+  assert.equal(u.origin,'https://api.stripe.com');assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');assert.equal(opts.headers.Authorization,'Bearer '+secret);
+  assert.ok(f.objects[u.pathname],u.pathname);return Response.json(f.objects[u.pathname]);
+ };
+ function event({type='checkout.session.completed',id='evt_live_initial',objectId=sessionId,at=now,signature,providerLive=true,override={},request=new Request(liveOrigin+'/api/stripe-webhook-live',{method:'POST'}),selectedFetcher=fetcher}={}){
+  const body=JSON.stringify({object:'event',livemode:providerLive,id,type,created:at,data:{object:{id:objectId}}});
+  const sig=signature??'t='+at+',v1='+createHmac('sha256',signing).update(at+'.'+body).digest('hex');
+  return reconcileLiveTaxPaidEvent({env:{...env,...override},request,rawBody:new TextEncoder().encode(body),signature:sig,now:at,fetcher:selectedFetcher});
+ }
+ return {...f,env,settle,event,calls,fetcher,sessionId};
+}
+test('draft live-shaped signed tax initial and renewal apply exact gross once, including when new checkout/registration are disabled',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=liveFixture(t,{plan});f.settle();
+  assert.deepEqual(await f.event(),{applied:true});
+  assert.equal(f.sql.prepare('SELECT plan_key FROM billing_accounts').get().plan_key,plan);
+  assert.equal(f.sql.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_fixture'").get().gross_minor,f.gross);
+  assert.equal(f.sql.prepare('SELECT amount_minor FROM checkout_attempts').get().amount_minor,f.base);
+  const reads=f.calls.length;assert.equal((await f.event()).reason,'already_applied');assert.equal(f.calls.length,reads);
+  assert.equal((await f.event({id:'evt_second_delivery'})).reason,'already_applied');assert.equal(f.count('payment_ledger'),1);
+  assert.equal((await f.event({id:'evt_live_initial',objectId:'cs_live_other'})).reason,'reconciliation_required');
+  const renewal=f.settle({renewal:true}),event={type:'invoice.paid',id:'evt_live_renewal',objectId:renewal.invoiceId,at:now+month};
+  assert.deepEqual(await f.event(event),{applied:true});assert.equal(f.count('payment_ledger'),2);
+  assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+month*2);
+  assert.equal(f.sql.prepare('SELECT amount_minor FROM subscription_renewals').get().amount_minor,f.base);
+  assert.equal(f.sql.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_renewal'").get().gross_minor,f.gross);
+  assert.equal((await f.event({...event,id:'evt_live_renewal_retry'})).reason,'already_applied');
+  assert.equal((await f.event({at:now+month})).reason,'already_applied');assert.equal(f.count('payment_ledger'),2);
+  assert.deepEqual(f.sql.prepare('PRAGMA foreign_key_check').all(),[]);
+ }
+});
+test('draft live tax adapter rejects signature, sandbox mode, wrong host, missing flags, incomplete schema and unreviewed tax policy before provider access',async t=>{
+ for(const mode of ['bad_signature','test_event','host','flag','webhook','credentials','collection','marker','schema']){
+  const f=liveFixture(t,{marker:mode==='marker',proposal:mode!=='schema'});f.settle();
+  const patch={};if(mode==='bad_signature')patch.signature='invalid';
+  if(mode==='test_event')patch.providerLive=false;
+  if(mode==='host')patch.request=new Request('https://businesscheck-staging.pages.dev/api/stripe-webhook-live',{method:'POST'});
+  if(mode==='flag')patch.override={LIVE_TAX_RECONCILIATION_ENABLED:'false'};
+  if(mode==='webhook')patch.override={LIVE_WEBHOOK_RECONCILIATION_ENABLED:'false'};
+  if(mode==='credentials')patch.override={STRIPE_LIVE_RESTRICTED_KEY:'rk_'+'test_'+'x'.repeat(24)};
+  if(mode==='collection')patch.override={LIVE_TAX_COLLECTION_POLICY:JSON.stringify({country:'US',regions:['KY','IN'],zeroTaxRules:[]})};
+  assert.equal((await f.event(patch)).applied,false,mode);assert.equal(f.calls.length,0,mode);assert.equal(f.count('payment_ledger'),0);
+ }
+});
+test('draft live tax initial fails closed for missing durable mode, wrong provider, mismatched workspace, tax address, partial capture or unpaid invoice',async t=>{
+ for(const mode of ['unmarked','wrong_account','test_account','wrong_workspace','tax_region','zero','partial','unpaid','wrong_price']){
+  const f=liveFixture(t,{taxMarked:mode!=='unmarked'});f.settle({region:mode==='tax_region'?'IN':'KY',taxAmount:mode==='zero'?0:f.tax});
+  if(mode==='wrong_account')f.objects['/v1/account'].id='acct_other';
+  if(mode==='test_account')f.objects['/v1/account'].livemode=false;
+  if(mode==='wrong_workspace')f.objects['/v1/subscriptions/sub_fixture'].metadata={...f.objects['/v1/subscriptions/sub_fixture'].metadata,workspace_id:'other-w'};
+  if(mode==='partial')f.objects['/v1/charges/ch_fixture'].amount_captured=f.base;
+  if(mode==='unpaid')f.objects['/v1/invoices/in_fixture'].status='open';
+  if(mode==='wrong_price')f.objects['/v1/subscriptions/sub_fixture'].items.data[0].price.id='price_wrong';
+  assert.equal((await f.event()).applied,false,mode);assert.equal(f.count('payment_ledger'),0,mode);
+  assert.equal(f.count('initial_subscription_activations'),0);
+ }
+});
+test('draft live tax renewal does not advance paid-through when invoice location changes or payment is partial; then recovers once',async t=>{
+ const f=liveFixture(t);f.settle();assert.equal((await f.event()).applied,true);
+ for(const mode of ['address','partial','unpaid','zero']){
+  const renewal=f.settle({renewal:true,region:mode==='address'?'IN':'KY',taxAmount:mode==='zero'?0:f.tax});
+  if(mode==='partial')f.objects['/v1/payment_intents/pi_renewal'].amount_received=f.base;
+  if(mode==='unpaid')f.objects['/v1/invoices/in_renewal'].status='open';
+  assert.equal((await f.event({type:'invoice.paid',id:'evt_'+mode,objectId:renewal.invoiceId,at:now+month})).applied,false);
+  assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+month);assert.equal(f.count('payment_ledger'),1);
+ }
+ const r=f.settle({renewal:true});
+ assert.equal((await f.event({type:'invoice.paid',id:'evt_good',objectId:r.invoiceId,at:now+month})).applied,true);
+ assert.equal(f.count('payment_ledger'),2);
+});
+test('draft live tax lost write acknowledgement reads exact ledger once; replay never repeats the insert',async t=>{
+ const f=liveFixture(t);f.settle();
+ const orig=f.db.prepare;let writes=0;
+ f.env.DB={prepare(query){const s=orig(query);if(!query.includes('INSERT INTO subscription_tax_payments'))return s;
+  return {bind(...args){const b=s.bind(...args);return {async run(){writes++;await b.run();throw Error('simulated lost response');}}}};
+ }};
+ assert.equal((await f.event()).reason,'already_applied');assert.equal(writes,1);
+ assert.equal((await f.event()).reason,'already_applied');assert.equal(writes,1);assert.equal(f.count('payment_ledger'),1);
+});
