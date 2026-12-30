@@ -5,16 +5,18 @@ import {livePortalConfigured} from './stripe-live-portal.js';
 import {liveOwnedCustomer,validBillingId} from './live-billing-access.js';
 import {authorizeCheckout} from './checkout-gate.js';
 import {liveRefundAdmin} from './live-refund-execution.js';
+import {inspectKyTaxAdmissionReview} from './ky-tax-admission-review.js';
+import {taxSandboxSchema} from './stripe-tax-sandbox-routing.js';
 import {configuredTeamSeatLimits} from './seat-limits.js';
 
 // New charges require the wider release to be ready, not merely a valid price.
 // Refund execution and actual reserve verification are separate owner-approved
 // operational gates, intentionally not implied by code deployment.
-export async function liveCheckoutContext(env,request,{taxMode='reviewed_no_collection'}={}){
+export async function liveCheckoutContext(env,request,{taxMode='reviewed_no_collection',now=Math.floor(Date.now()/1000)}={}){
  if(!['reviewed_no_collection','stripe_automatic_exclusive'].includes(taxMode))return null;
  // KY-specific commercial release requires separately reviewed operational
  // paths, not just a successful catalog read or a provider sandbox payment.
- if(taxMode==='stripe_automatic_exclusive'&&(env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only'||
+ if(taxMode==='stripe_automatic_exclusive'&&(env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only'||env.LIVE_TAX_KY_PREPARATION_ENABLED!=='true'||!inspectKyTaxAdmissionReview(env.LIVE_KY_TAX_REVIEW,now).reviewComplete||
   env.LIVE_KY_CHECKOUT_ENABLED!=='true'||env.LIVE_KY_RENEWAL_HOLD_ENABLED!=='true'||
   env.LIVE_KY_INITIAL_HOLD_RECOVERY_READY!=='true'||env.LIVE_KY_RENEWAL_RELEASE_READY!=='true'||
   env.LIVE_KY_TAX_REFUND_READY!=='true'||env.LIVE_KY_RELEASE_MONITOR_READY!=='true'||
@@ -45,7 +47,15 @@ export async function liveCheckoutContext(env,request,{taxMode='reviewed_no_coll
   const result=await webhook.db.prepare(query).all();
   if(result?.success!==true||!Array.isArray(result.results)||result.results.length!==0)return null;
  }
- return {db:webhook.db,seats,policy:{enabled:true,currency:'USD',interval:'month',prices:Object.fromEntries(prices.map(p=>[p.plan,p]))}};
+ if(taxMode==='stripe_automatic_exclusive'){
+  if(await taxSandboxSchema(webhook.db)!=='installed')return null;
+  const marker=await webhook.db.prepare('SELECT id FROM payment_sandbox_environment LIMIT 1').all();
+  if(marker?.success!==true||!Array.isArray(marker.results)||marker.results.length!==0)return null;
+  const schema=await webhook.db.prepare(`SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('live_ky_customer_provisions','live_ky_checkout_admissions')) AS tables,
+  (SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('live_ky_customer_provision_guard','live_ky_customer_provision_transition','live_ky_customer_provision_no_delete','live_ky_checkout_admission_guard','live_ky_checkout_admission_immutable','live_ky_checkout_admission_no_delete','live_ky_tax_payment_requires_admission')) AS triggers`).first();
+  if(schema?.tables!==2||schema.triggers!==7)return null;
+ }
+ return {db:webhook.db,seats,taxMode,policy:{enabled:true,currency:'USD',interval:'month',prices:Object.fromEntries(prices.map(p=>[p.plan,p]))}};
 }
 
 export async function eligibleLiveCheckout(cfg,{account,workspace,plan,now}){
@@ -66,10 +76,14 @@ export async function eligibleLiveCheckout(cfg,{account,workspace,plan,now}){
 export async function availableLiveCheckoutPlans(cfg,{account,workspace,now}){
  const pending=await cfg.db.prepare("SELECT id FROM checkout_attempts WHERE workspace_id=? AND state IN ('creating','open','uncertain') LIMIT 1").bind(workspace).first();
  if(pending)return [];
+ if(cfg.taxMode==='stripe_automatic_exclusive'){
+  const provision=await cfg.db.prepare('SELECT state,account_id FROM live_ky_customer_provisions WHERE workspace_id=?').bind(workspace).first();
+  if(provision&&(provision.state!=='ready'||provision.account_id!==account))return [];
+ }
  const choices=[];
  for(const plan of ['business','business_plus']){
   const eligible=await eligibleLiveCheckout(cfg,{account,workspace,plan,now});
-  if(eligible)choices.push({plan,amountMinor:eligible.price.amountMinor,currency:'USD',interval:'month',seats:cfg.seats[plan]});
+  if(eligible&&(cfg.taxMode!=='stripe_automatic_exclusive'||eligible.providerCustomerId==null))choices.push({plan,amountMinor:eligible.price.amountMinor,currency:'USD',interval:'month',seats:cfg.seats[plan]});
  }
  return choices;
 }

@@ -297,3 +297,28 @@ test('real Checkout route refuses the KY release when any new operational gate i
   body:JSON.stringify({workspace:'w',plan:'business',confirmation:'START PAID SUBSCRIPTION',billingAddress:address})})});
  assert.equal(r.status,503);assert.equal(f.count('checkout_attempts'),0);assert.equal(f.count('live_ky_customer_provisions'),0);
 });
+
+test('membership choices are read-only and gated by current KY review, schema and provision ownership/status',async t=>{
+ const {liveCheckoutContext,availableLiveCheckoutPlans}=await import('../server-preparation/live-checkout-context.js');
+ for(const kind of ['ready','missing_schema','expired_review','missing_gate','pending_checkout']){
+  const f=fixture(t,{proposal:kind!=='missing_schema'});releaseFixture(f);
+  if(kind==='expired_review')f.env.LIVE_KY_TAX_REVIEW=rawPolicy.replace('"expiresAt":1800086400','"expiresAt":1799999999');
+  if(kind==='missing_gate')f.env.LIVE_KY_RENEWAL_RELEASE_READY='false';
+  if(kind==='pending_checkout'){
+   f.env.LIVE_CHECKOUT_ENABLED='false';
+   assert.equal((await f.provision()).candidateReady,true);
+   assert.equal((await f.reserve()).candidateReady,true);
+   f.env.LIVE_CHECKOUT_ENABLED='true';
+  }
+  const cfg=await liveCheckoutContext(f.env,f.request(),{taxMode:mode,now});
+  if(['missing_schema','expired_review','missing_gate'].includes(kind)){assert.equal(cfg,null,kind);assert.equal(f.posts.length,0);continue;}
+  assert.ok(cfg,kind);
+  const choices=await availableLiveCheckoutPlans(cfg,{account:'owner',workspace:'w',now});
+  assert.deepEqual(choices.map(p=>p.plan),kind==='ready'?['business','business_plus']:[],kind);
+  assert.equal(f.posts.length,kind==='ready'?0:1);
+ }
+ const uncertain=fixture(t);uncertain.ambiguous=true;assert.equal((await uncertain.provision()).candidateReady,false);releaseFixture(uncertain);
+ const cfg=await liveCheckoutContext(uncertain.env,uncertain.request(),{taxMode:mode,now});
+ assert.deepEqual(await availableLiveCheckoutPlans(cfg,{account:'owner',workspace:'w',now}),[]);
+ assert.equal(uncertain.posts.length,1);
+});

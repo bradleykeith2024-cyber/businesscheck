@@ -40,7 +40,7 @@ async function context({env,request,now,fetcher,release=false}){
   !/^rk_live_[A-Za-z0-9_]{16,}$/.test(env.STRIPE_LIVE_RESTRICTED_KEY??'')||!provider(env.STRIPE_LIVE_ACCOUNT_ID,'acct_')||
   !inspectKyTaxAdmissionReview(env.LIVE_KY_TAX_REVIEW,now).reviewComplete)return null;
  const db=env.DB;if(!db||typeof fetcher!=='function')return null;
- if(release&&!await liveCheckoutContext(env,request,{taxMode:mode}))return null;
+ if(release&&!await liveCheckoutContext(env,request,{taxMode:mode,now}))return null;
  const marker=await db.prepare('SELECT id FROM payment_sandbox_environment LIMIT 1').all();
  if(marker?.success!==true||!Array.isArray(marker.results)||marker.results.length!==0||await taxSandboxSchema(db)!=='installed')return null;
  const schema=await db.prepare(`SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('live_ky_customer_provisions','live_ky_checkout_admissions')) AS tables,
