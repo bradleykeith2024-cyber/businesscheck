@@ -2,6 +2,7 @@ import {PUBLIC_ORIGIN} from '../../server-preparation/public-registration.js';
 import {verifyStripeLiveEvent} from '../../server-preparation/stripe-webhook-signature.js';
 import {liveWebhookConfig,liveStripeReader,reconcileLivePaidEvent} from '../../server-preparation/stripe-live-payment-reconciliation.js';
 import {classifyLiveTaxEvent} from '../../server-preparation/stripe-live-tax-routing.js';
+import {reconcileLiveTaxCheckoutExpiry} from '../../server-preparation/stripe-live-tax-checkout-expiry.js';
 import {reconcileLiveTaxPaidEvent} from '../../server-preparation/stripe-live-tax-payment-reconciliation.js';
 import {reconcileLiveTaxLifecycle,verifyLiveTaxRefundEvent} from '../../server-preparation/stripe-live-tax-lifecycle-refund.js';
 import {reconcileLiveLifecycleEvent} from '../../server-preparation/stripe-live-lifecycle.js';
@@ -55,6 +56,7 @@ export async function onRequestPost({request,env}){
   const kind=await classifyLiveTaxEvent({db:cfg.db,event,getReader:()=>liveStripeReader(cfg),taxConfigured:env.LIVE_TAX_MODE==='stripe_automatic_exclusive'||env.LIVE_TAX_RECONCILIATION_ENABLED==='true'});
   if(kind==='blocked'||kind==='tax_pending')return reply({error:'Reconciliation required.'},503);
   if(kind==='tax_paid')result=await reconcileLiveTaxPaidEvent(args);
+  else if(kind==='tax_expiry')result=await reconcileLiveTaxCheckoutExpiry(args);
   else if(kind==='tax_lifecycle')result=await reconcileLiveTaxLifecycle(args);
   else if(kind==='tax_refund'){
    // Verify money returned, but leave delivery retryable until a durable

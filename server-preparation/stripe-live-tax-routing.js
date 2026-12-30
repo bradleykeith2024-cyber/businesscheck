@@ -15,10 +15,11 @@ const disposition=(row,mark,event)=>{
  if(row&&!isTax(row))return 'blocked';
  if(!row)return mark?'blocked':'legacy';
  if(paid.has(event.type))return 'tax_paid';
+ if(event.type==='checkout.session.expired')return 'tax_expiry';
  if(lifecycle.has(event.type))return 'tax_lifecycle';
  if(refund.has(event.type))return ['refund.created','refund.updated'].includes(event.type)?'tax_refund':'tax_pending';
  // Disputes/fraud warnings use the gross-aware risk observation only, never
- // a refund completion. Expiry/creation/other tax lifecycle remains pending.
+ // a refund completion. Async failure/creation/other tax lifecycle remains pending.
  if(event.type.startsWith('charge.dispute.')||event.type.startsWith('radar.early_fraud_warning.'))return 'tax_risk';
  return 'tax_pending';
 };
