@@ -10,6 +10,7 @@ import {isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {verifyLiveTaxRefundEvent} from '../server-preparation/stripe-live-tax-lifecycle-refund.js';
+import {inspectKyCommercialReleases} from '../server-preparation/stripe-live-ky-release-monitor.js';
 import {executeApprovedKyTaxRefund} from '../server-preparation/stripe-live-ky-refund-release.js';
 import {completeLiveTaxRefund,liveTaxRefundSchemaVerified} from '../server-preparation/stripe-live-tax-refund-completion.js';
 
@@ -93,7 +94,9 @@ try{
  assert.equal((await operator('refund')).advanced,true);assert.equal((await operator('refund')).advanced,false);
  assert.equal(writes,2);
  assert.deepEqual(await q('SELECT state FROM live_ky_refund_releases'),[{state:'submitted'}]);
+ assert.equal((await inspectKyCommercialReleases({db,kind:'refund',now:now+40})).items[0].reason,'awaiting_signed_refund');
  assert.equal((await event()).verified,true);
+ assert.equal((await inspectKyCommercialReleases({db,kind:'refund',now:now+45})).items[0].reason,'tax_report_review_required');
  assert.equal((await event()).verified,true);
  assert.deepEqual(await q('SELECT payment_id,gross_minor FROM live_tax_refund_observations'),[{payment_id:'pi_fixture',gross_minor:2014}]);
  await assert.rejects(q("UPDATE live_tax_refund_observations SET tax_minor=0"));
@@ -106,6 +109,7 @@ try{
  assert.deepEqual(await complete(),{status:200,completed:true,alreadyCompleted:false});
  assert.deepEqual(await complete(),{status:200,completed:true,alreadyCompleted:true});
  assert.equal((await event()).reason,'already_completed');
+ assert.equal((await inspectKyCommercialReleases({db,kind:'refund',now:now+60})).items[0].reason,'reconciled');
  assert.deepEqual(await q('SELECT refunded_minor FROM payment_ledger'),[{refunded_minor:2014}]);
  assert.deepEqual(await q('SELECT plan_key FROM billing_accounts'),[{plan_key:'free'}]);
  assert.deepEqual(await q('SELECT kind FROM account_restrictions'),[{kind:'paid_cooldown'}]);

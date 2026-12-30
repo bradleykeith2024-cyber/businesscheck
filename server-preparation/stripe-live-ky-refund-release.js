@@ -26,7 +26,7 @@ function operators(env,request){
    Array.isArray(ops)&&ops.length>=1&&ops.length<=10&&ops.every(local)&&new Set(ops).size===ops.length?ops:null;
  }catch{return null;}
 }
-async function schema(db){
+export async function liveKyRefundReleaseSchema(db){
  if(!await liveTaxRefundSchemaVerified(db))return false;
  const s=await db.prepare(`SELECT
  (SELECT COUNT(*) FROM sqlite_master WHERE type='view' AND name='live_ky_refund_release_eligible') AS v,
@@ -108,7 +108,7 @@ export async function executeApprovedKyTaxRefund({env,request,reviewId,phase,con
  try{
   const ops=operators(env,request);at=clock();const start=at;
   if(!ops||!time(at)||!local(reviewId)||!['cancel','refund'].includes(phase)||confirmation!==(phase==='cancel'?'CANCEL APPROVED SUBSCRIPTION':'REFUND EXACT GROSS'))return stop();
-  const cfg=await liveWebhookConfig(request,env);if(!cfg||!await schema(cfg.db))return stop();
+  const cfg=await liveWebhookConfig(request,env);if(!cfg||!await liveKyRefundReleaseSchema(cfg.db))return stop();
   actor=await authenticatedAccount(cfg.db,request,at);
   const token=await sessionHash(readSessionToken(request));
   if(!token||!ops.includes(actor))return stop();

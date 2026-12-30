@@ -44,8 +44,8 @@ unnumbered SQL proposals on existing remote databases.
 
 ## Draft-only renewal workflow
 
-The indefinite hold must remain in place. The authenticated operator adapter
-is not exposed through a route or scheduler. A held invoice is first verified
+The indefinite hold must remain in place. The authenticated operator adapter is only reachable in the draft through
+the independent default-closed operator endpoint; no scheduler exposes it. A held invoice is first verified
 against the exact original subscription, Kentucky billing evidence, period,
 catalog and approved ceiling. A single guarded database claim reserves
 finalization and audit. Finalization must retain auto-advance disabled.
@@ -55,8 +55,8 @@ refund/risk/ownership state. Any ambiguous provider outcome is marked for
 individual reconciliation; never repeat an ambiguous finalize/pay request.
 An eventual signed paid event, not the operator response, owns entitlement.
 
-Remaining: controlled provider rehearsal for both plans, authenticated
-operator interface, recovery/monitoring of incomplete and uncertain attempts,
+Remaining: controlled provider rehearsal for both plans, controlled operator interface/release rehearsal, supervised recovery and
+alert delivery for incomplete and uncertain attempts,
 and reviewed production configuration. Do not enable automatic renewal
 collection merely because an initial payment passed.
 
@@ -97,10 +97,32 @@ https://docs.stripe.com/api/subscriptions/cancel and
 https://docs.stripe.com/tax/invoicing/refunds.
 
 Remaining: real controlled sandbox provider rehearsal of the new adapter,
-report availability and correction paths, protected operator endpoint,
-independent recovery/monitoring, and final production readiness. The
+report availability and correction paths, protected operator endpoint deployment and controlled authentication rehearsal,
+independent supervised recovery/alerting, and final production readiness. The
 completion adapter itself does not issue a refund, tax reversal or provider
-write. The execution adapter remains unexposed and disabled.
+write. The draft execution adapter requires an independent disabled-by-default
+operator endpoint and per-action allowlist.
+
+## Protected operator API and monitoring
+
+The draft same-origin POST `/api/ky-commercial-operator` requires the independent
+master gate and allowlist, an authenticated account, per-action allowlist,
+strict small request shape, explicit confirmation, rate reservation, and
+all underlying execution/receipt controls. No credentials, refund receipt
+data, payment method or amount may be supplied by a client. The monitor is
+independently gated, bounded and read-only except for the route rate counter;
+it reports incomplete, uncertain, expired and mismatched renewal/refund
+attempts and externally initiated observations without granting payment
+permission. It never retries or mutates reconciliation state. The
+Kentucky new checkout context now requires the actual refund/renewal schema,
+operator and monitor gates and intersecting allowlists, not just readiness
+booleans. Do not turn those flags on merely to pass readiness checks.
+
+Remaining: verify the interface with controlled authenticated accounts and
+provider sandbox, implement an independent monitored alert delivery path and
+supervised recovery procedure, and verify the endpoint remains closed on
+all production aliases until separately activated. Monitor scans must cover
+every page and stale/uncertain records require individual handling.
 
 ## Stop conditions
 

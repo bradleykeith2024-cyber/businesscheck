@@ -326,11 +326,13 @@ test('renewal release rechecks eligibility at each provider-write boundary and r
 
 function releaseFixture(f){
  if(f.sql.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='live_ky_checkout_admissions'").get()){
-  f.sql.exec(readFileSync(new URL('../server-preparation/stripe-live-ky-renewal-release-proposal.sql',import.meta.url),'utf8'));
+  for(const file of ['stripe-live-ky-renewal-release-proposal.sql','stripe-live-tax-refund-completion-proposal.sql','stripe-live-ky-refund-release-proposal.sql'])f.sql.exec(readFileSync(new URL('../server-preparation/'+file,import.meta.url),'utf8'));
  }
  Object.assign(f.env,{
   LIVE_CHECKOUT_ENABLED:'true',LIVE_BILLING_PREFLIGHT_ENABLED:'true',LIVE_KY_CHECKOUT_ENABLED:'true',LIVE_KY_RENEWAL_HOLD_ENABLED:'true',
   LIVE_KY_INITIAL_HOLD_RECOVERY_READY:'true',LIVE_KY_RENEWAL_RELEASE_READY:'true',LIVE_KY_TAX_REFUND_READY:'true',LIVE_KY_RELEASE_MONITOR_READY:'true',
+  LIVE_KY_OPERATOR_API_ENABLED:'true',LIVE_KY_OPERATOR_API_ACCOUNTS:'["other"]',LIVE_KY_RENEWAL_REHEARSAL_ENABLED:'true',LIVE_KY_RENEWAL_EXECUTION_ENABLED:'true',LIVE_KY_RENEWAL_OPERATOR_ACCOUNTS:'["other"]',
+  LIVE_KY_REFUND_EXECUTION_ENABLED:'true',LIVE_KY_REFUND_RELEASE_READY:'true',LIVE_KY_REFUND_EXECUTION_OPERATORS:'["other"]',LIVE_TAX_REFUND_COMPLETION_ENABLED:'true',LIVE_TAX_REFUND_OBSERVATION_ENABLED:'true',LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true',LIVE_TAX_REFUND_OPERATOR_ACCOUNTS:'["other"]',LIVE_KY_RELEASE_MONITOR_ENABLED:'true',LIVE_KY_MONITOR_OPERATOR_ACCOUNTS:'["other"]',
   LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_TERMINAL_RECONCILIATION_ENABLED:'true',LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED:'true',
   LIVE_KY_ADDRESS_DIGEST_KEY:'01'.repeat(32),LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',STRIPE_LIVE_WEBHOOK_SECRET:'whsec_fictional',
   LIVE_REFUND_RESERVE_VERIFIED:'true',LIVE_REFUND_EXECUTION_READY:'true',LIVE_REFUND_EXECUTION_ENABLED:'true',LIVE_REFUND_ADMIN_ENABLED:'true',LIVE_REFUND_REQUESTS_ENABLED:'true',
@@ -425,7 +427,7 @@ test('gated KY Checkout creation uses durable verified saved Customer, no editab
  }
 });
 test('KY Checkout cannot open before release flags or with ambiguous provider response or changed saved address',async t=>{
- for(const flag of ['LIVE_KY_RENEWAL_RELEASE_READY','LIVE_KY_INITIAL_HOLD_RECOVERY_READY','LIVE_KY_TAX_REFUND_READY','LIVE_KY_RELEASE_MONITOR_READY','LIVE_KY_CHECKOUT_ENABLED','LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED']){
+ for(const flag of ['LIVE_KY_RENEWAL_RELEASE_READY','LIVE_KY_INITIAL_HOLD_RECOVERY_READY','LIVE_KY_TAX_REFUND_READY','LIVE_KY_RELEASE_MONITOR_READY','LIVE_KY_CHECKOUT_ENABLED','LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED','LIVE_KY_REFUND_EXECUTION_ENABLED','LIVE_KY_OPERATOR_API_ENABLED','LIVE_KY_RELEASE_MONITOR_ENABLED','LIVE_TAX_REFUND_COMPLETION_ENABLED']){
   const f=fixture(t),create=releaseFixture(f);f.env[flag]='false';
   assert.equal((await create()).created,false,flag);assert.equal(f.posts.length,0,flag);
  }
@@ -450,11 +452,13 @@ test('real Checkout route refuses the KY release when any new operational gate i
 
 test('membership choices are read-only and gated by current KY review, schema and provision ownership/status',async t=>{
  const {liveCheckoutContext,availableLiveCheckoutPlans}=await import('../server-preparation/live-checkout-context.js');
- for(const kind of ['ready','missing_schema','missing_renewal_schema','expired_review','missing_gate','pending_checkout']){
+ for(const kind of ['ready','missing_schema','missing_renewal_schema','missing_refund_schema','missing_operator','expired_review','missing_gate','pending_checkout']){
   const f=fixture(t,{proposal:kind!=='missing_schema'});releaseFixture(f);
   if(kind==='expired_review')f.env.LIVE_KY_TAX_REVIEW=rawPolicy.replace('"expiresAt":1800086400','"expiresAt":1799999999');
   if(kind==='missing_gate')f.env.LIVE_KY_RENEWAL_RELEASE_READY='false';
   if(kind==='missing_renewal_schema')f.sql.exec('DROP TABLE live_ky_renewal_releases');
+  if(kind==='missing_refund_schema')f.sql.exec('DROP TABLE live_ky_refund_releases');
+  if(kind==='missing_operator')f.env.LIVE_KY_REFUND_EXECUTION_OPERATORS='["unrelated"]';
   if(kind==='pending_checkout'){
    f.env.LIVE_CHECKOUT_ENABLED='false';
    assert.equal((await f.provision()).candidateReady,true);
@@ -462,12 +466,14 @@ test('membership choices are read-only and gated by current KY review, schema an
    f.env.LIVE_CHECKOUT_ENABLED='true';
   }
   const cfg=await liveCheckoutContext(f.env,f.request(),{taxMode:mode,now});
-  if(['missing_schema','missing_renewal_schema','expired_review','missing_gate'].includes(kind)){assert.equal(cfg,null,kind);assert.equal(f.posts.length,0);continue;}
+  if(['missing_schema','missing_renewal_schema','missing_refund_schema','missing_operator','expired_review','missing_gate'].includes(kind)){assert.equal(cfg,null,kind);assert.equal(f.posts.length,0);continue;}
   assert.ok(cfg,kind);
   const choices=await availableLiveCheckoutPlans(cfg,{account:'owner',workspace:'w',now});
   assert.deepEqual(choices.map(p=>p.plan),kind==='ready'?['business','business_plus']:[],kind);
   assert.equal(f.posts.length,kind==='ready'?0:1);
  }
+ const noTax=fixture(t);releaseFixture(noTax);noTax.env.LIVE_TAX_MODE='reviewed_no_collection';
+ assert.equal(await liveCheckoutContext(noTax.env,noTax.request(),{taxMode:'reviewed_no_collection',now}),null);
  const uncertain=fixture(t);uncertain.ambiguous=true;assert.equal((await uncertain.provision()).candidateReady,false);releaseFixture(uncertain);
  const cfg=await liveCheckoutContext(uncertain.env,uncertain.request(),{taxMode:mode,now});
  assert.deepEqual(await availableLiveCheckoutPlans(cfg,{account:'owner',workspace:'w',now}),[]);
@@ -499,4 +505,22 @@ test('read-only hold monitor flags paid Checkout without hold, missed settlement
  assert.equal((await inspectKyRenewalHolds({...req,cursor:'attempt'})).checked,0);
  f.env.LIVE_KY_HOLD_MONITOR_REHEARSAL_ENABLED='false';assert.equal((await inspectKyRenewalHolds(req)).monitorComplete,false);
  assert.equal(f.posts.length,1);assert.equal(f.count('payment_ledger'),0);
+});
+
+test('bounded release monitor reports stalled and submitted renewals without any provider or ledger write',async t=>{
+ const {inspectKyCommercialReleases}=await import('../server-preparation/stripe-live-ky-release-monitor.js');
+ const {f,posts,run,renewal}=await executionFixture(t);
+ const inspect=(time=renewal+1,cursor='')=>inspectKyCommercialReleases({db:f.env.DB,kind:'renewal',limit:1,cursor,now:time});
+ assert.equal((await inspect()).checked,0);
+ assert.equal((await run('finalize')).advanced,true);
+ assert.equal((await inspect()).items[0].reason,'operator_payment_review');
+ assert.equal((await inspect(renewal+604801)).items[0].reason,'release_expired_review');
+ assert.equal((await run('charge')).advanced,true);
+ assert.equal((await inspect()).items[0].reason,'awaiting_signed_payment');
+ assert.equal((await inspect(renewal+500)).items[0].reason,'signed_payment_missing');
+ assert.equal((await inspect(renewal+500,'in_renewal')).checked,0);
+ assert.deepEqual(posts,['finalize','pay']);
+ assert.equal(f.count('payment_ledger'),1);
+ const x=await executionFixture(t);x.f.failFinalize=true;await x.run('finalize');
+ assert.equal((await inspectKyCommercialReleases({db:x.f.env.DB,kind:'renewal',now:x.renewal+500})).items[0].reason,'uncertain_never_retry');
 });
