@@ -623,3 +623,101 @@ test('production-shaped refund completion needs signed observation, exact indepe
   assert.ok(f.calls.every(c=>c.method==='GET'));
  }
 });
+
+import {executeApprovedKyTaxRefund} from '../server-preparation/stripe-live-ky-refund-release.js';
+async function executableKyRefundFixture(t,plan='business'){
+ const f=liveFixture(t,{plan});f.settle();assert.equal((await f.event()).applied,true);
+ for(const file of ['stripe-live-ky-renewal-release-proposal.sql','stripe-live-tax-refund-completion-proposal.sql','stripe-live-ky-refund-release-proposal.sql'])f.sql.exec(readFileSync(new URL('../server-preparation/'+file,import.meta.url),'utf8'));
+ f.sql.prepare("INSERT INTO customer_refund_requests VALUES('review','w','owner','pi_fixture','satisfaction',?)").run(now+1);
+ f.sql.prepare("INSERT INTO satisfaction_refund_approvals VALUES('review','other',?,?)").run(now+1,now+10);
+ const tokens={owner:'a'.repeat(64),other:'b'.repeat(64)};
+ for(const account of Object.keys(tokens))f.sql.prepare('INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,?,?,?)').run(await sessionHash(tokens[account]),account,now-60,now+3600);
+ const env={...f.env,CUSTOMER_AUTH_ENABLED:'true',LIVE_KY_REFUND_EXECUTION_ENABLED:'true',LIVE_KY_REFUND_RELEASE_READY:'true',LIVE_KY_RELEASE_MONITOR_READY:'true',LIVE_TAX_REFUND_COMPLETION_ENABLED:'true',LIVE_TAX_REFUND_OBSERVATION_ENABLED:'true',LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true',LIVE_KY_REFUND_EXECUTION_OPERATORS:'["other"]',LIVE_TAX_REFUND_OPERATOR_ACCOUNTS:'["other"]'};
+ const sub=f.objects['/v1/subscriptions/sub_fixture'],inv=f.objects['/v1/invoices/in_fixture'],charge=f.objects['/v1/charges/ch_fixture'],writes=[];
+ let failure=null,otherInvoice=false,pendingItem=false,onGet=null;
+ const fetcher=async(url,opts)=>{
+  const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(opts.redirect,'manual');
+  if(opts.method==='GET'){
+   if(onGet)onGet(u);
+   if(u.pathname==='/v1/subscriptions') {assert.equal(u.search,'?customer=cus_fixture&status=all&limit=2');return Response.json(list(sub));}
+   if(u.pathname==='/v1/invoices') {assert.equal(u.search,'?customer=cus_fixture&limit=2');return Response.json(otherInvoice?{object:'list',has_more:true,data:[inv]}:list(inv));}
+   if(u.pathname==='/v1/invoiceitems') {assert.equal(u.search,'?customer=cus_fixture&pending=true&limit=1');return Response.json({object:'list',has_more:false,data:pendingItem?[{id:'ii_fixture'}]:[]});}
+   return f.fetcher(url,opts);
+  }
+  writes.push({method:opts.method,path:u.pathname});
+  if(opts.method==='DELETE'){
+   assert.equal(u.pathname,'/v1/subscriptions/sub_fixture');assert.equal(u.search,'?invoice_now=false&prorate=false');
+   assert.equal(f.sql.prepare('SELECT state FROM live_ky_refund_releases').get().state,'canceling');
+   assert.equal(f.count('satisfaction_refund_completions'),0);
+   Object.assign(sub,{status:'canceled',ended_at:now+25});
+   if(failure==='cancel_lost')throw Error('fictional lost cancellation response');
+   return Response.json(sub);
+  }
+  assert.equal(opts.method,'POST');assert.equal(u.pathname,'/v1/refunds');
+  assert.equal(opts.headers['Idempotency-Key'],'businesscheck/ky-tax-refund/review');
+  assert.deepEqual(Object.fromEntries(new URLSearchParams(opts.body)),{payment_intent:'pi_fixture',amount:String(f.gross),reason:'requested_by_customer'});
+  assert.equal(f.sql.prepare('SELECT state FROM live_ky_refund_releases').get().state,'refunding');assert.equal(f.count('account_restrictions'),0);
+  Object.assign(charge,{refunded:true,amount_refunded:f.gross});
+  const refund=f.objects['/v1/refunds/re_fixture']={object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now+35};
+  if(failure==='refund_lost')throw Error('fictional lost refund response');
+  return Response.json(refund);
+ };
+ const action=(phase,{actor='other',extra={},confirm=phase==='cancel'?'CANCEL APPROVED SUBSCRIPTION':'REFUND EXACT GROSS',requestOrigin='https://businesscheckai.com',selectedFetcher=fetcher,clock=()=>now+(phase==='cancel'?30:40)}={})=>
+  executeApprovedKyTaxRefund({env:{...env,...extra},request:new Request('https://businesscheckai.com/api/future',{method:'POST',headers:{Origin:requestOrigin,Cookie:'__Host-bc_session='+tokens[actor]}}),reviewId:'review',phase,confirmation:confirm,clock,fetcher:selectedFetcher});
+ return {...f,env,sub,inv,charge,writes,fetcher,action,tokens,fail:v=>failure=v,extraInvoice:v=>otherInvoice=v,pendingItem:v=>pendingItem=v,onGet:fn=>onGet=fn};
+}
+
+test('draft KY operator two-stage cancellation and exact taxed invoice refund for both plans; signed report alone completes policy',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=await executableKyRefundFixture(t,plan);
+  assert.equal((await f.action('refund')).advanced,false);
+  assert.equal((await f.action('cancel',{actor:'owner'})).advanced,false);
+  assert.equal((await f.action('cancel',{extra:{LIVE_KY_REFUND_EXECUTION_ENABLED:'false'}})).advanced,false);
+  assert.equal((await f.action('cancel',{requestOrigin:'https://example.test'})).advanced,false);
+  assert.equal((await f.action('cancel',{confirm:'yes'})).advanced,false);
+  f.extraInvoice(true);assert.equal((await f.action('cancel')).advanced,false);f.extraInvoice(false);
+  f.pendingItem(true);assert.equal((await f.action('cancel')).advanced,false);f.pendingItem(false);
+  assert.equal(f.writes.length,0);
+  assert.deepEqual(await f.action('cancel'),{advanced:true,completed:false,reason:'cancellation_verified'});
+  assert.equal((await f.action('cancel')).advanced,false);
+  assert.equal(f.sql.prepare('SELECT state FROM live_ky_refund_releases').get().state,'canceled');
+  assert.deepEqual(await f.action('refund'),{advanced:true,completed:false,reason:'refund_submitted_awaiting_signed_event_and_tax_report'});
+  assert.equal((await f.action('refund')).advanced,false);
+  assert.deepEqual(f.writes,[{method:'DELETE',path:'/v1/subscriptions/sub_fixture'},{method:'POST',path:'/v1/refunds'}]);
+  assert.equal(f.sql.prepare('SELECT refunded_minor FROM payment_ledger').get().refunded_minor,0);
+  assert.equal(f.count('account_restrictions'),0);
+  assert.equal(f.sql.prepare("SELECT status FROM refund_reviews WHERE id='review'").get().status,'approved');
+  const event=await f.event({handler:args=>verifyLiveTaxRefundEvent({...args,recordObservation:true}),type:'refund.updated',id:'evt_live_refund',objectId:'re_fixture',at:now+45,override:f.env});
+  assert.equal(event.verified,true);
+  const receipt={reviewId:'review',invoiceId:'in_fixture',refundId:'re_fixture',reportReference:'report_fixture',reportKind:'refund',environment:'live',currency:'USD',country:'US',region:'KY',reversedBaseMinor:-f.base,reversedTaxMinor:-f.tax,reversedGrossMinor:-f.gross,reviewedBy:'other',verifiedAt:now+50};
+  const complete=await completeLiveTaxRefund({request:new Request('https://businesscheckai.com/api/future',{method:'POST',headers:{Origin:'https://businesscheckai.com',Cookie:'__Host-bc_session='+f.tokens.other}}),env:{...f.env,LIVE_TAX_REFUND_REVIEWED_RECEIPTS:JSON.stringify({expectedAccountId,receipts:[receipt]})},reviewId:'review',clock:()=>now+60,fetcher:f.fetcher});
+  assert.equal(complete.completed,true);assert.equal(f.count('account_restrictions'),1);
+  assert.equal(f.sql.prepare('SELECT refunded_minor FROM payment_ledger').get().refunded_minor,f.gross);
+ }
+});
+test('draft KY refund provider outcome ambiguity never retries, stale eligibility and revoked session stop financial writes',async t=>{
+ for(const failure of ['cancel_lost','refund_lost']){
+  const f=await executableKyRefundFixture(t);
+  if(failure==='refund_lost')assert.equal((await f.action('cancel')).advanced,true);
+  f.fail(failure);
+  const phase=failure==='cancel_lost'?'cancel':'refund';
+  assert.equal((await f.action(phase)).advanced,false);
+  assert.equal(f.sql.prepare('SELECT state FROM live_ky_refund_releases').get().state,'uncertain');
+  const writes=f.writes.length;
+  assert.equal((await f.action(phase)).advanced,false);assert.equal(f.writes.length,writes);
+ }
+ const f=await executableKyRefundFixture(t);
+ assert.equal((await f.action('cancel')).advanced,true);
+ f.sql.exec("UPDATE account_sessions SET revoked_at=1800000030 WHERE account_id='other'");
+ assert.equal((await f.action('refund')).advanced,false);
+ assert.equal(f.writes.length,1);
+ const g=await executableKyRefundFixture(t);
+ g.onGet(()=>{if(g.count('live_ky_refund_releases')===1)g.sql.exec("UPDATE refund_reviews SET status='declined' WHERE id='review'");});
+ assert.equal((await g.action('cancel')).advanced,false);
+ assert.equal(g.writes.length,0);assert.equal(g.sql.prepare('SELECT state FROM live_ky_refund_releases').get().state,'uncertain');
+ const h=await executableKyRefundFixture(t);
+ const concurrent=await Promise.all([h.action('cancel'),h.action('cancel')]);
+ assert.equal(concurrent.filter(x=>x.advanced).length,1);assert.equal(h.writes.length,1);
+ const concurrentRefund=await Promise.all([h.action('refund'),h.action('refund')]);
+ assert.equal(concurrentRefund.filter(x=>x.advanced).length,1);assert.equal(h.writes.length,2);
+});

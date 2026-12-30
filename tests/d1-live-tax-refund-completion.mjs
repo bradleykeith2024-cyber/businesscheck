@@ -10,6 +10,7 @@ import {isAbsolute,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {verifyLiveTaxRefundEvent} from '../server-preparation/stripe-live-tax-lifecycle-refund.js';
+import {executeApprovedKyTaxRefund} from '../server-preparation/stripe-live-ky-refund-release.js';
 import {completeLiveTaxRefund,liveTaxRefundSchemaVerified} from '../server-preparation/stripe-live-tax-refund-completion.js';
 
 const install=process.env.D1_TOOL_ROOT;
@@ -24,7 +25,7 @@ let platform;
 try{
  const source=fileURLToPath(new URL('../database/',import.meta.url));mkdirSync(join(dir,'database'));
  for(const f of readdirSync(source).filter(x=>/^\d+_.*\.sql$/.test(x)))copyFileSync(join(source,f),join(dir,'database',f));
- for(const [name,file] of [['035_tax','stripe-tax-ledger-proposal.sql'],['036_ky','stripe-live-ky-admission-proposal.sql'],['037_review','stripe-live-tax-refund-completion-proposal.sql']])
+ for(const [name,file] of [['035_tax','stripe-tax-ledger-proposal.sql'],['036_ky','stripe-live-ky-admission-proposal.sql'],['037_review','stripe-live-tax-refund-completion-proposal.sql'],['038_renewal','stripe-live-ky-renewal-release-proposal.sql'],['039_release','stripe-live-ky-refund-release-proposal.sql']])
   copyFileSync(fileURLToPath(new URL('../server-preparation/'+file,import.meta.url)),join(dir,'database',name+'.sql'));
  writeFileSync(config,JSON.stringify({name:'bc-fictional-live-tax-review',compatibility_date:'2025-11-01',d1_databases:[{binding:'DB',database_name:'fictional-live-tax-review-only',database_id:'00000000-0000-4000-8000-000000000081',migrations_dir:'database'}]}));
  execFileSync(wrangler,['d1','migrations','apply','DB','--local','--config',config,'--persist-to',state],{cwd:dir,env:cliEnv,encoding:'utf8',stdio:['ignore','pipe','inherit'],timeout:180000});
@@ -48,20 +49,50 @@ try{
  await q("INSERT INTO satisfaction_refund_approvals VALUES('review','reviewer',?,?)",now+1,now+10);
  const token='b'.repeat(64);
  await q("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'reviewer',?,?)",await sessionHash(token),now,now+3600);
- const env={DB:db,CUSTOMER_AUTH_ENABLED:'true',LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true',LIVE_TAX_REFUND_OBSERVATION_ENABLED:'true',LIVE_TAX_REFUND_COMPLETION_ENABLED:'true',LIVE_TAX_MODE:'stripe_automatic_exclusive',LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',STRIPE_LIVE_ACCOUNT_ID:providerAccount,STRIPE_LIVE_RESTRICTED_KEY:secret,STRIPE_LIVE_WEBHOOK_SECRET:signing,LIVE_TAX_REFUND_OPERATOR_ACCOUNTS:'["reviewer"]',LIVE_TAX_REFUND_REVIEWED_RECEIPTS:JSON.stringify({expectedAccountId:providerAccount,receipts:[{reviewId:'review',invoiceId:'in_fixture',refundId:'re_fixture',reportReference:'report_fixture',reportKind:'refund',environment:'live',currency:'USD',country:'US',region:'KY',reversedBaseMinor:-1900,reversedTaxMinor:-114,reversedGrossMinor:-2014,reviewedBy:'reviewer',verifiedAt:now+40}]})};
+ const env={DB:db,CUSTOMER_AUTH_ENABLED:'true',LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true',LIVE_TAX_REFUND_OBSERVATION_ENABLED:'true',LIVE_TAX_REFUND_COMPLETION_ENABLED:'true',LIVE_TAX_MODE:'stripe_automatic_exclusive',LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',STRIPE_LIVE_ACCOUNT_ID:providerAccount,STRIPE_LIVE_RESTRICTED_KEY:secret,STRIPE_LIVE_WEBHOOK_SECRET:signing,LIVE_KY_REFUND_EXECUTION_ENABLED:'true',LIVE_KY_REFUND_RELEASE_READY:'true',LIVE_KY_RELEASE_MONITOR_READY:'true',LIVE_KY_REFUND_EXECUTION_OPERATORS:'["reviewer"]',LIVE_TAX_REFUND_OPERATOR_ACCOUNTS:'["reviewer"]',LIVE_TAX_REFUND_REVIEWED_RECEIPTS:JSON.stringify({expectedAccountId:providerAccount,receipts:[{reviewId:'review',invoiceId:'in_fixture',refundId:'re_fixture',reportReference:'report_fixture',reportKind:'refund',environment:'live',currency:'USD',country:'US',region:'KY',reversedBaseMinor:-1900,reversedTaxMinor:-114,reversedGrossMinor:-2014,reviewedBy:'reviewer',verifiedAt:now+50}]})};
  const objects={
   account:{object:'account',id:providerAccount},
-  'refunds/re_fixture':{object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:2014,status:'succeeded',created:now+25},
-  'invoices/in_fixture':{object:'invoice',id:'in_fixture',livemode:true,customer:'cus_fixture',parent:{subscription_details:{subscription:'sub_fixture'}},billing_reason:'subscription_create',status:'paid',currency:'usd',automatic_tax:{enabled:true},subtotal_excluding_tax:1900,total_excluding_tax:1900,total:2014,amount_paid:2014,post_payment_credit_notes_amount:0,pre_payment_credit_notes_amount:0},
+  'refunds/re_fixture':{object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:2014,status:'succeeded',created:now+35},
+  'invoices/in_fixture':{object:'invoice',id:'in_fixture',livemode:true,customer:'cus_fixture',parent:{subscription_details:{subscription:'sub_fixture'}},billing_reason:'subscription_create',status:'paid',currency:'usd',automatic_tax:{enabled:true},subtotal_excluding_tax:1900,total_excluding_tax:1900,total:2014,amount_paid:2014,amount_remaining:0,post_payment_credit_notes_amount:0,pre_payment_credit_notes_amount:0},
   'payment_intents/pi_fixture':{object:'payment_intent',id:'pi_fixture',livemode:true,customer:'cus_fixture',status:'succeeded',amount_received:2014,currency:'usd',latest_charge:'ch_fixture'},
-  'charges/ch_fixture':{object:'charge',id:'ch_fixture',livemode:true,payment_intent:'pi_fixture',customer:'cus_fixture',currency:'usd',amount:2014,amount_captured:2014,paid:true,captured:true,disputed:false,refunded:true,amount_refunded:2014,payment_method_details:{type:'card'}},
-  'subscriptions/sub_fixture':{object:'subscription',id:'sub_fixture',livemode:true,customer:'cus_fixture',status:'canceled',ended_at:now+20,automatic_tax:{enabled:true},metadata:{purpose:'subscription',tax_mode:'stripe_automatic_exclusive',checkout_id:'attempt',workspace_id:'w'}}
+  'charges/ch_fixture':{object:'charge',id:'ch_fixture',livemode:true,payment_intent:'pi_fixture',customer:'cus_fixture',currency:'usd',amount:2014,amount_captured:2014,paid:true,captured:true,disputed:false,refunded:false,amount_refunded:0,payment_method_details:{type:'card'}},
+  'subscriptions/sub_fixture':{object:'subscription',id:'sub_fixture',livemode:true,customer:'cus_fixture',status:'active',ended_at:null,collection_method:'charge_automatically',pause_collection:{behavior:'keep_as_draft',resumes_at:null},cancel_at_period_end:false,cancel_at:null,latest_invoice:'in_fixture',automatic_tax:{enabled:true},metadata:{purpose:'subscription',tax_mode:'stripe_automatic_exclusive',checkout_id:'attempt',workspace_id:'w'}}
  };
- const fetcher=async(url,opts)=>{assert.equal(opts.method,'GET');assert.equal(opts.headers.Authorization,'Bearer '+secret);const key=url.replace('https://api.stripe.com/v1/','');assert.ok(Object.hasOwn(objects,key),key);return Response.json(objects[key]);};
- const event=async()=>{const at=now+30,body=JSON.stringify({object:'event',livemode:true,id:'evt_refund',type:'refund.updated',created:at,data:{object:{id:'re_fixture'}}});
+ const sub=objects['subscriptions/sub_fixture'],inv=objects['invoices/in_fixture'],charge=objects['charges/ch_fixture'],refund=objects['refunds/re_fixture'];
+ const list=x=>({object:'list',has_more:false,data:x});
+ objects['checkout/sessions/cs_live_fixture']={object:'checkout.session',id:'cs_live_fixture',livemode:true,status:'complete',payment_status:'paid',mode:'subscription',customer:'cus_fixture',subscription:'sub_fixture',invoice:'in_fixture',amount_total:2014,amount_subtotal:1900,metadata:sub.metadata};
+ objects['invoice_payments?invoice=in_fixture&limit=2&status=paid']=list([{object:'invoice_payment',livemode:true,invoice:'in_fixture',status:'paid',currency:'usd',amount_paid:2014,payment:{type:'payment_intent',payment_intent:'pi_fixture'},status_transitions:{paid_at:now}}]);
+ objects['subscriptions?customer=cus_fixture&status=all&limit=2']=list([sub]);
+ objects['invoices?customer=cus_fixture&limit=2']=list([inv]);
+ objects['invoiceitems?customer=cus_fixture&pending=true&limit=1']=list([]);
+ let writes=0;
+ const fetcher=async(url,opts)=>{
+  assert.equal(opts.headers.Authorization,'Bearer '+secret);const key=url.replace('https://api.stripe.com/v1/','');
+  if(opts.method==='GET'){assert.ok(Object.hasOwn(objects,key),key);return Response.json(objects[key]);}
+  writes++;
+  if(opts.method==='DELETE'){
+   assert.equal(key,'subscriptions/sub_fixture?invoice_now=false&prorate=false');
+   assert.deepEqual(await q('SELECT state FROM live_ky_refund_releases'),[{state:'canceling'}]);
+   Object.assign(sub,{status:'canceled',ended_at:now+25});return Response.json(sub);
+  }
+  assert.equal(opts.method,'POST');assert.equal(key,'refunds');assert.deepEqual(Object.fromEntries(new URLSearchParams(opts.body)),{payment_intent:'pi_fixture',amount:'2014',reason:'requested_by_customer'});
+  assert.deepEqual(await q('SELECT state FROM live_ky_refund_releases'),[{state:'refunding'}]);
+  Object.assign(charge,{refunded:true,amount_refunded:2014});return Response.json(refund);
+ };
+ const operator=(phase)=>executeApprovedKyTaxRefund({env,request:new Request(origin+'/api/future',{method:'POST',headers:{Origin:origin,Cookie:'__Host-bc_session='+token}}),reviewId:'review',phase,confirmation:phase==='cancel'?'CANCEL APPROVED SUBSCRIPTION':'REFUND EXACT GROSS',clock:()=>now+(phase==='cancel'?30:40),fetcher});
+ const event=async()=>{const at=now+45,body=JSON.stringify({object:'event',livemode:true,id:'evt_refund',type:'refund.updated',created:at,data:{object:{id:'re_fixture'}}});
   return verifyLiveTaxRefundEvent({env,request:new Request(origin+'/api/stripe-webhook-live',{method:'POST'}),rawBody:new TextEncoder().encode(body),signature:'t='+at+',v1='+createHmac('sha256',signing).update(at+'.'+body).digest('hex'),now:at,fetcher,recordObservation:true});};
- const complete=()=>completeLiveTaxRefund({env,request:new Request(origin+'/api/future',{method:'POST',headers:{Origin:origin,Cookie:'__Host-bc_session='+token}}),reviewId:'review',clock:()=>now+50,fetcher});
+ const complete=()=>completeLiveTaxRefund({env,request:new Request(origin+'/api/future',{method:'POST',headers:{Origin:origin,Cookie:'__Host-bc_session='+token}}),reviewId:'review',clock:()=>now+60,fetcher});
  assert.equal((await complete()).completed,false);
+ assert.equal((await operator('refund')).advanced,false);
+ await q("CREATE TRIGGER fictional_reserve_failure BEFORE INSERT ON admin_audit WHEN NEW.action='reserve_ky_tax_refund' BEGIN SELECT RAISE(ABORT,'fictional failure'); END");
+ assert.equal((await operator('cancel')).advanced,false);
+ assert.equal(writes,0);assert.deepEqual(await q('SELECT state FROM live_ky_refund_releases'),[]);
+ await q('DROP TRIGGER fictional_reserve_failure');
+ assert.equal((await operator('cancel')).advanced,true);assert.equal((await operator('cancel')).advanced,false);
+ assert.equal((await operator('refund')).advanced,true);assert.equal((await operator('refund')).advanced,false);
+ assert.equal(writes,2);
+ assert.deepEqual(await q('SELECT state FROM live_ky_refund_releases'),[{state:'submitted'}]);
  assert.equal((await event()).verified,true);
  assert.equal((await event()).verified,true);
  assert.deepEqual(await q('SELECT payment_id,gross_minor FROM live_tax_refund_observations'),[{payment_id:'pi_fixture',gross_minor:2014}]);
@@ -79,5 +110,5 @@ try{
  assert.deepEqual(await q('SELECT plan_key FROM billing_accounts'),[{plan_key:'free'}]);
  assert.deepEqual(await q('SELECT kind FROM account_restrictions'),[{kind:'paid_cooldown'}]);
  assert.deepEqual(await q('PRAGMA foreign_key_check'),[]);
- console.log('PASS: separate disposable production-shaped D1 signed tax refund observation, independent reviewed receipt, atomic rollback/completion, replay and policy verified; no Stripe traffic or remote migration.');
+ console.log('PASS: separate disposable production-shaped D1 signed tax refund observation, privileged cancellation and exact gross refund, independent reviewed receipt, atomic rollback/completion, replay and policy verified with mocked provider responses; no Stripe traffic or remote migration.');
 }finally{if(platform)await platform.dispose();rmSync(dir,{recursive:true,force:true});}

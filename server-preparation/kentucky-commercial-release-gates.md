@@ -78,11 +78,29 @@ writes the exact receipt and existing refund policy in one transaction.
 A signed replay is acknowledged only with matching durable completion and
 current provider proof. No monetary-only webhook acknowledgement.
 
-Remaining: own and rehearse the actual controlled tax refund execution
-(cancellation and gross refund with tax treatment), review real report
-availability and correction paths, controlled operator endpoint, independent
-recovery/monitoring, and final production readiness. The completion adapter
-does not issue a refund, tax reversal or provider write.
+The separate privileged draft execution adapter uses two independently
+confirmed operator actions: cancel the exact subscription with no final
+invoice/proration, then refund the original paid invoice PaymentIntent
+for the exact gross amount. It requires authenticated account/allowlist,
+current approved first purchase, original account/customer/tenant linkage,
+no renewal release or risk, one exact invoice, one exact subscription and
+no pending invoice items, with an immutable claim/audit before each provider
+write and fresh proof after claiming. Missing/paginated/conflicting lists,
+any other invoice or subscription, and ambiguous responses remain manual
+review cases; no automatic retry. This deliberately narrow policy avoids
+cancellation's effects on other finalized invoices. Already canceled
+subscriptions qualify only after independently confirming the same exact
+cancellation after approval. The original signed event and separate
+tax-report receipt still control completion; no separate manual Tax API
+reversal is initiated. References:
+https://docs.stripe.com/api/subscriptions/cancel and
+https://docs.stripe.com/tax/invoicing/refunds.
+
+Remaining: real controlled sandbox provider rehearsal of the new adapter,
+report availability and correction paths, protected operator endpoint,
+independent recovery/monitoring, and final production readiness. The
+completion adapter itself does not issue a refund, tax reversal or provider
+write. The execution adapter remains unexposed and disabled.
 
 ## Stop conditions
 
