@@ -58,7 +58,7 @@ function addressFixture(){
  const rawPolicy=JSON.stringify(fixture());
  return {rawPolicy,now,customerObservedAt:now,liveAccountId:'acct_fixture',observedAccountId:'acct_fixture',verifiedProductTaxCode:'txcd_10103001',
   binding:{workspaceId:'w',accountId:'owner',attemptId:'attempt',customerId:'cus_fixture'},
-  customer:{id:'cus_fixture',object:'customer',livemode:true,shipping:null,tax_exempt:'none',address:{country:'US',state:'KY',postal_code:'40601',city:'Fictional',line1:'1 Example Street',line2:null},tax:{automatic_tax:'supported'}},
+  customer:{id:'cus_fixture',object:'customer',livemode:true,shipping:null,tax_exempt:'none',address:{country:'US',state:'KY',postal_code:'40601',city:'Fictional',line1:'1 Example Street',line2:null},tax:{automatic_tax:'supported',provider:'stripe',location:{country:'US',source:'billing_address',state:'KY'}}},
   privateDigestKey:new Uint8Array(32).fill(1)};
 }
 test('saved verified Stripe address candidate includes immutable checkout contract but no payment permission or raw address',async()=>{
@@ -91,7 +91,7 @@ test('saved customer address admission rejects incomplete nationwide review, for
  }
 });
 test('reviewed no-collection candidate only accepts valid provider location and prior reservation matches within expiry',async()=>{
- const f=addressFixture();f.customer.address.state='IN';f.customer.tax.automatic_tax='not_collecting';
+ const f=addressFixture();f.customer.address.state='IN';f.customer.tax.location.state='IN';f.customer.tax.automatic_tax='not_collecting';
  const r=await prepareSavedTaxAddressCandidate(f);
  assert.equal(r.candidateReady,true);assert.equal(r.disposition,'no_collection');assert.deepEqual(r.approvedZeroReasons,['not_collecting']);
  const changed={...f.customer,address:{...f.customer.address,line1:'2 Example Street'}};
@@ -99,4 +99,17 @@ test('reviewed no-collection candidate only accepts valid provider location and 
  assert.equal((await prepareSavedTaxAddressCandidate({...f,binding:{...f.binding,workspaceId:'other'},priorEvidence:r.evidence})).candidateReady,false);
  assert.equal((await prepareSavedTaxAddressCandidate({...f,now:now+301,customerObservedAt:now+301,priorEvidence:r.evidence})).candidateReady,false);
  assert.equal((await prepareSavedTaxAddressCandidate({...f,customer:{...f.customer,tax:{automatic_tax:'unrecognized'}}})).candidateReady,false);
+});
+
+test('saved billing address must match Stripe expanded resolved location and billing-address source',async()=>{
+ for(const kind of ['missing','wrong_state','other_country','ip_source','provider','shipping_source']){
+  const f=addressFixture();
+  if(kind==='missing')delete f.customer.tax.location;
+  if(kind==='wrong_state')f.customer.tax.location.state='IN';
+  if(kind==='other_country')f.customer.tax.location.country='CA';
+  if(kind==='ip_source')f.customer.tax.location.source='ip_address';
+  if(kind==='shipping_source')f.customer.tax.location.source='shipping_destination';
+  if(kind==='provider')f.customer.tax.provider='other';
+  assert.equal((await prepareSavedTaxAddressCandidate(f)).candidateReady,false,kind);
+ }
 });

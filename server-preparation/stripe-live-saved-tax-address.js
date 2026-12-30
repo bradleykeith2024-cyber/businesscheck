@@ -4,6 +4,7 @@
 // Callers must independently authenticate the owner, prove the live account,
 // read the exact Customer directly from Stripe and hold a durable exclusive
 // workspace/customer/attempt lock; these are not browser claims.
+import {reviewedKyTaxTreatment} from './ky-tax-admission-review.js';
 import {reviewedUsTaxTreatment} from './us-tax-admission-review.js';
 const local=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const provider=(v,p)=>typeof v==='string'&&v.startsWith(p)&&v.length>p.length&&/^[A-Za-z0-9_]{1,200}$/.test(v);
@@ -24,7 +25,7 @@ async function fingerprint(key,values){
 // A result is not a legal tax opinion or a provider-enforced payment lock.
 // The provider's not_collecting value is only acceptable for a separately
 // reviewed no-collection region. The provider status alone proves nothing.
-export async function prepareSavedTaxAddressCandidate({rawPolicy,now,customerObservedAt,liveAccountId,observedAccountId,verifiedProductTaxCode,binding,customer,privateDigestKey,priorEvidence=null}={}){
+export async function prepareSavedTaxAddressCandidate({rawPolicy,now,customerObservedAt,liveAccountId,observedAccountId,verifiedProductTaxCode,binding,customer,privateDigestKey,priorEvidence=null,admissionScope='50_states_and_dc'}={}){
  try{
   if(!time(now)||!time(customerObservedAt)||customerObservedAt>now||now-customerObservedAt>60||
    !provider(liveAccountId,'acct_')||liveAccountId!==observedAccountId||
@@ -33,7 +34,14 @@ export async function prepareSavedTaxAddressCandidate({rawPolicy,now,customerObs
   if(customer?.object!=='customer'||customer.id!==binding.customerId||customer.livemode!==true||customer.deleted===true||
    customer.shipping!=null||customer.tax_exempt!=='none'||!Object.hasOwn(customer,'shipping'))return deny();
   const address=canonicalAddress(customer.address);if(!address)return deny();
-  const treatment=reviewedUsTaxTreatment(rawPolicy,now,{country:address[0],region:address[1]});
+  // Require Stripe's expanded, computed tax location to match the validated
+  // saved billing address. A supported status alone may resolve somewhere
+  // else (e.g. an IP or payment method address). No alternate source is accepted.
+  const loc=customer.tax?.location;
+  if(customer.tax?.provider!=='stripe'||loc?.source!=='billing_address'||loc.country!==address[0]||loc.state!==address[1])return deny();
+  const location={country:loc.country,region:loc.state};
+  const treatment=admissionScope==='50_states_and_dc'?reviewedUsTaxTreatment(rawPolicy,now,location):
+   admissionScope==='kentucky_only'?reviewedKyTaxTreatment(rawPolicy,now,location):null;
   if(!treatment)return deny();
   const policy=JSON.parse(rawPolicy);
   if(policy.productTaxCode!==verifiedProductTaxCode)return deny();
@@ -41,9 +49,9 @@ export async function prepareSavedTaxAddressCandidate({rawPolicy,now,customerObs
   if(treatment.disposition==='collect'&&providerStatus!=='supported')return deny();
   if(treatment.disposition==='no_collection'&&
     (treatment.approvedZeroReasons.includes('not_collecting')?!['not_collecting','supported'].includes(providerStatus):providerStatus!=='supported'))return deny();
-  const digest=await fingerprint(privateDigestKey,[liveAccountId,binding.accountId,binding.workspaceId,binding.attemptId,binding.customerId,treatment.policyVersion,...address]);
+  const digest=await fingerprint(privateDigestKey,[liveAccountId,binding.accountId,binding.workspaceId,binding.attemptId,binding.customerId,admissionScope,treatment.policyVersion,...address]);
   const core={accountId:binding.accountId,workspaceId:binding.workspaceId,attemptId:binding.attemptId,customerId:binding.customerId,policyVersion:treatment.policyVersion,
-   country:'US',region:address[1],addressDigest:digest};
+   country:'US',region:address[1],admissionScope,addressDigest:digest};
   // A later pre-POST read must be fresh and must match the earlier reservation,
   // including exact saved address, owner, selected customer and policy.
   let evidence={...core,expiresAt:Math.min(policy.expiresAt,now+300)};

@@ -1,0 +1,146 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync,readdirSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {prepareLiveKyCustomer,reserveLiveKyTaxCheckout,recheckLiveKyTaxCheckout} from '../server-preparation/stripe-live-ky-reservation.js';
+const origin='https://businesscheckai.com',now=1800000000,account='acct_fixture',key='rk_live_fictionalfixturekey',mode='stripe_automatic_exclusive';
+const address={country:'US',state:'KY',postal_code:'40601',city:'Fictional',line1:'1 Example Street',line2:null};
+const token='a'.repeat(64),hash=createHash('sha256').update(token).digest('hex'),digestKey=new Uint8Array(32).fill(1);
+const rawPolicy=JSON.stringify({country:'US',region:'KY',scope:'kentucky_only',version:'fictional-ky-1',reviewedAt:now-1,expiresAt:now+86400,productTaxCode:'txcd_10103001',collection:'required',
+ ownerScopeReviewRef:'fictional-owner',businessFactsReviewRef:'fictional-facts',productReviewRef:'fictional-product',stateReviewRef:'fictional-state',localReviewRef:'fictional-local',registrationReviewRef:'fictional-registration'});
+function fixture(t,{marker=false,proposal=true}={}){
+ const sql=new DatabaseSync(':memory:');t.after(()=>sql.close());sql.exec('PRAGMA foreign_keys=ON');
+ const dir=new URL('../database/',import.meta.url);
+ for(const f of readdirSync(dir).filter(n=>/^\d+_.*\.sql$/.test(n)).sort())sql.exec(readFileSync(new URL(f,dir),'utf8'));
+ sql.exec("INSERT INTO accounts(id,email) VALUES('owner','owner@example.test'),('other','other@example.test'); INSERT INTO workspaces(id,name) VALUES('w','Fictional'),('other-w','Other'); INSERT INTO memberships VALUES('w','owner','owner'),('other-w','other','owner');");
+ sql.prepare("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'owner',?,?)").run(hash,now-10,now+3600);
+ sql.exec(readFileSync(new URL('../server-preparation/stripe-tax-ledger-proposal.sql',import.meta.url),'utf8'));
+ if(proposal)sql.exec(readFileSync(new URL('../server-preparation/stripe-live-ky-admission-proposal.sql',import.meta.url),'utf8'));
+ if(marker)sql.exec("INSERT INTO payment_sandbox_environment VALUES(1,'https://businesscheck-staging.pages.dev','isolated_test_only')");
+ const f={sql,calls:[],posts:[],ambiguous:false,onRead:null};
+ const statement=(q,args=[])=>({bind(...a){return statement(q,a)},exec(){
+  const s=sql.prepare(q);return {success:true,results:/\bRETURNING\b|^\s*SELECT/i.test(q)?s.all(...args):(s.run(...args),[])};
+ },async run(){return this.exec()},async all(){return this.exec()},async first(){return sql.prepare(q).get(...args)??null}});
+ const db={prepare:statement,async batch(stmts){sql.exec('BEGIN');try{const r=stmts.map(s=>s.exec());sql.exec('COMMIT');return r}catch(e){sql.exec('ROLLBACK');throw e}}};
+ const env={DB:db,LIVE_TAX_KY_PREPARATION_ENABLED:'true',LIVE_CHECKOUT_ENABLED:'false',PUBLIC_REGISTRATION_ENABLED:'false',CUSTOMER_AUTH_ENABLED:'true',
+ LIVE_TAX_MODE:mode,LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',LIVE_KY_TAX_REVIEW:rawPolicy,LIVE_TAX_PREFLIGHT_ENABLED:'true',
+ STRIPE_LIVE_RESTRICTED_KEY:key,STRIPE_LIVE_ACCOUNT_ID:account,LIVE_TAX_REVIEWED_PRODUCT_CODE:'txcd_10103001',
+ LIVE_SUBSCRIPTION_POLICY:JSON.stringify({currency:'USD',interval:'month',prices:{business:{amountMinor:1900,providerPriceId:'price_business'},business_plus:{amountMinor:4900,providerPriceId:'price_pro'}}})};
+ const objects={
+ '/v1/account':{object:'account',id:account,country:'US',charges_enabled:true,payouts_enabled:true,details_submitted:true,capabilities:{card_payments:'active'},requirements:{disabled_reason:null,currently_due:[]}},
+ '/v1/tax/settings':{object:'tax.settings',livemode:true,status:'active',head_office:{address:{country:'US',state:'KY'}}},
+ '/v1/tax/registrations':{object:'list',has_more:false,data:[{object:'tax.registration',livemode:true,status:'active',country:'US',country_options:{us:{state:'KY',type:'state_sales_tax'}}}]}
+ };
+ for(const [slug,base] of [['business',1900],['pro',4900]]){
+  objects['/v1/prices/price_'+slug]={object:'price',id:'price_'+slug,livemode:true,active:true,currency:'usd',unit_amount:base,tax_behavior:'exclusive',type:'recurring',billing_scheme:'per_unit',recurring:{interval:'month',interval_count:1,usage_type:'licensed'},product:'prod_'+slug};
+  objects['/v1/products/prod_'+slug]={object:'product',id:'prod_'+slug,livemode:true,active:true,default_price:'price_'+slug,tax_code:'txcd_10103001'};
+ }
+ const customer={object:'customer',id:'cus_fixture',livemode:true,default_source:null,invoice_settings:{default_payment_method:null},address:{...address},
+ shipping:null,tax_exempt:'none',tax:{provider:'stripe',automatic_tax:'supported',location:{country:'US',state:'KY',source:'billing_address'}},
+ metadata:{businesscheck_workspace:'w',businesscheck_provision:'provision'}};
+ objects['/v1/customers/cus_fixture']=customer;
+ const fetcher=async(url,opts)=>{
+  const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(opts.headers.Authorization,'Bearer '+key);assert.equal(opts.redirect,'manual');
+  f.calls.push({method:opts.method,path:u.pathname});if(f.onRead)f.onRead(u.pathname,opts.method);
+  if(opts.method==='POST'){
+   f.posts.push(new URLSearchParams(opts.body));assert.equal(u.pathname,'/v1/customers');
+   assert.equal(opts.headers['Idempotency-Key'],'businesscheck/ky-customer/provision');
+   if(f.ambiguous)throw Error('Unknown provider response');
+   assert.equal(sql.prepare("SELECT state FROM live_ky_customer_provisions WHERE workspace_id='w'").get().state,'creating');
+   return Response.json(customer);
+  }
+  assert.equal(opts.method,'GET');assert.ok(objects[u.pathname],u.pathname);
+  if(u.pathname.startsWith('/v1/customers/'))assert.deepEqual(u.searchParams.getAll('expand[]'),['tax']);
+  return Response.json(objects[u.pathname]);
+ };
+ const request=(url=origin,cookie=token)=>new Request(url+'/api/future',{method:'POST',headers:{Origin:origin,Cookie:'__Host-bc_session='+cookie}});
+ const args={env,request:request(),workspace:'w',plan:'business',billingAddress:address,confirmation:'VERIFY KENTUCKY BILLING ADDRESS',now,clock:()=>now,fetcher,privateDigestKey:digestKey};
+ Object.assign(f,{env,args,customer,objects,request,provision:(patch={})=>prepareLiveKyCustomer({...args,id:'provision',...patch}),reserve:(patch={})=>reserveLiveKyTaxCheckout({...args,id:'attempt',...patch}),recheck:(patch={})=>recheckLiveKyTaxCheckout({...args,attemptId:'attempt',...patch}),
+ count:table=>sql.prepare('SELECT COUNT(*) AS n FROM '+table).get().n});
+ return f;
+}
+test('prepare exact fictional KY Customer with provider metadata and idempotency; no raw address in durable binding or response',async t=>{
+ const f=fixture(t),r=await f.provision();
+ assert.deepEqual(r,{candidateReady:true,paymentAllowed:false,reason:'customer_provision_verified'});
+ const p=f.posts[0];assert.equal(p.get('tax[validate_location]'),'immediately');assert.equal(p.get('address[state]'),'KY');
+ assert.equal(p.has('email'),false);assert.equal(p.has('payment_method'),false);
+ assert.equal(f.sql.prepare('SELECT state FROM live_ky_customer_provisions').get().state,'ready');
+ assert.equal(JSON.stringify(f.sql.prepare('SELECT * FROM live_ky_customer_provisions').get()).includes(address.line1),false);
+ assert.equal((await f.provision()).candidateReady,false);assert.equal(f.posts.length,1);
+});
+test('wrong host/session/gate/owner, absent schema, marker or invalid state cannot create provider customer',async t=>{
+ for(const kind of ['host','session','gate','owner','schema','marker','address','review','catalog']){
+  const f=fixture(t,{marker:kind==='marker',proposal:kind!=='schema'});let patch={};
+  if(kind==='host')patch.request=f.request('https://example.test');
+  if(kind==='session')patch.request=f.request(origin,'b'.repeat(64));
+  if(kind==='gate')f.env.LIVE_TAX_KY_PREPARATION_ENABLED='false';
+  if(kind==='owner')patch.workspace='other-w';
+  if(kind==='address')patch.billingAddress={...address,state:'IN'};
+  if(kind==='review')f.env.LIVE_KY_TAX_REVIEW='{}';
+  if(kind==='catalog')f.objects['/v1/prices/price_business'].tax_behavior='inclusive';
+  assert.equal((await f.provision(patch)).candidateReady,false,kind);assert.equal(f.posts.length,0,kind);
+ }
+});
+test('ambiguous provider customer operation remains blocked and cannot be retried with another ID',async t=>{
+ const f=fixture(t);f.ambiguous=true;
+ assert.equal((await f.provision()).reason,'provision_reconciliation_required');assert.equal(f.posts.length,1);
+ assert.equal(f.sql.prepare('SELECT state FROM live_ky_customer_provisions').get().state,'uncertain');
+ assert.equal((await f.provision({id:'other-provision'})).candidateReady,false);assert.equal(f.posts.length,1);
+});
+test('resolved verified customer permits atomic plan/mode/admission reservation for both plans; recheck does not grant payment',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=fixture(t);assert.equal((await f.provision({plan})).candidateReady,true);
+  const r=await f.reserve({plan});assert.equal(r.candidateReady,true);assert.equal(r.paymentAllowed,false);assert.equal(r.attemptId,'attempt');
+  assert.equal(f.count('checkout_attempts'),1);assert.equal(f.count('checkout_tax_modes'),1);assert.equal(f.count('live_ky_checkout_admissions'),1);
+  const row=f.sql.prepare('SELECT * FROM live_ky_checkout_admissions').get();
+  assert.match(row.address_digest,/^[a-f0-9]{64}$/);assert.equal(row.region,'KY');assert.equal(JSON.stringify(row).includes(address.line1),false);
+  assert.equal((await f.recheck()).candidateReady,true);assert.equal((await f.recheck()).paymentAllowed,false);
+  assert.equal((await f.reserve({id:'other-attempt',plan})).candidateReady,false);
+  assert.equal(f.count('checkout_attempts'),1);assert.equal(f.count('payment_ledger'),0);assert.equal(f.posts.length,1);
+  assert.deepEqual(f.sql.prepare('PRAGMA foreign_key_check').all(),[]);
+ }
+});
+test('changed resolved provider address, owner, policy, expired receipt or revoked session refuse pre-POST recheck',async t=>{
+ for(const kind of ['address','region','source','policy','expired','revoked','customer','owner','restriction']){
+  const f=fixture(t);assert.equal((await f.provision()).candidateReady,true);assert.equal((await f.reserve()).candidateReady,true);let patch={};
+  if(kind==='address')f.customer.address.line1='2 Example Street';
+  if(kind==='region')f.customer.tax.location.state='IN';
+  if(kind==='source')f.customer.tax.location.source='ip_address';
+  if(kind==='policy')f.env.LIVE_KY_TAX_REVIEW=rawPolicy.replace('fictional-ky-1','fictional-ky-2');
+  if(kind==='expired'){patch.now=now+301;patch.clock=()=>now+301;}
+  if(kind==='revoked')f.sql.prepare("UPDATE account_sessions SET revoked_at=? WHERE token_hash=?").run(now,hash);
+  if(kind==='customer')f.customer.metadata.businesscheck_workspace='other-w';
+  if(kind==='owner')f.sql.exec("UPDATE memberships SET role='admin' WHERE workspace_id='w' AND account_id='owner'");
+  if(kind==='restriction')f.sql.prepare("INSERT INTO account_restrictions(id,account_id,kind,reason,approved_by,starts_at,ends_at) VALUES('block','owner','paid_cooldown','satisfaction_refund','other',?,?)").run(now,now+100);
+  assert.equal((await f.recheck(patch)).candidateReady,false,kind);assert.equal(f.posts.length,1,kind);
+ }
+});
+test('tax initial payment cannot bypass admission or substitute a different customer; correct receipt permits ledger application',async t=>{
+ const f=fixture(t);await f.provision();await f.reserve();
+ f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_fixture',updated_at=? WHERE id='attempt'").run(now+1);
+ const insert=(customer='cus_fixture',region='KY')=>f.sql.prepare(`INSERT INTO subscription_tax_payments(payment_id,event_id,invoice_id,attempt_id,customer_id,subscription_id,kind,base_minor,tax_minor,gross_minor,currency,country,region,reason_codes,previous_end,period_end,paid_at,recorded_at)
+ VALUES('pi_fixture','evt_fixture','in_fixture','attempt',?,'sub_fixture','initial',1900,114,2014,'USD','US',?,'["standard_rated"]',NULL,?,?,?)`).run(customer,region,now+30*86400,now+2,now+2);
+ assert.throws(()=>insert('cus_wrong'),/Kentucky admission/);assert.throws(()=>insert('cus_fixture','IN'),/Kentucky admission/);
+ assert.equal(f.count('payment_ledger'),0);insert();assert.equal(f.count('payment_ledger'),1);assert.equal(f.sql.prepare('SELECT gross_minor FROM payment_ledger').get().gross_minor,2014);
+ assert.throws(()=>f.sql.exec("UPDATE live_ky_checkout_admissions SET address_digest='ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff'"),/immutable/);
+});
+
+test('revocation during provider POST holds customer provision for reconciliation; clock drift before POST creates nothing',async t=>{
+ const f=fixture(t);
+ f.onRead=(path,method)=>{if(method==='POST')f.sql.prepare("UPDATE account_sessions SET revoked_at=? WHERE token_hash=?").run(now,hash)};
+ assert.equal((await f.provision()).candidateReady,false);assert.equal(f.posts.length,1);
+ assert.equal(f.sql.prepare('SELECT state FROM live_ky_customer_provisions').get().state,'uncertain');
+ const g=fixture(t);let current=now;
+ g.onRead=(path,method)=>{if(path==='/v1/account'&&method==='GET')current=now+61;};
+ assert.equal((await g.provision({clock:()=>current})).candidateReady,false);assert.equal(g.posts.length,0);assert.equal(g.count('live_ky_customer_provisions'),0);
+});
+test('proposal blocks a direct live tax payment without the extra receipt',async t=>{
+ const f=fixture(t);
+ f.sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,created_at,updated_at) VALUES('bypass','w','owner','business','price_business',1900,'creating',?,?)").run(now,now);
+ f.sql.exec("INSERT INTO checkout_tax_modes VALUES('bypass','live','stripe_automatic_exclusive')");
+ f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_bypass',updated_at=? WHERE id='bypass'").run(now+1);
+ assert.throws(()=>f.sql.prepare(`INSERT INTO subscription_tax_payments(payment_id,event_id,invoice_id,attempt_id,customer_id,subscription_id,kind,base_minor,tax_minor,gross_minor,currency,country,region,reason_codes,previous_end,period_end,paid_at,recorded_at)
+ VALUES('pi_bypass','evt_bypass','in_bypass','bypass','cus_bypass','sub_bypass','initial',1900,114,2014,'USD','US','KY','["standard_rated"]',NULL,?,?,?)`).run(now+30*86400,now+2,now+2),/Kentucky admission/);
+ assert.equal(f.count('payment_ledger'),0);
+});
