@@ -1,6 +1,8 @@
 // Real disposable D1 upgrade from an already populated 032 database to 034.
 // No cloud bindings, credentials, network provider traffic or remote migration.
 import assert from 'node:assert/strict';
+import {completeTaxSandboxRefund} from '../server-preparation/stripe-tax-sandbox-completion.js';
+import {sessionHash} from '../server-preparation/sessions.js';
 import {taxSandboxSchema} from '../server-preparation/stripe-tax-sandbox-routing.js';
 import {reserveTaxSandboxCheckout,taxMode} from '../server-preparation/stripe-tax-sandbox-checkout.js';
 import {execFileSync} from 'node:child_process';
@@ -163,8 +165,32 @@ try{
  assert.deepEqual(await snapshot(),faultSnapshot);
  assert.deepEqual(await rows('SELECT * FROM sandbox_tax_refund_completion_evidence'),[]);
  await write("DELETE FROM admin_audit WHERE id='sandbox-tax-report-review:tax-review'");
- const result=await write(completionSQL,-114,-2014,now+3,now+5);
- assert.deepEqual(result.results,[{payment_id:'pi_tax_fixture',review_id:'tax-review'}]);
+ // Verify the real authenticated adapter against D1 and fictional GET
+ // responses. No Stripe network request, real identity, or remote binding.
+ const token='7'.repeat(64);
+ await write("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'reviewer',?,?)",await sessionHash(token),now,now+100);
+ const completionEnv={DB:platform.env.DB,CUSTOMER_AUTH_ENABLED:'true',PAYMENT_SANDBOX_ORIGIN:origin,
+ PAYMENT_SANDBOX_TAX_COMPLETION_ENABLED:'true',PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'false',PAYMENT_SANDBOX_TAX_MODE:taxMode,
+ PAYMENT_SANDBOX_ADMIN_ENABLED:'true',PAYMENT_SANDBOX_ADMIN_ACCOUNTS:'["reviewer"]',PAYMENT_SANDBOX_TAX_TEST_PAIRS:JSON.stringify(taxArgs.pairs),
+ STRIPE_TEST_SECRET:'sk_test_fictional',STRIPE_TEST_EXPECTED_ACCOUNT_ID:'acct_fixture',
+ PAYMENT_SANDBOX_TAX_REVIEWED_RECEIPTS:JSON.stringify({expectedAccountId:'acct_fixture',receipts:[{reviewId:'tax-review',invoiceId:'in_tax_fixture',refundId:'re_tax_fixture',reportReference:'receipt_fixture',reportKind:'refund',environment:'sandbox',currency:'USD',country:'US',region:'KY',reversedBaseMinor:-1900,reversedTaxMinor:-114,reversedGrossMinor:-2014,reviewedBy:'reviewer',verifiedAt:now+4}]})};
+ const objects={
+ account:{object:'account',id:'acct_fixture'},
+ 'refunds/re_tax_fixture':{object:'refund',id:'re_tax_fixture',payment_intent:'pi_tax_fixture',charge:'ch_tax_fixture',currency:'usd',amount:2014,status:'succeeded',created:now+3},
+ 'invoices/in_tax_fixture':{object:'invoice',id:'in_tax_fixture',livemode:false,customer:'cus_tax_fixture',parent:{subscription_details:{subscription:'sub_tax_fixture'}},billing_reason:'subscription_create',status:'paid',currency:'usd',automatic_tax:{enabled:true},subtotal_excluding_tax:1900,total_excluding_tax:1900,total:2014,amount_paid:2014,post_payment_credit_notes_amount:0,pre_payment_credit_notes_amount:0},
+ 'payment_intents/pi_tax_fixture':{object:'payment_intent',id:'pi_tax_fixture',livemode:false,customer:'cus_tax_fixture',status:'succeeded',amount_received:2014,currency:'usd',latest_charge:'ch_tax_fixture'},
+ 'charges/ch_tax_fixture':{object:'charge',id:'ch_tax_fixture',livemode:false,customer:'cus_tax_fixture',payment_intent:'pi_tax_fixture',currency:'usd',amount:2014,amount_captured:2014,paid:true,captured:true,disputed:false,refunded:true,amount_refunded:2014,payment_method_details:{type:'card'}},
+ 'subscriptions/sub_tax_fixture':{object:'subscription',id:'sub_tax_fixture',livemode:false,customer:'cus_tax_fixture',status:'canceled',ended_at:now+3}};
+ let reads=0;
+ const fetcher=async(url,options)=>{assert.equal(options.method,'GET');const key=url.replace('https://api.stripe.com/v1/','');assert.ok(Object.hasOwn(objects,key));reads++;return Response.json(objects[key]);};
+ const req=()=>new Request(origin+'/api/refund-tax-completion-sandbox',{method:'POST',headers:{Origin:origin,Cookie:'__Host-bc_session='+token}});
+ const invoke=(request=req())=>completeTaxSandboxRefund({request,env:completionEnv,reviewId:'tax-review',clock:()=>now+5,fetcher});
+ assert.deepEqual(await invoke(new Request(origin+'/api/refund-tax-completion-sandbox',{method:'POST',headers:{Origin:origin}})),{status:401,completed:false});
+ assert.equal(reads,0);
+ assert.deepEqual(await invoke(),{status:200,completed:true,alreadyCompleted:false});
+ assert.equal(reads,6);
+ assert.deepEqual(await invoke(),{status:200,completed:true,alreadyCompleted:true});
+ assert.equal(reads,6);
  assert.deepEqual(await rows("SELECT refunded_minor FROM payment_ledger WHERE provider_payment_id='pi_tax_fixture'"),[{refunded_minor:2014}]);
  assert.deepEqual(await rows("SELECT status FROM refund_reviews WHERE id='tax-review'"),[{status:'completed'}]);
  assert.deepEqual(await rows("SELECT plan_key,status,provider_subscription_id,period_end FROM billing_accounts WHERE workspace_id='tax-a'"),[{plan_key:'free',status:'free',provider_subscription_id:null,period_end:null}]);
@@ -174,6 +200,6 @@ try{
  await assert.rejects(write("DELETE FROM sandbox_tax_refund_completion_evidence"));
  assert.deepEqual(await snapshot(),completed);
  assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
- console.log('PASS: disposable D1 tax refund completion proposal requires reviewed reversal evidence; downstream failure fully rolls back, full gross completion and policy are atomic; no provider or remote operation.');
+ console.log('PASS: disposable D1 tax refund completion proposal requires reviewed reversal evidence; downstream failure fully rolls back, full gross completion and policy are atomic; authenticated adapter and replay verified; no provider or remote operation.');
 
 }finally{await close();rmSync(dir,{recursive:true,force:true});}

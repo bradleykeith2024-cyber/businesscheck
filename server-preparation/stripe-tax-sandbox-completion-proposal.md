@@ -50,3 +50,42 @@ registration/security checks. Verify the supported jurisdiction strategy and
 assigned filing frequency/first due date privately. The provider catalog
 previews and sandbox success do not authorize live payment, public registration,
 external pilot admission or a production migration.
+
+## Authenticated adapter candidate
+
+The draft now contains a gated POST route at
+`/api/refund-tax-completion-sandbox` and server-only completion adapter.
+It accepts exactly one opaque reviewId, never a provider or tax receipt from
+the browser. The route is fail-closed unless all the following are present:
+canonical isolated staging origin and marker; customer auth/session; separate
+sandbox admin flag and allowlist; new checkout explicitly off; dedicated
+completion enable flag; fully installed proposal schema; reviewed test account
+and controlled purchaser/workspace pair; and an exact, independently reviewed
+receipt provisioned in private server configuration for the authorized reviewer
+(not the purchaser). The receipt must be current (24-hour review window) and
+match the durable signed monetary observation including all three negative
+reversal amounts. Only known Stripe GETs are allowed; the adapter re-reads the
+test account, exact refund, invoice, intent, charge, and canceled subscription
+and validates whole gross capture/refund. A single database statement checks
+the session is still unrevoked, records the evidence and runs the completion
+and policy triggers. An ambiguous response is read back once without reissuing
+the write. Replays are checked against exact immutable completion and audit.
+
+The reviewed receipt configuration `PAYMENT_SANDBOX_TAX_REVIEWED_RECEIPTS`
+is **not** an automatic report-retrieval API or client input. An authorized
+operator must review the actual Tax reversal in the exact Stripe test account,
+then supply an account-bound set of no more than three receipt records in
+protected server configuration. Never store the actual receipt refs or account
+identifiers in the public repo; no addresses or raw provider objects are
+accepted. The config is intentionally unset and
+`PAYMENT_SANDBOX_TAX_COMPLETION_ENABLED` is off by default. No staging
+migration, remote fixture completion, or live settings were changed.
+
+Six new local adapter scenarios passed, together with the 13 original
+completion and ledger checks. They include unauthorized/cross-origin requests,
+wrong account/mode/receipt/amount, stale evidence, revoked reviewer during
+provider reads, one-write ambiguity recovery and idempotent replay. Real
+disposable D1 CI includes an authenticated adapter test using only mocked
+provider objects, with actual database constraints and session check.
+The next remote rehearsal still requires an exact isolated staging schema and
+a consciously reviewed policy consequence for its prior fictional refunds.
