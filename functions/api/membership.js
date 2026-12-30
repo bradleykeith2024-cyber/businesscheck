@@ -49,12 +49,13 @@ export async function onRequestGet({request,env}){
   // Independent flags and a local ownership check expose controls, not
   // provider identifiers or claims that a Stripe action has succeeded.
   let portalAvailable=false,refundAvailable=false,checkoutPlans=[];
-  try{const cfg=await liveCheckoutContext(env,request);if(cfg)checkoutPlans=await availableLiveCheckoutPlans(cfg,{account,workspace,now});}catch{checkoutPlans=[];}
+  const taxMode=env.LIVE_TAX_MODE==='stripe_automatic_exclusive'?'stripe_automatic_exclusive':'reviewed_no_collection';
+  try{const cfg=await liveCheckoutContext(env,request,{taxMode,now});if(cfg)checkoutPlans=await availableLiveCheckoutPlans(cfg,{account,workspace,now});}catch{checkoutPlans=[];}
   try{
    if(livePortalConfigured(env)&&await liveBillingAccess(env,request,'LIVE_PORTAL_ENABLED'))portalAvailable=!!await liveOwnedCustomer(env.DB,{account,workspace,now});
   }catch{portalAvailable=false;}
   // A portal ownership/configuration failure must not hide refund access.
   try{refundAvailable=!!await liveBillingAccess(env,request,'LIVE_REFUND_REQUESTS_ENABLED');}catch{refundAvailable=false;}
-  return reply({plan:effectivePlan,billingStatus:['active','free','cancelled','past_due'].includes(record.status)?record.status:'review_required',paidThrough:paid?record.period_end:null,teamSeats,teamCapacity,period,usageResetAt,aiServiceEnabled:env.CUSTOMER_AI_ENABLED!=='true'?false:policy?true:null,usage:{ai:used.ai_requests,search:used.search_requests},allowances,remaining,paidRestricted:restriction.paidBlocked,checkoutAvailable:checkoutPlans.length>0,checkoutPlans,portalAvailable,refundAvailable,tipsAvailable:false});
+  return reply({plan:effectivePlan,billingStatus:['active','free','cancelled','past_due'].includes(record.status)?record.status:'review_required',paidThrough:paid?record.period_end:null,teamSeats,teamCapacity,period,usageResetAt,aiServiceEnabled:env.CUSTOMER_AI_ENABLED!=='true'?false:policy?true:null,usage:{ai:used.ai_requests,search:used.search_requests},allowances,remaining,paidRestricted:restriction.paidBlocked,checkoutAvailable:checkoutPlans.length>0,checkoutPlans,...(taxMode==='stripe_automatic_exclusive'&&checkoutPlans.length?{checkoutAddressRequired:true}:{}),portalAvailable,refundAvailable,tipsAvailable:false});
  }catch{return reply({error:'Membership service unavailable.'},503);}
 }

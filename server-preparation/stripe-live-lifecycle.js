@@ -1,5 +1,6 @@
 import {verifyStripeLiveEvent} from './stripe-webhook-signature.js';
 import {liveWebhookConfig,liveStripeReader} from './stripe-live-payment-reconciliation.js';
+import {noTaxOnCheckout,noTaxOnSubscriptionInvoice} from './stripe-no-tax.js';
 import {applySubscriptionNotice} from './subscription-notices.js';
 
 const valid=(v,prefix)=>typeof v==='string'&&v.startsWith(prefix)&&/^[A-Za-z0-9_]{1,200}$/.test(v);
@@ -17,7 +18,7 @@ export async function reconcileLiveSessionTerminal({db,event,get,now}){
  const attempt=await db.prepare('SELECT id,workspace_id,state,provider_session_id,amount_minor,created_at FROM checkout_attempts WHERE provider_session_id=?').bind(id).first();
  if(!attempt||!local(attempt.id)||!local(attempt.workspace_id)||attempt.provider_session_id!==id)return fail('reconciliation_required');
  const s=await get('checkout/sessions/'+id);
- if(!obj(s,id,'checkout.session')||s.mode!=='subscription'||s.payment_status!=='unpaid'||s.currency!=='usd'||s.client_reference_id!==attempt.id||s.metadata?.checkout_id!==attempt.id||s.metadata?.purpose!=='subscription'||s.amount_total!==attempt.amount_minor)return fail('reconciliation_required');
+ if(!noTaxOnCheckout(s)||s?.metadata?.tax_mode!=null||!obj(s,id,'checkout.session')||s.mode!=='subscription'||s.payment_status!=='unpaid'||s.currency!=='usd'||s.client_reference_id!==attempt.id||s.metadata?.checkout_id!==attempt.id||s.metadata?.purpose!=='subscription'||s.amount_total!==attempt.amount_minor)return fail('reconciliation_required');
  let state;
  if(event.type==='checkout.session.expired'){
   if(s.status!=='expired'||s.subscription!=null||s.payment_intent!=null||!Number.isSafeInteger(s.expires_at)||s.expires_at>now||s.expires_at<attempt.created_at)return fail('reconciliation_required');
@@ -27,7 +28,7 @@ export async function reconcileLiveSessionTerminal({db,event,get,now}){
   // if the subscription and invoice are terminal with zero paid amounts.
   if(s.status!=='complete'||!valid(s.subscription,'sub_')||!valid(s.invoice,'in_')||!valid(s.customer,'cus_'))return fail('reconciliation_required');
   const [sub,inv]=await Promise.all([get('subscriptions/'+s.subscription),get('invoices/'+s.invoice)]);
-  if(!obj(sub,s.subscription,'subscription')||!['canceled','incomplete_expired'].includes(sub.status)||sub.customer!==s.customer||sub.latest_invoice!==s.invoice||sub.metadata?.checkout_id!==attempt.id||!obj(inv,s.invoice,'invoice')||inv.status!=='void'||inv.amount_paid!==0||inv.customer!==s.customer||inv.parent?.subscription_details?.subscription!==sub.id)return fail('reconciliation_required');
+  if(!noTaxOnSubscriptionInvoice(sub,inv)||sub?.metadata?.tax_mode!=null||inv?.parent?.subscription_details?.metadata?.tax_mode!=null||!obj(sub,s.subscription,'subscription')||!['canceled','incomplete_expired'].includes(sub.status)||sub.customer!==s.customer||sub.latest_invoice!==s.invoice||sub.metadata?.checkout_id!==attempt.id||!obj(inv,s.invoice,'invoice')||inv.status!=='void'||inv.amount_paid!==0||inv.customer!==s.customer||inv.parent?.subscription_details?.subscription!==sub.id)return fail('reconciliation_required');
   state='failed';
  }
  if(attempt.state===state)return fail('already_applied');

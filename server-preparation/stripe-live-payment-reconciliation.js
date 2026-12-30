@@ -33,7 +33,7 @@ export async function liveStripeReader({secret,accountId,fetcher=fetch}){
   return r.json();
  }
  const account=await get('account');
- if(account?.object!=='account'||account.id!==accountId)throw Error('Unexpected Stripe account');
+ if(account?.object!=='account'||account.id!==accountId||account.livemode===false)throw Error('Unexpected Stripe account');
  return get;
 }
 
@@ -105,4 +105,5 @@ export async function reconcileLivePaidEvent({env,request,rawBody,signature,now,
   return await applyRenewal(cfg.db,{snapshot,now});
  }catch{return fail('reconciliation_required');}
 }
+
 

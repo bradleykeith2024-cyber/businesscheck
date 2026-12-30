@@ -33,8 +33,9 @@ test('signed event fails closed before new schema exists',async()=>{
 });
 test('signed unknown event is not acknowledged, and exact replay is safe',async()=>{
  const calls=[];
- const DB={prepare(sql){calls.push(sql);return {all:async()=>({success:true,results:[]}),bind:()=>({first:async()=>({provider_event_id:'evt_fictional'})})};}};
+ const DB={prepare(sql){calls.push(sql);return {all:async()=>({success:true,results:[]}),bind:()=>({first:async()=>sql.includes('sqlite_master')?{n:0,guards:0,gross_triggers:0}:{provider_event_id:'evt_fictional'}})};}};
  assert.equal((await onRequestPost({request:request({type:'unexpected.event'}),env:{...env,DB}})).status,503);
  assert.equal((await onRequestPost({request:request(),env:{...env,DB}})).status,200);
  assert.ok(calls.some(sql=>sql.includes('provider_event_id')));
 });
+

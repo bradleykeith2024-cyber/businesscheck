@@ -155,6 +155,21 @@ reviewed collection region is Kentucky only; review other regions before
 admission. Do not infer exemption from `not_collecting` or enable checkout
 based on these previews.
 
+## Isolated staging acceptance — December 30, 2026
+
+- The two controlled fictional checkout workspaces completed genuine **test-mode** hosted Checkout at the approved monthly prices. Exact captured invoice amounts were USD 20.14 (19.00 base, 1.14 KY tax) and USD 51.94 (49.00 base, 2.94 KY tax). Signed initial Checkout/invoice delivery and the durable staging ledger matched; both plans activated in staging before the refund tests. No real card was used.
+- After separate test administrator approval, only the two matching test subscriptions were canceled without proration or a final invoice. Full refunds succeeded in Stripe for both captured gross amounts. Neither purchase had a prior refund. No live payment, subscription, refund, or customer restriction was created.
+- Real Stripe Refund responses omit `livemode`. The staged monetary observation was initially absent because both the authenticated reader and the evidence helper incorrectly required that field. The fix restricts the exception to an exact authenticated Refund read, checks any explicit mode, and retains exact mode checks on the linked charge, invoice, intent, subscription, and signed event. Targeted local tests passed 13/13 including wrong identity, wrong mode, replay, signed endpoint handling, and tax report hold. The staging-only fix was deployed and AI/database CI passed. Temporary staging admin access was restored and verified off; new tax checkout remains closed.
+- Provider refunds, signed staging monetary observations and per-transaction Stripe Tax reversals are now independently matched (December 30, 2026). After the owner authorized only the six existing sandbox events, all six were manually redelivered to the canonical staging webhook and returned HTTP 200; Stripe API read-back confirmed zero pending webhooks for each exact event. A read-only query of `sandbox_tax_refund_observations` confirmed both exact refund references match the Stripe Tax transaction receipts, with matching base, tax and gross cents. The original requests remain approved, the application refund ledger remains at zero refunded cents and the staging billing records remain active: there is deliberately no tax-aware completion executor in this candidate. No duplicate charge, refund, reversal, manual ledger change or account restriction was made.
+
+| Plan | Captured base + tax = gross | Stripe Tax refund transaction (base / tax / gross) | Signed staging observation | Pending deliveries |
+| --- | --- | --- | --- | --- |
+| Business | $19.00 + $1.14 = $20.14 | -$19.00 / -$1.14 / -$20.14 | Exact refund and cents matched | 0 |
+| Business Pro | $49.00 + $2.94 = $51.94 | -$49.00 / -$2.94 / -$51.94 | Exact refund and cents matched | 0 |
+
+Both receipt detail pages are in the reviewed BusinessCheckAI sandbox (test mode) and show Kentucky, US, and Refund as the transaction type. This is transaction-level evidence of the automatic tax reversal, not a filed return or verification of an aggregate filing report. Retain the application completion hold until a separately reviewed completion contract can combine immutable evidence, reserve and policy checks. Real provider renewal simulations separate from app-linked checkouts are not end-to-end app renewal acceptance.
+- This staging evidence does not authorize merging, applying a production migration, enabling registration or live charges, or finalizing account restrictions. The tax-aware live path, production migration/recovery and filing/operational gates remain incomplete.
+
 ## Still blocking paid launch
 
 1. Confirm final tax registrations, product tax code, exact exclusive prices,
