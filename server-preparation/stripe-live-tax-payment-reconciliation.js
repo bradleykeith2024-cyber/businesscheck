@@ -1,5 +1,6 @@
 // Draft internal adapter for live-mode paid events. The draft-only route
-// is gated; no live settings are changed and all provider requests are GETs.
+// is gated; the separately enabled initial-payment hold can update only the
+// exact verified Stripe subscription to prevent automatic renewal collection.
 // A future checkout must establish location eligibility *before* payment.
 import {PUBLIC_ORIGIN} from './public-registration.js';
 import {verifiedLivePricePolicy} from './stripe-live-preflight.js';
@@ -9,6 +10,7 @@ import {taxSandboxSchema} from './stripe-tax-sandbox-routing.js';
 import {isLaunchSubscriptionPrice} from './launch-catalog.js';
 import {confirmedBillingWrite} from './billing-write-confirmation.js';
 import {matchesKyAdmissionAddress} from './stripe-live-saved-tax-address.js';
+import {ensureLiveKyRenewalHold,indefiniteKyRenewalHold} from './stripe-live-ky-renewal-hold.js';
 
 const taxMode='stripe_automatic_exclusive';
 const valid=(v,p)=>typeof v==='string'&&v.startsWith(p)&&v.length>p.length&&/^[A-Za-z0-9_]{1,200}$/.test(v);
@@ -135,7 +137,7 @@ function kyDigestKey(env){
  return env.LIVE_TAX_ADMISSION_SCOPE==='kentucky_only'&&typeof raw==='string'&&/^[a-f0-9]{64}$/.test(raw)
   ?Uint8Array.from(raw.match(/../g),x=>parseInt(x,16)):null;
 }
-async function initialPayment({db,event,get,collection,policy,now,expectedAccount,privateDigestKey}){
+async function initialPayment({db,event,get,collection,policy,now,expectedAccount,privateDigestKey,env,fetcher}){
  const id=event.data.object.id;
  if(!valid(id,'cs_live_'))return stop('reconciliation_required');
  const a=await db.prepare(`SELECT a.*,m.environment,m.mode FROM checkout_attempts a JOIN checkout_tax_modes m ON m.attempt_id=a.id WHERE a.provider_session_id=?`).bind(id).first();
@@ -150,6 +152,10 @@ async function initialPayment({db,event,get,collection,policy,now,expectedAccoun
  if(!obj(sub,s.subscription,'subscription')||!matchesMetadata(sub,a)||!obj(inv,s.invoice,'invoice')||
    !await verifyKyPaidAddress({db,attempt:a,invoice:inv,session:s,providerAccount:expectedAccount,privateDigestKey}))return stop('reconciliation_required');
  const verified=await verifyLiveStripeTaxedInvoicePayment({get,sub,inv,invoiceId:s.invoice,customerId:s.customer,billingReason:'subscription_create'},{expectedPriceId:a.provider_price_id,expectedBaseMinor:a.amount_minor,checkoutSession:s,reviewedCollectionRegions:collection,reviewedZeroTaxRules:[]});
+ // Initial settlement/entitlement requires an independently read, indefinite
+ // provider-side hold. This POST (if needed) only pauses future collection;
+ // it neither charges a card nor releases a draft invoice.
+ if(!verified||!await ensureLiveKyRenewalHold({env,attempt:a,customerId:s.customer,subscriptionId:s.subscription,subscription:sub,verified,get,fetcher}))return stop('renewal_hold_required');
  return applySnapshot({db,a,event,verified,customerId:s.customer,subscriptionId:s.subscription,initial:true,previousEnd:null,now});
 }
 
@@ -174,7 +180,7 @@ async function renewalPayment({db,event,get,collection,now,expectedAccount,priva
  JOIN checkout_tax_modes m ON m.attempt_id=a.id WHERE b.provider_subscription_id=?`).bind(sid).first();
  if(!validAttempt(a)||a.state!=='completed'||a.provider_subscription_id!==sid||a.provider_customer_id!==cid||a.billing_plan!==a.plan_key||a.billing_status!=='active'||!time(a.period_end))return stop('reconciliation_required');
  const sub=await get('subscriptions/'+sid);
- if(!obj(sub,sid,'subscription')||!matchesMetadata(sub,a)||
+ if(!obj(sub,sid,'subscription')||!matchesMetadata(sub,a)||!indefiniteKyRenewalHold(sub)||
   !await verifyKyPaidAddress({db,attempt:a,invoice:inv,providerAccount:expectedAccount,privateDigestKey}))return stop('reconciliation_required');
  const verified=await verifyLiveStripeTaxedInvoicePayment({get,sub,inv,invoiceId:id,customerId:cid,billingReason:'subscription_cycle'},{expectedPriceId:a.provider_price_id,expectedBaseMinor:a.amount_minor,checkoutSession:null,reviewedCollectionRegions:collection,reviewedZeroTaxRules:[]});
  return applySnapshot({db,a,event,verified,customerId:cid,subscriptionId:sid,initial:false,previousEnd:a.period_end,now});
@@ -193,6 +199,6 @@ export async function reconcileLiveTaxPaidEvent({env,request,rawBody,signature,n
   const privateDigestKey=kyDigestKey(env);
   if(!privateDigestKey)return stop('kentucky_admission_required');
   const get=await liveTaxReader({...cfg,fetcher});
-  return initialTypes.has(event.type)?await initialPayment({...cfg,event,get,policy:env.LIVE_SUBSCRIPTION_POLICY,now,privateDigestKey}):await renewalPayment({...cfg,event,get,now,privateDigestKey});
+  return initialTypes.has(event.type)?await initialPayment({...cfg,event,get,policy:env.LIVE_SUBSCRIPTION_POLICY,now,privateDigestKey,env,fetcher}):await renewalPayment({...cfg,event,get,now,privateDigestKey});
  }catch{return stop('reconciliation_required');}
 }

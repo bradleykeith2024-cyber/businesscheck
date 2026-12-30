@@ -330,6 +330,7 @@ function liveFixture(t,{plan='business',marker=false,proposal=true,taxMarked=tru
  function settle(options){
   const r=f.settle(options);
   for(const obj of Object.values(f.objects))convert(obj);
+  Object.assign(f.objects['/v1/subscriptions/sub_fixture'],{collection_method:'charge_automatically',pause_collection:{behavior:'keep_as_draft',resumes_at:null},cancel_at_period_end:false,cancel_at:null,ended_at:null});
   const s=f.objects['/v1/checkout/sessions/cs_test_fixture'];s.id=sessionId;
   f.objects['/v1/checkout/sessions/'+sessionId]=s;
   return r;
@@ -545,3 +546,29 @@ test('draft live endpoint does not acknowledge a tax refund even with valid mone
  }
 });
 
+
+test('signed paid initial webhook requires an indefinite provider renewal hold before accounting, and never enables or repeats collection',async t=>{
+ for(const mode of ['disabled','verified','lost_response','unchanged','conflicting_hold','bad_payment']){
+  const f=liveFixture(t);f.settle();
+  const sub=f.objects['/v1/subscriptions/sub_fixture'];sub.pause_collection=mode==='conflicting_hold'?{behavior:'void',resumes_at:null}:null;
+  if(mode==='bad_payment')f.objects['/v1/charges/ch_fixture'].amount_captured=f.base;
+  let posts=0;
+  const fetcher=async(url,opts)=>{
+   if(opts.method==='GET')return f.fetcher(url,opts);
+   assert.equal(opts.method,'POST');assert.equal(url,'https://api.stripe.com/v1/subscriptions/sub_fixture');
+   assert.equal(opts.headers['Idempotency-Key'],'businesscheck/ky-renewal-hold/sub_fixture');
+   assert.deepEqual([...new URLSearchParams(opts.body)],[['pause_collection[behavior]','keep_as_draft']]);
+   assert.equal(f.count('payment_ledger'),0);posts++;
+   if(mode==='unchanged')return Response.json(sub);
+   sub.pause_collection={behavior:'keep_as_draft',resumes_at:null};
+   if(mode==='lost_response')throw Error('Simulated lost provider response');
+   return Response.json(sub);
+  };
+  const opts={selectedFetcher:fetcher,override:{LIVE_KY_RENEWAL_HOLD_ENABLED:mode==='disabled'?'false':'true'}};
+  const result=await f.event(opts),allowed=['verified','lost_response'].includes(mode);
+  assert.equal(result.applied,allowed,mode);
+  assert.equal(posts,['verified','lost_response','unchanged'].includes(mode)?1:0,mode);
+  assert.equal(f.count('payment_ledger'),allowed?1:0,mode);
+  if(allowed){assert.equal((await f.event(opts)).reason,'already_applied');assert.equal(posts,1);}
+ }
+});
