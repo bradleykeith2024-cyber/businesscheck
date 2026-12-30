@@ -270,8 +270,17 @@ try{
  await write(reserveRenewal,'in_live_renewal',now+month,now+2*month,now+month,now+month);
  await assert.rejects(write(reserveRenewal,'in_live_other',now+month,now+2*month,now+month,now+month));
  await assert.rejects(write("UPDATE live_ky_renewal_releases SET state='charging',invoice_payment_id='inpay_fixture',payment_id='pi_live_renewal'"));
+ await write("UPDATE memberships SET role='admin' WHERE workspace_id='live-tax-w' AND account_id='live-tax-fixture'");
+ await assert.rejects(write("UPDATE live_ky_renewal_releases SET state='finalizing'"));
+ assert.deepEqual(await rows("SELECT state FROM live_ky_renewal_releases"),[{state:'reserved'}]);
+ await write("UPDATE memberships SET role='owner' WHERE workspace_id='live-tax-w' AND account_id='live-tax-fixture'");
  await write("UPDATE live_ky_renewal_releases SET state='finalizing'");
  await write("UPDATE live_ky_renewal_releases SET state='finalized',invoice_payment_id='inpay_fixture',payment_id='pi_live_renewal'");
+ await write("INSERT INTO refund_reviews(id,workspace_id,provider_payment_id,reason_category) VALUES('live-tax-review-fixture','live-tax-w','pi_live_initial','billing_error')");
+ await assert.rejects(write("UPDATE live_ky_renewal_releases SET state='charging'"));
+ assert.deepEqual(await rows("SELECT state FROM live_ky_renewal_releases"),[{state:'finalized'}]);
+ await write("UPDATE refund_reviews SET status='declined' WHERE id='live-tax-review-fixture'");
+ await assert.rejects(write("UPDATE live_ky_renewal_releases SET state='charging',updated_at=?",now+month+604801));
  await write("UPDATE live_ky_renewal_releases SET state='charging'");
  await write("UPDATE live_ky_renewal_releases SET state='submitted'");
  await assert.rejects(write("UPDATE live_ky_renewal_releases SET state='charging'"));
@@ -286,6 +295,7 @@ try{
  assert.deepEqual(await rows("SELECT gross_minor FROM payment_ledger WHERE workspace_id='live-tax-w' ORDER BY provider_payment_id"),[{gross_minor:5194},{gross_minor:5194}]);
  assert.deepEqual(await rows("SELECT plan_key,period_end FROM billing_accounts WHERE workspace_id='live-tax-w'"),[{plan_key:'business_plus',period_end:now+2*month}]);
  assert.deepEqual(await rows('PRAGMA foreign_key_check'),[]);
+ console.log('PASS: exact D1 Kentucky renewal release rechecks current owner, refund review and release expiry before provider-write reservation.');
  console.log('PASS: real disposable D1 live-shaped signed tax initial and renewal, exact gross, replay protection and paid-through verified using fictional provider reads only.');
 
 }finally{await close();rmSync(dir,{recursive:true,force:true});}

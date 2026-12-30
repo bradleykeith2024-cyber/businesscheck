@@ -252,6 +252,9 @@ test('Kentucky pre-charge renewal guard requires the provider hold, current exac
  f.objects['/v1/payment_intents/pi_renewal'].status='requires_payment_method';
  const reads=f.calls.length;
  assert.equal((await inspectHeldKyRenewal({...req,subscriptionId:'sub_wrong'})).candidateReady,false);assert.equal(f.calls.length,reads);
+ f.sql.exec("INSERT INTO refund_reviews(id,workspace_id,provider_payment_id,reason_category) VALUES('staff-review','w','pi_fixture','billing_error')");
+ assert.equal((await inspectHeldKyRenewal({...req,phase:'open'})).candidateReady,false);assert.equal(f.calls.length,reads);
+ f.sql.exec("UPDATE refund_reviews SET status='declined' WHERE id='staff-review'");
  f.env.LIVE_KY_TAX_REVIEW='{}';assert.equal((await inspectHeldKyRenewal(req)).candidateReady,false);assert.equal(f.calls.length,reads);
  assert.equal(f.count('payment_ledger'),1);assert.equal(f.posts.length,1);
  // Proposal stays separate from production migrations. Exercise exact
@@ -271,6 +274,50 @@ test('Kentucky pre-charge renewal guard requires the provider hold, current exac
  assert.throws(()=>f.sql.exec("UPDATE live_ky_renewal_releases SET state='charging'"));
  assert.throws(()=>f.sql.exec("DELETE FROM live_ky_renewal_releases"));
  assert.equal(f.count('payment_ledger'),1);assert.deepEqual(f.sql.prepare('PRAGMA foreign_key_check').all(),[]);
+});
+
+test('renewal release rechecks eligibility at each provider-write boundary and retains ambiguous outcomes after a later change',async t=>{
+ const f=fixture(t);await f.provision();await f.reserve();
+ f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_fixture',updated_at=? WHERE id='attempt'").run(now+1);
+ const renewal=now+30*86400,end=renewal+30*86400;
+ f.sql.prepare(`INSERT INTO subscription_tax_payments(payment_id,event_id,invoice_id,attempt_id,customer_id,subscription_id,kind,base_minor,tax_minor,gross_minor,currency,country,region,reason_codes,previous_end,period_end,paid_at,recorded_at)
+ VALUES('pi_fixture','evt_fixture','in_fixture','attempt','cus_fixture','sub_fixture','initial',1900,114,2014,'USD','US','KY','["standard_rated"]',NULL,?,?,?)`).run(renewal,now+2,now+2);
+ f.sql.exec(readFileSync(new URL('../server-preparation/stripe-live-ky-renewal-release-proposal.sql',import.meta.url),'utf8'));
+ const reserve=f.sql.prepare(`INSERT INTO live_ky_renewal_releases(invoice_id,subscription_id,attempt_id,previous_end,period_end,base_minor,tax_minor,gross_minor,state,reserved_at,updated_at)
+ VALUES('in_renewal','sub_fixture','attempt',?,?,1900,114,2014,'reserved',?,?)`);
+ assert.throws(()=>reserve.run(renewal,renewal+90*86400,renewal+1,renewal+1));
+ reserve.run(renewal,end,renewal+1,renewal+1);
+ const state=()=>f.sql.prepare('SELECT state FROM live_ky_renewal_releases').get().state;
+ const advance=(next,at=renewal+3)=>f.sql.prepare('UPDATE live_ky_renewal_releases SET state=?,updated_at=?').run(next,at);
+ // Each change occurs after the original reservation. Exercise the same set
+ // before finalizing and before charging, without any network/provider calls.
+ const changed=[
+  () => f.sql.exec("UPDATE memberships SET role='admin' WHERE workspace_id='w' AND account_id='owner'"),
+  () => f.sql.exec("UPDATE billing_accounts SET status='cancelled' WHERE workspace_id='w'"),
+  () => f.sql.prepare("UPDATE billing_accounts SET period_end=? WHERE workspace_id='w'").run(end),
+  () => f.sql.prepare("INSERT INTO account_restrictions(id,account_id,kind,reason,approved_by,starts_at,ends_at) VALUES('block','owner','paid_cooldown','satisfaction_refund','other',?,?)").run(renewal+2,renewal+100),
+  () => f.sql.prepare("INSERT INTO customer_refund_requests(review_id,workspace_id,account_id,payment_id,category,requested_at) VALUES('refund','w','owner','pi_fixture','billing_error',?)").run(renewal+2),
+  () => f.sql.exec("INSERT INTO refund_reviews(id,workspace_id,provider_payment_id,reason_category,status) VALUES('staff-review','w','pi_fixture','billing_error','approved')")
+ ];
+ for(const [prior,next] of [['reserved','finalizing'],['finalized','charging']]){
+  if(prior==='finalized'){
+   advance('finalizing',renewal+2);
+   f.sql.exec("UPDATE live_ky_renewal_releases SET state='finalized',invoice_payment_id='inpay_fixture',payment_id='pi_renewal'");
+  }
+  for(const change of changed){
+   f.sql.exec('SAVEPOINT change');
+   try{change();assert.throws(()=>advance(next),/renewal release eligibility changed/);assert.equal(state(),prior);}
+   finally{f.sql.exec('ROLLBACK TO change; RELEASE change');}
+  }
+  assert.throws(()=>advance(next,renewal+604801),/renewal release eligibility changed/);assert.equal(state(),prior);
+ }
+ advance('charging');
+ // A provider write might already have happened. Preserve reconciliation
+ // state even if an administrative refund review arrives after that boundary.
+ changed.at(-1)();advance('uncertain',renewal+4);assert.equal(state(),'uncertain');
+ assert.throws(()=>advance('charging',renewal+5),/transition refused/);
+ assert.equal(f.count('payment_ledger'),1);assert.equal(f.posts.length,1);
+ assert.deepEqual(f.sql.prepare('PRAGMA foreign_key_check').all(),[]);
 });
 
 function releaseFixture(f){

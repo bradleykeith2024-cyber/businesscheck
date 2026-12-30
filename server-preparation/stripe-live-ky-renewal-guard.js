@@ -98,7 +98,7 @@ export async function inspectHeldKyRenewal({env,request,subscriptionId,invoiceId
    AND p.provider_account_id=k.provider_account_id AND k.provider_account_id=?
    AND NOT EXISTS(SELECT 1 FROM account_restrictions x WHERE x.account_id=a.account_id AND x.kind IN ('permanent','paid_cooldown') AND x.revoked_at IS NULL AND x.starts_at<=? AND (x.ends_at IS NULL OR x.ends_at>?))
    AND NOT EXISTS(SELECT 1 FROM subscription_tax_payments t WHERE t.invoice_id=?)
-   AND NOT EXISTS(SELECT 1 FROM customer_refund_requests q JOIN refund_reviews f ON f.id=q.review_id WHERE q.workspace_id=b.workspace_id AND f.status IN ('pending','approved'))
+   AND NOT EXISTS(SELECT 1 FROM refund_reviews f WHERE f.workspace_id=b.workspace_id AND f.status IN ('pending','approved'))
    `).bind(subscriptionId,mode,env.STRIPE_LIVE_ACCOUNT_ID,now,now,invoiceId).first();
   if(!r||r.provider_subscription_id!==subscriptionId||r.provider_account_id!==env.STRIPE_LIVE_ACCOUNT_ID||!id(r.customer_id,'cus_'))return blocked();
   async function get(path){
