@@ -1,0 +1,95 @@
+# Kentucky-first commercial release — operator readiness checklist
+
+Scope confirmed December 30, 2026: Kentucky customers first; expand to
+reviewed jurisdictions later. No external free pilots. Current catalog:
+Free $0, Business $19/month, Business Pro $49/month, plus applicable tax.
+A taxable KY example is $20.14 and $51.94 gross respectively. No exemption
+or out-of-state rule is implied by these examples.
+
+This is a release checklist, not deployment authorization or an instruction
+to make live provider requests. Production signup, billing, paid AI and
+unattended external actions remain off until release is separately verified.
+Use fictional records and disposable local D1 first. Do not install these
+unnumbered SQL proposals on existing remote databases.
+
+## Independent pre-release gates
+
+- [ ] Verify Kentucky sales-tax account status, assigned filing frequency and
+  first deadline, classification of the actual offering and customer sourcing.
+  Confirm county pre-commencement occupational questionnaire applicability/
+  submission separately from its later annual tax return/payment. Do not
+  assume the annual deadline authorizes business commencement. Sources:
+  https://revenue.ky.gov/Business/Sales-Use-Tax/Pages/default.aspx and
+  https://www.pulaskigov.com/wp-content/uploads/2018/10/ord-220_28-1.pdf.
+- [ ] Verify exact production provider account, catalog, tax behavior, saved
+  customer address digest, support for Kentucky-only pre-payment restriction,
+  no automatic renewal charge while held, account/customer/tenant binding and
+  release handling. No fee-bearing preview, live charge or tax reversal as a
+  rehearsal. Prior controlled sandbox examples already demonstrated gross
+  payment and refund; do not recreate them just to obtain a new receipt.
+- [ ] Review a safe production migration and rollback/recovery rehearsal on
+  separate disposable data. Live refund completion proposal is **not** the
+  sandbox completion proposal; do not combine them. No production migration
+  or merge inferred from green unit tests.
+- [ ] Confirm operator eligibility, session assurance, least-privilege keys
+  and independent authorization for both provider-write and local accounting
+  boundaries. Bind allowlists privately; no credentials, raw addresses or
+  report exports in commits. Review workflow wiring before exposing endpoints.
+- [ ] Confirm production support, privacy/deletion/export, backup recovery,
+  restricted AI spend, security and status monitoring against exact current
+  revision. An isolated staging version can differ from canonical production;
+  do not overwrite staging just to make deployment hashes match.
+- [ ] Confirm controls remain closed when any precondition is absent, and
+  document an explicit production activation plan and kill-switch ownership.
+
+## Draft-only renewal workflow
+
+The indefinite hold must remain in place. The authenticated operator adapter
+is not exposed through a route or scheduler. A held invoice is first verified
+against the exact original subscription, Kentucky billing evidence, period,
+catalog and approved ceiling. A single guarded database claim reserves
+finalization and audit. Finalization must retain auto-advance disabled.
+Before an independent payment claim, re-read the exact open invoice,
+payment intent and verified method, and revalidate account/session and
+refund/risk/ownership state. Any ambiguous provider outcome is marked for
+individual reconciliation; never repeat an ambiguous finalize/pay request.
+An eventual signed paid event, not the operator response, owns entitlement.
+
+Remaining: controlled provider rehearsal for both plans, authenticated
+operator interface, recovery/monitoring of incomplete and uncertain attempts,
+and reviewed production configuration. Do not enable automatic renewal
+collection merely because an initial payment passed.
+
+## Draft-only tax refund accounting
+
+A signed provider event and read-back must establish the full gross refund
+on the exact original approved first purchase, a canceled subscription and
+the exact account/charge/payment/invoice. A monetary observation is not
+completion. Partial, renewal, dispute, zero-tax and unapproved cases require
+individual handling; no legacy no-tax fallback.
+
+An authorized distinct operator reviews the actual matching Stripe Tax
+refund report in the expected account. Private configuration contains only
+the exact audited report reference, invoice and refund IDs, negative base,
+tax and gross amounts, region/currency, reviewer and verification timestamp.
+No raw report or customer identifiers should be placed in comments/logs.
+A separate authenticated completion adapter re-reads provider state and
+writes the exact receipt and existing refund policy in one transaction.
+A signed replay is acknowledged only with matching durable completion and
+current provider proof. No monetary-only webhook acknowledgement.
+
+Remaining: own and rehearse the actual controlled tax refund execution
+(cancellation and gross refund with tax treatment), review real report
+availability and correction paths, controlled operator endpoint, independent
+recovery/monitoring, and final production readiness. The completion adapter
+does not issue a refund, tax reversal or provider write.
+
+## Stop conditions
+
+Stop and reconcile on wrong account/tenant/location, partial or mismatched
+amount, changed address/method, missing tax report, expired/revoked session,
+pending refund, risk/dispute, unexpected prior event, or uncertain write.
+Keep registration/new checkout and renewal execution disabled until the
+required proofs are present. Never waive an unresolved gate to report launch
+completion. No real-world external pilot, spending or customer action is
+authorized by this preparation checklist.

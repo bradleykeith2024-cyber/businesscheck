@@ -82,7 +82,7 @@ async function confirmedCompletion(db,r,receipt,actor){
   x.reversed_gross_minor===receipt.reversedGrossMinor&&x.completed_at===x.refund_created_at&&x.recorded_at===x.reviewed_at&&x.refunded_minor===r.gross_minor&&x.status==='completed'&&x.restrictions===1&&x.audit===1;
 }
 // The route supplies reviewId only. Clock/fetcher injection is for fictional
-// tests, never derived from the HTTP request. No route imports this adapter.
+// tests, never derived from the HTTP request. No route exposes the completion operation.
 export async function completeLiveTaxRefund({request,env,reviewId,clock=()=>Math.floor(Date.now()/1000),fetcher=fetch}){
  try{
   if(env.CUSTOMER_AUTH_ENABLED!=='true'||env.LIVE_TAX_REFUND_COMPLETION_ENABLED!=='true'||env.LIVE_TAX_REFUND_OBSERVATION_ENABLED!=='true'||

@@ -65,6 +65,11 @@ jobs:
           D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
           CLOUDFLARE_SEND_METRICS: 'false'
         run: node tests/d1-incremental-034.mjs
+      - name: Rehearse signed live-shaped tax refund accounting in a separate disposable D1
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-live-tax-refund-completion.mjs
   oidc-signatures:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -77,3 +82,4 @@ jobs:
           node-version: '24'
       - run: npm install --ignore-scripts --no-audit --no-fund
       - run: node --test tests/oidc-signatures.test.mjs
+
