@@ -41,6 +41,8 @@ test('owner-approved standard prices and allowances are consistent in the public
  assert.doesNotMatch(html,/<h2>Professional<\/h2>|<h2>Enterprise<\/h2>|<h2>Business Plus<\/h2>/);
  assert.equal(configuredCustomerAIPolicy(JSON.stringify(example)),null);
  assert.match(html,/Checkout is not available yet/);
+ assert.match(html,/Applicable tax is added separately to paid plans/);
+ assert.doesNotMatch(html,/\$29<\/strong>|\$59<\/strong>/);
  assert.match(html,/web searches also use an AI request/);
 });
 test('complete matching local configuration is true only for diagnostic checks',()=>{
