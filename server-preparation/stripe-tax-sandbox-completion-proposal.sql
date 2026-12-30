@@ -26,38 +26,53 @@ CREATE TABLE sandbox_tax_refund_completion_evidence (
 );
 CREATE TRIGGER sandbox_tax_completion_evidence_guard
 BEFORE INSERT ON sandbox_tax_refund_completion_evidence BEGIN
+ -- D1 has a smaller expression-depth limit than desktop SQLite. Keep
+ -- independent, conjunctive checks in separate statements; all run within
+ -- this same BEFORE trigger, and failure of any aborts the entire insert.
  SELECT CASE WHEN NOT EXISTS(
  SELECT 1 FROM sandbox_tax_refund_observations o
  JOIN subscription_tax_payments t ON t.payment_id=o.payment_id
  JOIN checkout_tax_modes m ON m.attempt_id=t.attempt_id
  JOIN initial_subscription_activations i ON i.payment_id=t.payment_id AND i.attempt_id=t.attempt_id
  JOIN checkout_attempts a ON a.id=t.attempt_id
- JOIN customer_refund_requests q ON q.review_id=o.review_id AND q.payment_id=t.payment_id
- JOIN refund_reviews r ON r.id=q.review_id AND r.provider_payment_id=q.payment_id AND r.workspace_id=q.workspace_id
- JOIN satisfaction_refund_approvals ap ON ap.review_id=q.review_id AND ap.requested_at=q.requested_at
- JOIN payment_ledger p ON p.provider_payment_id=t.payment_id AND p.workspace_id=q.workspace_id
- JOIN billing_accounts b ON b.workspace_id=q.workspace_id
  WHERE o.payment_id=NEW.payment_id AND o.review_id=NEW.review_id AND o.refund_id=NEW.refund_id AND o.invoice_id=NEW.invoice_id
  AND t.invoice_id=o.invoice_id AND t.kind='initial' AND t.country=NEW.country AND t.region=NEW.region AND t.currency=NEW.currency
  AND t.base_minor=o.base_minor AND t.tax_minor=o.tax_minor AND t.gross_minor=o.gross_minor
  AND NEW.reversed_base_minor=-t.base_minor AND NEW.reversed_tax_minor=-t.tax_minor AND NEW.reversed_gross_minor=-t.gross_minor
  AND m.mode='stripe_automatic_exclusive' AND m.environment='sandbox'
  AND a.state='completed' AND substr(a.provider_session_id,1,8)='cs_test_' AND a.amount_minor=t.base_minor
- AND a.account_id=q.account_id AND a.workspace_id=q.workspace_id
  AND i.customer_id=t.customer_id AND i.subscription_id=t.subscription_id AND i.paid_at=t.paid_at AND i.period_end=t.period_end
+ ) THEN RAISE(ABORT,'sandbox tax completion requires matched monetary evidence') END;
+ SELECT CASE WHEN NOT EXISTS(
+ SELECT 1 FROM sandbox_tax_refund_observations o
+ JOIN subscription_tax_payments t ON t.payment_id=o.payment_id
+ JOIN checkout_attempts a ON a.id=t.attempt_id
+ JOIN customer_refund_requests q ON q.review_id=o.review_id AND q.payment_id=t.payment_id
+ JOIN refund_reviews r ON r.id=q.review_id AND r.provider_payment_id=q.payment_id AND r.workspace_id=q.workspace_id
+ JOIN satisfaction_refund_approvals ap ON ap.review_id=q.review_id AND ap.requested_at=q.requested_at
+ WHERE o.payment_id=NEW.payment_id AND o.review_id=NEW.review_id
+ AND a.account_id=q.account_id AND a.workspace_id=q.workspace_id
  AND q.category='satisfaction' AND r.reason_category='satisfaction' AND r.status='approved'
  AND ap.approved_by<>q.account_id AND NEW.reviewed_by<>q.account_id
- AND q.requested_at BETWEEN i.paid_at AND i.paid_at+1209600
+ AND q.requested_at BETWEEN t.paid_at AND t.paid_at+1209600
  AND ap.approved_at<=NEW.refund_created_at AND NEW.refund_created_at<=o.observed_at AND NEW.reviewed_at>=o.observed_at
+ ) THEN RAISE(ABORT,'sandbox tax completion requires individual review') END;
+ SELECT CASE WHEN NOT EXISTS(
+ SELECT 1 FROM subscription_tax_payments t
+ JOIN checkout_attempts a ON a.id=t.attempt_id
+ JOIN payment_ledger p ON p.provider_payment_id=t.payment_id AND p.workspace_id=a.workspace_id
+ JOIN billing_accounts b ON b.workspace_id=a.workspace_id
+ WHERE t.payment_id=NEW.payment_id
  AND p.purpose='subscription' AND p.currency='USD' AND p.status='succeeded' AND p.gross_minor=t.gross_minor AND p.refunded_minor=0
- AND b.provider_subscription_id=i.subscription_id AND b.provider_customer_id=i.customer_id AND b.period_end=i.period_end
+ AND b.provider_subscription_id=t.subscription_id AND b.provider_customer_id=t.customer_id AND b.period_end=t.period_end
  AND b.plan_key=a.plan_key AND b.status IN ('active','cancelled')
- AND NOT EXISTS(SELECT 1 FROM subscription_renewals n WHERE n.subscription_id=i.subscription_id)
- AND NOT EXISTS(SELECT 1 FROM live_payment_risk_observations x WHERE x.payment_id=t.payment_id)
- AND NOT EXISTS(SELECT 1 FROM live_refund_execution_attempts x WHERE x.payment_id=t.payment_id)
- AND NOT EXISTS(SELECT 1 FROM satisfaction_refund_completions c WHERE c.payment_id=t.payment_id)
- AND EXISTS(SELECT 1 FROM payment_sandbox_environment WHERE id=1 AND origin='https://businesscheck-staging.pages.dev' AND purpose='isolated_test_only')
- ) THEN RAISE(ABORT,'sandbox tax completion requires matched reviewed evidence') END;
+ AND NOT EXISTS(SELECT 1 FROM subscription_renewals n WHERE n.subscription_id=t.subscription_id)
+ ) THEN RAISE(ABORT,'sandbox tax completion requires unchanged billing') END;
+ SELECT CASE WHEN EXISTS(SELECT 1 FROM live_payment_risk_observations x WHERE x.payment_id=NEW.payment_id)
+ OR EXISTS(SELECT 1 FROM live_refund_execution_attempts x WHERE x.payment_id=NEW.payment_id)
+ OR EXISTS(SELECT 1 FROM satisfaction_refund_completions c WHERE c.payment_id=NEW.payment_id)
+ OR NOT EXISTS(SELECT 1 FROM payment_sandbox_environment WHERE id=1 AND origin='https://businesscheck-staging.pages.dev' AND purpose='isolated_test_only')
+ THEN RAISE(ABORT,'sandbox tax completion requires isolated reconciliation') END;
 END;
 CREATE TRIGGER sandbox_tax_completion_evidence_no_update BEFORE UPDATE ON sandbox_tax_refund_completion_evidence BEGIN
  SELECT RAISE(ABORT,'sandbox tax completion evidence immutable');
