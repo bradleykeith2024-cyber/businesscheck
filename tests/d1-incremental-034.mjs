@@ -208,18 +208,30 @@ try{
  // Remove the fixture marker, add an unrelated fictitious account/workspace;
  // no production binding, Stripe credential, or real monetary action.
  await write('DELETE FROM payment_sandbox_environment');
+ // Install the KY-only admission proposal as an additional disposable local
+ // migration: this checks D1 parsing and durable trigger enforcement, not
+ // production migration authorization.
+ await close();
+ copyFileSync(fileURLToPath(new URL('../server-preparation/stripe-live-ky-admission-proposal.sql',import.meta.url)),join(dir,'database','037_fixture_ky_admission.sql'));
+ migrate();await connect();
  await write("INSERT INTO accounts(id,email) VALUES('live-tax-fixture','live-tax-fixture@example.test')");
  await write("INSERT INTO workspaces(id,name) VALUES('live-tax-w','Fictional live-shaped tax')");
  await write("INSERT INTO memberships VALUES('live-tax-w','live-tax-fixture','owner')");
+ const loc={country:'US',state:'KY',postal_code:'40601',city:'Fictional',line1:'1 Example Street',line2:null};
+ const kyKey='01'.repeat(32),kyVersion='fictional-ky-1',kyDigest=createHmac('sha256',Buffer.from(kyKey,'hex')).update(JSON.stringify(['acct_fixture','live-tax-fixture','live-tax-w','live-tax-attempt','cus_live_fixture','kentucky_only',kyVersion,loc.country,loc.state,loc.postal_code,loc.city,loc.line1,loc.line2??''])).digest('hex');
+ await write("INSERT INTO live_ky_customer_provisions(workspace_id,account_id,provision_id,provider_account_id,state,created_at,updated_at) VALUES('live-tax-w','live-tax-fixture','live-tax-provision','acct_fixture','creating',?,?)",now,now);
+ await write("UPDATE live_ky_customer_provisions SET state='ready',customer_id='cus_live_fixture' WHERE workspace_id='live-tax-w'");
  await write("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at) VALUES('live-tax-attempt','live-tax-w','live-tax-fixture','business_plus','price_fixture_b',4900,?,?)",now,now);
  await write("INSERT INTO checkout_tax_modes VALUES('live-tax-attempt','live',?)",taxMode);
+ await write("INSERT INTO live_ky_checkout_admissions VALUES('live-tax-attempt','live-tax-w','live-tax-fixture','cus_live_fixture','acct_fixture',?,?,'KY',?,?)",kyVersion,kyDigest,now,now+300);
  await write("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_tax_fixture' WHERE id='live-tax-attempt'");
  const liveOrigin='https://businesscheckai.com',liveKey='rk_'+'live_'+'x'.repeat(24),signing='whsec_fictional',month=2592000;
  const liveEnv={DB:platform.env.DB,LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_MODE:taxMode,
+  LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',LIVE_KY_ADDRESS_DIGEST_KEY:kyKey,
   LIVE_TAX_COLLECTION_POLICY:JSON.stringify({country:'US',regions:['KY'],zeroTaxRules:[]}),STRIPE_LIVE_RESTRICTED_KEY:liveKey,STRIPE_LIVE_ACCOUNT_ID:'acct_fixture',
   STRIPE_LIVE_WEBHOOK_SECRET:signing,LIVE_SUBSCRIPTION_POLICY:JSON.stringify(policy),LIVE_CHECKOUT_ENABLED:'false',PUBLIC_REGISTRATION_ENABLED:'false'};
  const liveObjects={account:{object:'account',id:'acct_fixture'}};
- const metadata={checkout_id:'live-tax-attempt',workspace_id:'live-tax-w',purpose:'subscription',tax_mode:taxMode},loc={country:'US',state:'KY',postal_code:'40601'};
+ const metadata={checkout_id:'live-tax-attempt',workspace_id:'live-tax-w',purpose:'subscription',tax_mode:taxMode};
  const automaticTax={enabled:true,status:'complete',liability:{type:'self'}},price={id:'price_fixture_b',livemode:true,unit_amount:4900,currency:'usd',tax_behavior:'exclusive',recurring:{interval:'month',interval_count:1,usage_type:'licensed'}};
  const list=x=>({object:'list',has_more:false,data:[x]});
  function livePayment(renewal=false){
@@ -244,11 +256,19 @@ try{
   return reconcileLiveTaxPaidEvent({env:liveEnv,request:new Request(liveOrigin+'/api/stripe-webhook-live',{method:'POST'}),rawBody:new TextEncoder().encode(payload),signature,now:at,fetcher:liveFetcher});
  }
  livePayment();
+ liveObjects['invoices/in_live_initial'].customer_address={...loc,line1:'2 Example Street'};
+ assert.equal((await liveEvent('checkout.session.completed','evt_live_bad_address','cs_live_tax_fixture',now)).applied,false);
+ assert.deepEqual(await rows("SELECT gross_minor FROM payment_ledger WHERE workspace_id='live-tax-w'"),[]);
+ livePayment();
  assert.deepEqual(await liveEvent('checkout.session.completed','evt_live_tax_initial','cs_live_tax_fixture',now),{applied:true});
  const initialReads=liveReads;
  assert.equal((await liveEvent('checkout.session.completed','evt_live_tax_initial','cs_live_tax_fixture',now)).reason,'already_applied');
  assert.equal(liveReads,initialReads);
  const nextInvoice=livePayment(true);
+ liveObjects['invoices/'+nextInvoice].customer_address={...loc,postal_code:'40508'};
+ assert.equal((await liveEvent('invoice.paid','evt_live_tax_bad_renewal',nextInvoice,now+month)).applied,false);
+ assert.deepEqual(await rows("SELECT period_end FROM billing_accounts WHERE workspace_id='live-tax-w'"),[{period_end:now+month}]);
+ livePayment(true);
  assert.deepEqual(await liveEvent('invoice.paid','evt_live_tax_renewal',nextInvoice,now+month),{applied:true});
  assert.equal((await liveEvent('invoice.paid','evt_live_tax_renewal_duplicate',nextInvoice,now+month)).reason,'already_applied');
  assert.deepEqual(await rows("SELECT gross_minor FROM payment_ledger WHERE workspace_id='live-tax-w' ORDER BY provider_payment_id"),[{gross_minor:5194},{gross_minor:5194}]);
@@ -257,3 +277,4 @@ try{
  console.log('PASS: real disposable D1 live-shaped signed tax initial and renewal, exact gross, replay protection and paid-through verified using fictional provider reads only.');
 
 }finally{await close();rmSync(dir,{recursive:true,force:true});}
+
