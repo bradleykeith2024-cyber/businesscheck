@@ -44,3 +44,39 @@ candidate treatment supports only collection with active registration or a
 specifically reviewed no-collection decision; other lawful complex
 exemptions, local variations, and registered non-collection cases require a
 separate reviewed implementation rather than a default.
+
+## Saved-address pre-payment candidate (Dec 30 continuation)
+
+The current Stripe [full-page tax collection guide](https://docs.stripe.com/payments/checkout/taxes?ui=full-page)
+documents using a Customer v1's validated saved billing address, rather than
+the address entered during Checkout, provided no shipping address takes
+priority and no automatic address update is enabled. It documents
+`tax.automatic_tax` values `supported` and `not_collecting` as location
+validation states, not as a determination of our legal collection obligations.
+This is the candidate approach; it does not establish an actual US-only
+billing country lock or independent address correctness.
+
+`prepareSavedTaxAddressCandidate` now checks the complete 51-region policy,
+the reviewed product tax code, exact server-owned workspace/customer/attempt,
+live account identity, recent provider Customer snapshot, full US saved
+billing address, absence of a shipping override/exemption, and expected
+provider location status. It binds the private short-lived reservation to
+all these owner/customer/attempt identifiers, policy version and a keyed
+address fingerprint, not plaintext street/postal details. A changed address,
+customer, ownership, policy or expired reservation fails closed. A successful
+result proposes Checkout with `customer_update.address=never`,
+`customer_update.shipping=never`, no shipping collection and automatic tax;
+it always returns `paymentAllowed:false`. No actual receipt, customer,
+Checkout session or authorization is created here.
+
+Before release, implement authenticated server-only customer creation/update
+with verified ownership and durable lock, review the exact supported Customer
+tax fields and actual Checkout behavior in a disposable sandbox, ensure
+portal/customer-address changes are disabled or routed through the same
+admission lock, test payment-method billing country conflicts and customer
+address update races, expiration and renewal address changes. Stripe sees
+the saved address; do not represent this as verified real-world residency.
+Confirm transaction-level tax reasons, no-collection policy, correct invoice
+location, renewal and refund reconciliation. Do not expose the fingerprint or
+raw customer address in logs, browser responses, or GitHub. No paid provider
+call was made for this candidate.

@@ -52,3 +52,51 @@ test('a provider zero cannot substitute for nexus or local review, and collectio
   assert.equal(reviewedUsTaxTreatment(raw,now,{country:'US',region:'KY'}),null);
  }
 });
+
+import {prepareSavedTaxAddressCandidate} from '../server-preparation/stripe-live-saved-tax-address.js';
+function addressFixture(){
+ const rawPolicy=JSON.stringify(fixture());
+ return {rawPolicy,now,customerObservedAt:now,liveAccountId:'acct_fixture',observedAccountId:'acct_fixture',verifiedProductTaxCode:'txcd_10103001',
+  binding:{workspaceId:'w',accountId:'owner',attemptId:'attempt',customerId:'cus_fixture'},
+  customer:{id:'cus_fixture',object:'customer',livemode:true,shipping:null,tax_exempt:'none',address:{country:'US',state:'KY',postal_code:'40601',city:'Fictional',line1:'1 Example Street',line2:null},tax:{automatic_tax:'supported'}},
+  privateDigestKey:new Uint8Array(32).fill(1)};
+}
+test('saved verified Stripe address candidate includes immutable checkout contract but no payment permission or raw address',async()=>{
+ const f=addressFixture(),r=await prepareSavedTaxAddressCandidate(f);
+ assert.equal(r.candidateReady,true);assert.equal(r.paymentAllowed,false);
+ assert.deepEqual(r.checkoutContract,{customer:'cus_fixture',automatic_tax:{enabled:true},customer_update:{address:'never',shipping:'never'},billing_address_collection:'auto'});
+ assert.equal(r.disposition,'collect');assert.equal(r.evidence.region,'KY');assert.match(r.evidence.addressDigest,/^[a-f0-9]{64}$/);
+ assert.equal(JSON.stringify(r).includes(f.customer.address.line1),false);
+ assert.equal(JSON.stringify(r).includes(f.customer.address.postal_code),false);
+ assert.equal((await prepareSavedTaxAddressCandidate({...f,now:now+30,customerObservedAt:now+30,priorEvidence:r.evidence})).evidence.addressDigest,r.evidence.addressDigest);
+});
+test('saved customer address admission rejects incomplete nationwide review, foreign addresses, stale reads, shipping override, wrong customer and unreviewed product',async()=>{
+ for(const kind of ['policy','country','territory','zip','street','shipping','wrong_id','account','stale','tax','product','test_mode','exempt','key']){
+  const f=addressFixture();
+  if(kind==='policy'){const p=fixture();p.states=p.states.slice(0,50);f.rawPolicy=JSON.stringify(p);}
+  if(kind==='country')f.customer.address.country='CA';
+  if(kind==='territory')f.customer.address.state='PR';
+  if(kind==='zip')f.customer.address.postal_code='bad';
+  if(kind==='street')f.customer.address.line1='';
+  if(kind==='shipping')f.customer.shipping={address:{country:'CA'}};
+  if(kind==='wrong_id')f.customer.id='cus_other';
+  if(kind==='account')f.observedAccountId='acct_other';
+  if(kind==='stale')f.customerObservedAt=now-61;
+  if(kind==='tax')f.customer.tax.automatic_tax='not_collecting';
+  if(kind==='product')f.verifiedProductTaxCode='txcd_10000000';
+  if(kind==='test_mode')f.customer.livemode=false;
+  if(kind==='exempt')f.customer.tax_exempt='exempt';
+  if(kind==='key')f.privateDigestKey=new Uint8Array(16);
+  const r=await prepareSavedTaxAddressCandidate(f);assert.equal(r.candidateReady,false,kind);assert.equal(r.paymentAllowed,false,kind);
+ }
+});
+test('reviewed no-collection candidate only accepts valid provider location and prior reservation matches within expiry',async()=>{
+ const f=addressFixture();f.customer.address.state='IN';f.customer.tax.automatic_tax='not_collecting';
+ const r=await prepareSavedTaxAddressCandidate(f);
+ assert.equal(r.candidateReady,true);assert.equal(r.disposition,'no_collection');assert.deepEqual(r.approvedZeroReasons,['not_collecting']);
+ const changed={...f.customer,address:{...f.customer.address,line1:'2 Example Street'}};
+ assert.equal((await prepareSavedTaxAddressCandidate({...f,customer:changed,priorEvidence:r.evidence})).candidateReady,false);
+ assert.equal((await prepareSavedTaxAddressCandidate({...f,binding:{...f.binding,workspaceId:'other'},priorEvidence:r.evidence})).candidateReady,false);
+ assert.equal((await prepareSavedTaxAddressCandidate({...f,now:now+301,customerObservedAt:now+301,priorEvidence:r.evidence})).candidateReady,false);
+ assert.equal((await prepareSavedTaxAddressCandidate({...f,customer:{...f.customer,tax:{automatic_tax:'unrecognized'}}})).candidateReady,false);
+});
