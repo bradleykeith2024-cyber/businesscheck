@@ -51,6 +51,15 @@ export async function verifiedPilotAdmission(identity,env,request){
  if(identity?.emailVerified!==true)return false;
  const email=normalize(identity.email);if(!email)return false;
  const origin=sandboxRequestOrigin(request,env);
+ // Temporary, owner-designated internal acceptance identity, scoped to this
+ // sandbox branch. Preserve the encrypted existing allowlist and reject all
+ // other identities; never allow this path on a live/preview host or marker.
+ const acceptanceEmail=normalize(env.CUSTOMER_STAGING_ACCEPTANCE_EMAIL);
+ if(origin&&env.CUSTOMER_STAGING_ACCEPTANCE_ENABLED==='true'&&env.CUSTOMER_PILOT_ENABLED==='true'&&
+    env.OIDC_LOGIN_ENABLED==='true'&&env.OIDC_REDIRECT_URI===origin+'/api/auth-callback'&&
+    new URL(request.url).pathname==='/api/auth-callback'&&env.WORKSPACE_PRIVACY_ENABLED==='true'&&
+    env.CUSTOMER_EXTERNAL_PILOT_ENABLED!=='true'&&pilotEmailList(env)&&acceptanceEmail===email&&
+    await sandboxMarkerVerified(env.DB,origin))return true;
  if(!origin||!externalPilotConfiguration(env,origin).admissionConfigured||!externalPilotEmailList(env)?.includes(email))return false;
  return sandboxMarkerVerified(env.DB,origin);
 }
