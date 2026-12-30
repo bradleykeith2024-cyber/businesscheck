@@ -79,9 +79,10 @@ export async function verifyHeldKyRenewalSnapshot({receipt,customer,subscription
 // Read exact durable ownership and previous paid-through, then read the
 // authenticated provider account/customer/subscription/invoice. No provider
 // mutation, raw address, fingerprint, or customer ID leaves this function.
-export async function inspectHeldKyRenewal({env,request,subscriptionId,invoiceId,phase,now,fetcher=fetch}={}){
+async function inspect({env,request,subscriptionId,invoiceId,phase,now,fetcher=fetch}={},release=false){
  try{
-  if(new URL(request.url).origin!==PUBLIC_ORIGIN||env.LIVE_KY_RENEWAL_REHEARSAL_ENABLED!=='true'||env.LIVE_CHECKOUT_ENABLED!=='false'||env.PUBLIC_REGISTRATION_ENABLED!=='false'||
+  if(new URL(request.url).origin!==PUBLIC_ORIGIN||env.LIVE_KY_RENEWAL_REHEARSAL_ENABLED!=='true'||
+   (release?(env.LIVE_KY_RENEWAL_EXECUTION_ENABLED!=='true'||env.LIVE_KY_RENEWAL_RELEASE_READY!=='true'):(env.LIVE_CHECKOUT_ENABLED!=='false'||env.PUBLIC_REGISTRATION_ENABLED!=='false'))||
    env.LIVE_TAX_MODE!==mode||env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only'||!id(subscriptionId,'sub_')||!id(invoiceId,'in_')||!time(now)||
    !reviewedKyTaxTreatment(env.LIVE_KY_TAX_REVIEW,now,{country:'US',region:'KY'})||!/^rk_live_[A-Za-z0-9_]{16,}$/.test(env.STRIPE_LIVE_RESTRICTED_KEY??'')||
    !id(env.STRIPE_LIVE_ACCOUNT_ID,'acct_')||!policyKey(env)||!env.DB)return blocked();
@@ -109,7 +110,9 @@ export async function inspectHeldKyRenewal({env,request,subscriptionId,invoiceId
   const [customer,subscription,invoice]=await Promise.all([get('customers/'+r.customer_id+'?expand%5B%5D=tax'),get('subscriptions/'+subscriptionId),get('invoices/'+invoiceId)]);
   if(invoice?.id!==invoiceId)return blocked();
   const snapshot=await verifyHeldKyRenewalSnapshot({receipt:r,customer,subscription,invoice,privateDigestKey:policyKey(env),now,phase});
-  if(!snapshot.candidateReady||phase!=='open')return snapshot;
+  if(!snapshot.candidateReady)return snapshot;
+  const binding=release?{attemptId:r.attempt_id,ownerAccountId:r.account_id,workspaceId:r.workspace_id,customerId:r.customer_id,subscriptionId,invoiceId}:{};
+  if(phase!=='open')return {...snapshot,...binding};
   // Future explicit payment needs a single default InvoicePayment and a
   // saved card attached to this customer, never a competing/partial payment.
   // Refuse legacy Sources and let a future reviewed pay adapter specify this
@@ -123,6 +126,10 @@ export async function inspectHeldKyRenewal({env,request,subscriptionId,invoiceId
   const [paymentIntent,paymentMethod]=await Promise.all([get('payment_intents/'+paymentId),get('payment_methods/'+paymentMethodId)]);
   const verified=verifyKyUnpaidDefaultInvoicePayment({invoiceId,customerId:r.customer_id,grossMinor:snapshot.grossMinor,invoicePayments,paymentIntent,paymentMethodId,paymentMethod});
   if(!verified.verified)return blocked();
-  return {...snapshot,invoicePaymentVerified:true};
+  return {...snapshot,...binding,invoicePaymentVerified:true,...(release?{invoicePaymentId:verified.invoicePaymentId,paymentId:verified.paymentId,paymentMethodId}:{})};
  }catch{return blocked();}
 }
+export async function inspectHeldKyRenewal(args){return inspect(args);}
+// Internal only: exact provider IDs are needed by the privileged, durable
+// release adapter. Never route this private proof into a browser response.
+export async function inspectHeldKyRenewalForRelease(args){return inspect(args,true);}

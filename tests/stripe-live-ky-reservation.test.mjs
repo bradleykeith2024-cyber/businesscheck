@@ -187,8 +187,7 @@ test('paid event address evidence binds frozen invoice and initial checkout to t
  assert.equal(f.count('payment_ledger'),0);
 });
 
-test('Kentucky pre-charge renewal guard requires the provider hold, current exact customer and frozen invoice addresses, reviewed amounts and zero payment attempts',async t=>{
- const {verifyHeldKyRenewalSnapshot,inspectHeldKyRenewal}=await import('../server-preparation/stripe-live-ky-renewal-guard.js');
+async function heldRenewalFixture(t){
  const f=fixture(t);await f.provision();await f.reserve();
  f.sql.prepare("UPDATE checkout_attempts SET state='open',provider_session_id='cs_live_fixture',updated_at=? WHERE id='attempt'").run(now+1);
  const renewal=now+30*86400,end=renewal+30*86400;
@@ -206,6 +205,11 @@ test('Kentucky pre-charge renewal guard requires the provider hold, current exac
   automatic_tax:{enabled:true,liability:{type:'self'}},default_tax_rates:[],metadata:{checkout_id:'attempt',workspace_id:'w',purpose:'subscription',tax_mode:mode},latest_invoice:invoice.id,
   items:{has_more:false,data:[{id:'si_fixture',quantity:1,price:f.objects['/v1/prices/price_business'],current_period_start:renewal,current_period_end:end}]}};
  const args={receipt,customer:f.customer,subscription,invoice,privateDigestKey:digestKey,now:renewal+1,phase:'draft'};
+ return {f,renewal,end,receipt,invoice,subscription,args};
+}
+test('Kentucky pre-charge renewal guard requires the provider hold, current exact customer and frozen invoice addresses, reviewed amounts and zero payment attempts',async t=>{
+ const {verifyHeldKyRenewalSnapshot,inspectHeldKyRenewal}=await import('../server-preparation/stripe-live-ky-renewal-guard.js');
+ const {f,renewal,end,receipt,invoice,subscription,args}=await heldRenewalFixture(t);
  const result=await verifyHeldKyRenewalSnapshot(args);
  assert.deepEqual(result,{candidateReady:true,paymentAllowed:false,reason:'verified_held_draft',baseMinor:1900,taxMinor:114,grossMinor:2014,currency:'USD',periodStart:renewal,periodEnd:end});
  const open={...invoice,status:'open',status_transitions:{...invoice.status_transitions,finalized_at:renewal+1}};
@@ -339,6 +343,74 @@ function releaseFixture(f){
  const args={...f.args,confirmation:'START PAID SUBSCRIPTION',provisionId:'provision',attemptId:'attempt'};
  return patch=>createLiveKyTaxCheckout({...args,...patch});
 }
+async function executionFixture(t){
+ const {f,renewal,invoice,subscription}=await heldRenewalFixture(t);releaseFixture(f);
+ const operatorToken='b'.repeat(64),operatorHash=createHash('sha256').update(operatorToken).digest('hex');
+ f.sql.prepare("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'other',?,?)").run(operatorHash,renewal-10,renewal+3600);
+ Object.assign(f.env,{LIVE_KY_RENEWAL_REHEARSAL_ENABLED:'true',LIVE_KY_RENEWAL_EXECUTION_ENABLED:'true',LIVE_KY_RENEWAL_OPERATOR_ACCOUNTS:'["other"]',
+  LIVE_KY_TAX_REVIEW:JSON.stringify({...JSON.parse(rawPolicy),reviewedAt:renewal-1,expiresAt:renewal+86400})});
+ f.objects['/v1/subscriptions/sub_fixture']=subscription;f.objects['/v1/invoices/in_renewal']=invoice;
+ subscription.default_source=null;subscription.default_payment_method='pm_fixture';
+ f.objects['/v1/invoice_payments']={object:'list',url:'/v1/invoice_payments',has_more:false,data:[{object:'invoice_payment',id:'inpay_fixture',livemode:true,invoice:'in_renewal',is_default:true,
+  amount_requested:2014,amount_paid:null,currency:'usd',status:'open',status_transitions:{paid_at:null,canceled_at:null},payment:{type:'payment_intent',payment_intent:'pi_renewal'}}]};
+ f.objects['/v1/payment_intents/pi_renewal']={object:'payment_intent',id:'pi_renewal',livemode:true,customer:'cus_fixture',currency:'usd',amount:2014,amount_received:0,amount_capturable:0,
+  latest_charge:null,capture_method:'automatic',confirmation_method:'automatic',payment_method_types:['card'],status:'requires_payment_method',payment_method:null};
+ f.objects['/v1/payment_methods/pm_fixture']={object:'payment_method',id:'pm_fixture',livemode:true,customer:'cus_fixture',type:'card'};
+ const posts=[],state=()=>f.sql.prepare('SELECT state FROM live_ky_renewal_releases').get()?.state;
+ const fetcher=async(url,options)=>{
+  if(options.method==='GET')return f.args.fetcher(url,options);
+  const action=new URL(url).pathname.split('/').at(-1);assert.equal(url,'https://api.stripe.com/v1/invoices/in_renewal/'+action);
+  assert.equal(options.headers['Idempotency-Key'],'businesscheck/ky-renewal/'+action+'/in_renewal');assert.equal(options.headers.Authorization,'Bearer '+key);posts.push(action);
+  const params=Object.fromEntries(new URLSearchParams(options.body));
+  if(action==='finalize'){
+   assert.equal(state(),'finalizing');assert.deepEqual(params,{auto_advance:'false'});
+   if(f.failFinalize)throw Error('ambiguous finalize');
+   Object.assign(invoice,{status:'open',default_source:null,default_payment_method:null,status_transitions:{...invoice.status_transitions,finalized_at:renewal+1}});
+  }else{
+   assert.equal(action,'pay');assert.equal(state(),'charging');assert.deepEqual(params,{payment_method:'pm_fixture',off_session:'true',forgive:'false',paid_out_of_band:'false'});
+   if(f.failCharge)throw Error('ambiguous charge');
+   Object.assign(invoice,{status:'paid',amount_paid:2014,amount_remaining:0});
+  }
+  return Response.json(invoice);
+ };
+ const {executeHeldKyRenewal}=await import('../server-preparation/stripe-live-ky-renewal-release.js');
+ const run=(phase,patch={})=>executeHeldKyRenewal({env:f.env,request:f.request(origin,operatorToken),subscriptionId:'sub_fixture',invoiceId:'in_renewal',phase,
+  confirmation:phase==='finalize'?'FINALIZE HELD RENEWAL':'CHARGE HELD RENEWAL',clock:()=>renewal+1,fetcher,...patch});
+ return {f,posts,state,run,renewal};
+}
+test('privileged two-step renewal execution claims and audits once before each fictional Stripe request, never grants paid access',async t=>{
+ const {f,posts,state,run,renewal}=await executionFixture(t);
+ assert.equal((await run('charge')).advanced,false);assert.deepEqual(posts,[]);
+ f.env.LIVE_KY_RENEWAL_EXECUTION_ENABLED='false';assert.equal((await run('finalize')).advanced,false);f.env.LIVE_KY_RENEWAL_EXECUTION_ENABLED='true';
+ assert.equal((await run('finalize',{request:f.request()})).advanced,false);assert.equal((await run('finalize',{confirmation:'bad'})).advanced,false);assert.deepEqual(posts,[]);
+ f.env.LIVE_KY_RENEWAL_OPERATOR_ACCOUNTS='["owner","other"]';
+ f.sql.prepare("UPDATE account_sessions SET expires_at=? WHERE account_id='owner'").run(renewal+3600);
+ assert.equal((await run('finalize',{request:f.request()})).advanced,false);assert.deepEqual(posts,[]);
+ assert.deepEqual(await run('finalize'),{advanced:true,paymentConfirmed:false,reason:'finalized_held_invoice'});assert.equal(state(),'finalized');
+ assert.equal((await run('finalize')).advanced,false);assert.deepEqual(posts,['finalize']);
+ f.sql.exec("INSERT INTO refund_reviews(id,workspace_id,provider_payment_id,reason_category) VALUES('new-review','w','pi_fixture','billing_error')");
+ assert.equal((await run('charge')).advanced,false);assert.deepEqual(posts,['finalize']);assert.equal(state(),'finalized');
+ f.sql.exec("UPDATE refund_reviews SET status='declined' WHERE id='new-review'");
+ assert.deepEqual(await run('charge'),{advanced:true,paymentConfirmed:false,reason:'submitted_awaiting_signed_reconciliation'});assert.equal(state(),'submitted');
+ assert.equal((await run('charge')).advanced,false);assert.deepEqual(posts,['finalize','pay']);
+ assert.deepEqual(f.sql.prepare("SELECT actor_id,reason_code FROM admin_audit WHERE action='reserve_ky_renewal' ORDER BY reason_code").all().map(r=>({...r})),[{actor_id:'other',reason_code:'charge'},{actor_id:'other',reason_code:'finalize'}]);
+ assert.equal(f.count('payment_ledger'),1);assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,renewal);
+});
+test('concurrent privileged actions can claim each provider write at most once',async t=>{
+ const {posts,state,run}=await executionFixture(t);
+ const finalizations=await Promise.all([run('finalize'),run('finalize')]);
+ assert.equal(finalizations.filter(r=>r.advanced).length,1);assert.deepEqual(posts,['finalize']);assert.equal(state(),'finalized');
+ const payments=await Promise.all([run('charge'),run('charge')]);
+ assert.equal(payments.filter(r=>r.advanced).length,1);assert.deepEqual(posts,['finalize','pay']);assert.equal(state(),'submitted');
+});
+test('ambiguous provider response cannot be replayed, even with repeated operator confirmation',async t=>{
+ for(const phase of ['finalize','charge']){
+  const {f,posts,state,run}=await executionFixture(t);
+  if(phase==='finalize')f.failFinalize=true;else{assert.equal((await run('finalize')).advanced,true);f.failCharge=true;}
+  assert.deepEqual(await run(phase),{advanced:false,paymentConfirmed:false,reason:'renewal_reconciliation_required'});assert.equal(state(),'uncertain');
+  const count=posts.length;assert.equal((await run(phase)).advanced,false);assert.equal(posts.length,count);assert.equal(f.count('payment_ledger'),1);
+ }
+});
 test('gated KY Checkout creation uses durable verified saved Customer, no editable consumption address, tax-inclusive provider total and exact hosted URL',async t=>{
  for(const plan of ['business','business_plus']){
   const f=fixture(t),create=releaseFixture(f);
