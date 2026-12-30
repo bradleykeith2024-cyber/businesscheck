@@ -36,7 +36,10 @@ export function verifyFullTaxedRefund({record,invoice,paymentIntent,charge,refun
  charge.currency!=='usd'||charge.amount!==gross||charge.amount_captured!==gross||
  charge.paid!==true||charge.captured!==true||charge.disputed!==false||
  charge.refunded!==true||charge.amount_refunded!==gross||charge.payment_method_details?.type!=='card')return null;
- if(!typed(refund,'refund',live)||!id(refund.id,'re_')||
+ // Stripe Refund omits livemode. The authenticated provider read plus the
+ // exact linked charge, intent, invoice and subscription establish mode.
+ // If a provider explicitly includes livemode, it must still match.
+ if(refund?.object!=='refund'||(Object.hasOwn(refund,'livemode')&&refund.livemode!==live)||!id(refund.id,'re_')||
  refund.charge!==charge.id||refund.payment_intent!==paymentIntent.id||
  refund.currency!=='usd'||refund.amount!==gross||refund.status!=='succeeded'||
  !time(refund.created)||refund.created<record.paid_at||refund.created>now)return null;

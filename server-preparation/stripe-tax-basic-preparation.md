@@ -155,6 +155,14 @@ reviewed collection region is Kentucky only; review other regions before
 admission. Do not infer exemption from `not_collecting` or enable checkout
 based on these previews.
 
+## Isolated staging acceptance — December 30, 2026
+
+- The two controlled fictional checkout workspaces completed genuine **test-mode** hosted Checkout at the approved monthly prices. Exact captured invoice amounts were USD 20.14 (19.00 base, 1.14 KY tax) and USD 51.94 (49.00 base, 2.94 KY tax). Signed initial Checkout/invoice delivery and the durable staging ledger matched; both plans activated in staging before the refund tests. No real card was used.
+- After separate test administrator approval, only the two matching test subscriptions were canceled without proration or a final invoice. Full refunds succeeded in Stripe for both captured gross amounts. Neither purchase had a prior refund. No live payment, subscription, refund, or customer restriction was created.
+- Real Stripe Refund responses omit `livemode`. The staged monetary observation was initially absent because both the authenticated reader and the evidence helper incorrectly required that field. The fix restricts the exception to an exact authenticated Refund read, checks any explicit mode, and retains exact mode checks on the linked charge, invoice, intent, subscription, and signed event. Targeted local tests passed 13/13 including wrong identity, wrong mode, replay, signed endpoint handling, and tax report hold. The staging-only fix was deployed and AI/database CI passed. Temporary staging admin access was restored and verified off; new tax checkout remains closed.
+- Provider refunds are confirmed; **end-to-end app monetary observation and tax-report adjustment remain pending**. Six exact refund/cancellation events had pending delivery when last inspected. Allow authentic provider retries or explicitly authorized resend of those events only; never issue another refund or manually mark completed. The refund-review and entitlement hold is intentional until report evidence is matched. Tax-reporting data may lag, and a missing row is not evidence of a zero reversal. Real provider renewal simulations separate from app-linked checkouts are not end-to-end app renewal acceptance.
+- This staging evidence does not authorize merging, applying a production migration, enabling registration or live charges, or finalizing account restrictions. The tax-aware live path, production migration/recovery and filing/operational gates remain incomplete.
+
 ## Still blocking paid launch
 
 1. Confirm final tax registrations, product tax code, exact exclusive prices,

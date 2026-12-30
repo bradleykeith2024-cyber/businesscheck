@@ -67,7 +67,13 @@ export async function taxSandboxReader({secret,expectedAccountId,fetcher=fetch})
   const response=await fetcher(root+path,{method:'GET',redirect:'manual',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2026-12-16.endive'},signal:AbortSignal.timeout(10000)});
   if(!response.ok)throw Error('Tax sandbox provider read failed');
   const obj=await response.json();
-  if(path!=='account'&&obj.object!=='list'&&obj.livemode!==false)throw Error('Tax sandbox mode mismatch');
+  // Refund objects omit livemode in Stripe's current API. Scope the
+  // exception to an exact refund read under the verified test account;
+  // refund reconciliation must separately verify its linked charge and intent.
+  if(path.startsWith('refunds/')){
+   if(obj?.object!=='refund'||obj.id!==path.slice('refunds/'.length)||
+    (Object.hasOwn(obj,'livemode')&&obj.livemode!==false))throw Error('Tax sandbox refund mismatch');
+  }else if(path!=='account'&&obj.object!=='list'&&obj.livemode!==false)throw Error('Tax sandbox mode mismatch');
   return obj;
  }
  const a=await get('account');

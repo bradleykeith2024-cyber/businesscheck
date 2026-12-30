@@ -157,7 +157,7 @@ test('signed refund evidence for each approved initial purchase verifies gross o
   const event=patch=>f.event({type:'refund.updated',id:'evt_refund',objectId:'re_fixture',at:now+30,handler:reconcileTaxSandboxRefund,...patch});
   Object.assign(f.objects['/v1/charges/ch_fixture'],{refunded:true,amount_refunded:f.gross});
   Object.assign(f.objects['/v1/subscriptions/sub_fixture'],{status:'canceled',ended_at:now+20});
-  f.objects['/v1/refunds/re_fixture']={object:'refund',livemode:false,id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now+25};
+  f.objects['/v1/refunds/re_fixture']={object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now+25};
   const calls=f.calls.length;assert.equal((await event({signature:'invalid'})).reason,'invalid_signature');assert.equal(f.calls.length,calls);
   assert.equal((await event()).verified,false);
   f.sql.prepare("INSERT INTO customer_refund_requests VALUES('review','w','owner','pi_fixture','satisfaction',?)").run(now+1);
@@ -165,7 +165,9 @@ test('signed refund evidence for each approved initial purchase verifies gross o
   const refund=f.objects['/v1/refunds/re_fixture'];refund.amount=f.base;
   assert.equal((await event()).verified,false);refund.amount=f.gross;refund.status='pending';
   assert.equal((await event()).verified,false);refund.status='succeeded';refund.livemode=true;
-  assert.equal((await event()).verified,false);refund.livemode=false;
+  assert.equal((await event()).verified,false);delete refund.livemode;
+  refund.id='re_wrong';assert.equal((await event()).verified,false);refund.id='re_fixture';
+  f.objects['/v1/charges/ch_fixture'].livemode=true;assert.equal((await event()).verified,false);f.objects['/v1/charges/ch_fixture'].livemode=false;
   assert.deepEqual(await event(),{verified:true,taxReportVerified:false,completionAllowed:false,baseMinor:f.base,taxMinor:f.tax,grossMinor:f.gross,currency:'USD'});
   assert.equal((await event()).verified,true);
   assert.equal(f.sql.prepare("SELECT status FROM refund_reviews WHERE id='review'").get().status,'approved');
@@ -223,7 +225,7 @@ test('signed durable tax-mode checkout and refund monetary observation work thro
  const approved=await f.call({handler:refundPost,account:'other',body:{action:'approve',reviewId}});assert.equal(approved.status,200);
  Object.assign(f.objects['/v1/charges/ch_fixture'],{refunded:true,amount_refunded:f.gross});
  Object.assign(f.objects['/v1/subscriptions/sub_fixture'],{status:'canceled',ended_at:now});
- f.objects['/v1/refunds/re_fixture']={object:'refund',livemode:false,id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now};
+ f.objects['/v1/refunds/re_fixture']={object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now};
  const refund={type:'refund.updated',id:'evt_refund',object:{id:'re_fixture',payment_intent:'pi_fixture',status:'succeeded'}};
  const observation=await f.webhook(refund);assert.equal(observation.status,200);assert.deepEqual(await observation.json(),{received:true,taxReportPending:true});
  assert.equal((await f.webhook({...refund,id:'evt_refund_duplicate'})).status,200);
