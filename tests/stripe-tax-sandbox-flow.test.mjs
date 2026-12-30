@@ -253,3 +253,48 @@ test('tax renewal routes from durable subscription even without event metadata',
  assert.equal(f.count('payment_ledger'),2);assert.equal(f.sql.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_renewal'").get().gross_minor,f.gross);
  assert.equal((await f.webhook({...event,id:'evt_renewal_replay'})).status,200);assert.equal(f.count('payment_ledger'),2);
 });
+
+test('tax renewal rejects an unpaid, partial, unsupported address or zero-tax invoice without advancing either plan',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=fixture(t,{plan});
+  assert.equal((await createTaxSandboxCheckout(f.args)).created,true);f.settle();
+  assert.equal((await f.event()).applied,true);
+  const at=now+month;
+  for(const mode of ['changed_region','zero_tax','unpaid','partial_capture']){
+   const renew=f.settle({renewal:true,region:mode==='changed_region'?'IN':'KY',taxAmount:mode==='zero_tax'?0:f.tax});
+   if(mode==='unpaid')Object.assign(f.objects['/v1/invoices/'+renew.invoiceId],{status:'open',amount_paid:0,amount_remaining:f.gross});
+   if(mode==='partial_capture')f.objects['/v1/charges/ch_fixture'].amount_captured=f.base;
+   assert.equal((await f.event({type:'invoice.paid',id:'evt_'+mode,objectId:renew.invoiceId,at})).applied,false,mode);
+   assert.equal(f.count('payment_ledger'),1);assert.equal(f.count('subscription_renewals'),0);
+   assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,at);
+  }
+  const renew=f.settle({renewal:true});
+  assert.deepEqual(await f.event({type:'invoice.paid',id:'evt_verified_renewal',objectId:renew.invoiceId,at}),{applied:true});
+  assert.equal(f.count('payment_ledger'),2);
+  assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,at+month);
+ }
+});
+test('signed failed tax renewal retains paid-through date and later verified payment extends once',async t=>{
+ const f=await routeFixture(t);
+ assert.equal((await f.call({body:{action:'subscription',workspace:'w',plan:'business'}})).status,200);f.settle();
+ assert.equal((await f.webhook()).status,200);
+ t.mock.method(Date,'now',()=> (now+month)*1000);
+ const renew=f.settle({renewal:true});
+ const invoice=f.objects['/v1/invoices/'+renew.invoiceId];
+ Object.assign(invoice,{status:'open',attempted:true,amount_paid:0,amount_remaining:f.gross});
+ f.objects['/v1/subscriptions/sub_fixture'].status='past_due';
+ const event={type:'invoice.payment_failed',id:'evt_failed',object:{id:renew.invoiceId,parent:invoice.parent},at:now+month};
+ const failed=await f.webhook(event);
+ assert.equal(failed.status,200);
+ assert.equal(f.count('subscription_notices'),1);
+ assert.equal(f.sql.prepare('SELECT kind FROM subscription_notices').get().kind,'payment_failed');
+ assert.equal(f.count('payment_ledger'),1);
+ assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+month);
+ assert.equal((await f.webhook(event)).status,200);assert.equal(f.count('subscription_notices'),1);
+ f.settle({renewal:true});
+ assert.equal((await f.webhook({...event,type:'invoice.paid',id:'evt_paid_after_failure'})).status,200);
+ assert.equal(f.count('payment_ledger'),2);
+ assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+2*month);
+ assert.equal((await f.webhook({...event,type:'invoice.paid',id:'evt_paid_after_failure'})).status,200);
+ assert.equal(f.count('payment_ledger'),2);
+});
