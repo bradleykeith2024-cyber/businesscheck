@@ -1,7 +1,7 @@
 # Live tax paid-event reconciliation candidate
 
-December 30, 2026. Draft only: this module is intentionally not imported into
-the deployed webhook. No live billing or public registration was enabled. No
+December 30, 2026. Draft only: the release branch now has conditional routing into this module;
+the draft branch remains unmerged and the deployed webhook is unchanged. No live billing or public registration was enabled. No
 production database or Stripe mutation was performed.
 
 The internal `reconcileLiveTaxPaidEvent` verifies the signed live event before
@@ -39,7 +39,7 @@ CI rehearsal adds a fictional production-shaped account and two signed $49
 payment snapshots with exact $51.94 capture, using mock GETs only; no remote
 binding or real account access.
 
-Still required before routing this adapter: reviewed pre-payment jurisdiction
+Still required before deploying or enabling this adapter: reviewed pre-payment jurisdiction
 admission (a post-payment refusal is *not* an acceptable checkout safeguard),
 durable live tax reservation, explicit tax lifecycle/risk/refund dispatch with
 no legacy fallback, full-gross refund and separately verified tax reversal,

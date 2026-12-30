@@ -1,5 +1,5 @@
-// Draft internal adapter for live-mode paid events. No route imports this
-// module, no live settings are changed, and all provider requests are GETs.
+// Draft internal adapter for live-mode paid events. The draft-only route
+// is gated; no live settings are changed and all provider requests are GETs.
 // A future checkout must establish location eligibility *before* payment.
 import {PUBLIC_ORIGIN} from './public-registration.js';
 import {verifiedLivePricePolicy} from './stripe-live-preflight.js';

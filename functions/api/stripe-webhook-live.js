@@ -1,6 +1,9 @@
 import {PUBLIC_ORIGIN} from '../../server-preparation/public-registration.js';
 import {verifyStripeLiveEvent} from '../../server-preparation/stripe-webhook-signature.js';
-import {liveWebhookConfig,reconcileLivePaidEvent} from '../../server-preparation/stripe-live-payment-reconciliation.js';
+import {liveWebhookConfig,liveStripeReader,reconcileLivePaidEvent} from '../../server-preparation/stripe-live-payment-reconciliation.js';
+import {classifyLiveTaxEvent} from '../../server-preparation/stripe-live-tax-routing.js';
+import {reconcileLiveTaxPaidEvent} from '../../server-preparation/stripe-live-tax-payment-reconciliation.js';
+import {reconcileLiveTaxLifecycle,verifyLiveTaxRefundEvent} from '../../server-preparation/stripe-live-tax-lifecycle-refund.js';
 import {reconcileLiveLifecycleEvent} from '../../server-preparation/stripe-live-lifecycle.js';
 import {liveRiskEventTypes,reconcileLiveRiskEvent} from '../../server-preparation/stripe-live-risk.js';
 
@@ -49,7 +52,20 @@ export async function onRequestPost({request,env}){
   }
   const args={env,request,rawBody,signature,now};
   let result;
-  if(paid.has(event.type))result=await reconcileLivePaidEvent(args);
+  const kind=await classifyLiveTaxEvent({db:cfg.db,event,getReader:()=>liveStripeReader(cfg),taxConfigured:env.LIVE_TAX_MODE==='stripe_automatic_exclusive'||env.LIVE_TAX_RECONCILIATION_ENABLED==='true'});
+  if(kind==='blocked'||kind==='tax_pending')return reply({error:'Reconciliation required.'},503);
+  if(kind==='tax_paid')result=await reconcileLiveTaxPaidEvent(args);
+  else if(kind==='tax_lifecycle')result=await reconcileLiveTaxLifecycle(args);
+  else if(kind==='tax_refund'){
+   // Verify money returned, but leave delivery retryable until a durable
+   // live report-evidence and completion workflow is reviewed. Do not allow
+   // the old no-tax refund completion or acknowledge a monetary-only snapshot.
+   await verifyLiveTaxRefundEvent(args);
+   return reply({error:'Tax refund reconciliation required.'},503);
+  }
+  else if(kind==='tax_risk')result=await reconcileLiveRiskEvent(args);
+  else if(kind!=='legacy')return reply({error:'Reconciliation required.'},503);
+  else if(paid.has(event.type))result=await reconcileLivePaidEvent(args);
   else if(lifecycle.has(event.type))result=await reconcileLiveLifecycleEvent(args);
   else if(risk.has(event.type))result=await reconcileLiveRiskEvent(args);
   else return reply({error:'Unsupported live event; review endpoint configuration.'},503);
@@ -57,3 +73,4 @@ export async function onRequestPost({request,env}){
   return reply({error:'Reconciliation required.'},503);
  }catch{return reply({error:'Reconciliation required.'},503);}
 }
+

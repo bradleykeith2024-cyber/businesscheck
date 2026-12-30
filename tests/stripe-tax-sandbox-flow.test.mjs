@@ -303,6 +303,7 @@ test('signed failed tax renewal retains paid-through date and later verified pay
 // credential or provider request. The database has no staging marker and is
 // disposable; no actual production database is accessed.
 import {reconcileLiveTaxPaidEvent} from '../server-preparation/stripe-live-tax-payment-reconciliation.js';
+import {reconcileLiveTaxLifecycle,verifyLiveTaxRefundEvent} from '../server-preparation/stripe-live-tax-lifecycle-refund.js';
 function liveFixture(t,{plan='business',marker=false,proposal=true,taxMarked=true}={}){
  const f=fixture(t,{plan,marker,proposal});
  const secret='rk_'+'live_'+'x'.repeat(24),liveOrigin='https://businesscheckai.com',sessionId='cs_live_fixture';
@@ -328,10 +329,10 @@ function liveFixture(t,{plan='business',marker=false,proposal=true,taxMarked=tru
   assert.equal(u.origin,'https://api.stripe.com');assert.equal(opts.method,'GET');assert.equal(opts.redirect,'manual');assert.equal(opts.headers.Authorization,'Bearer '+secret);
   assert.ok(f.objects[u.pathname],u.pathname);return Response.json(f.objects[u.pathname]);
  };
- function event({type='checkout.session.completed',id='evt_live_initial',objectId=sessionId,at=now,signature,providerLive=true,override={},request=new Request(liveOrigin+'/api/stripe-webhook-live',{method:'POST'}),selectedFetcher=fetcher}={}){
-  const body=JSON.stringify({object:'event',livemode:providerLive,id,type,created:at,data:{object:{id:objectId}}});
+ function event({type='checkout.session.completed',id='evt_live_initial',objectId=sessionId,at=now,signature,providerLive=true,override={},request=new Request(liveOrigin+'/api/stripe-webhook-live',{method:'POST'}),selectedFetcher=fetcher,handler=reconcileLiveTaxPaidEvent,object={id:objectId},previousAttributes}={}){
+  const body=JSON.stringify({object:'event',livemode:providerLive,id,type,created:at,data:{object,previous_attributes:previousAttributes}});
   const sig=signature??'t='+at+',v1='+createHmac('sha256',signing).update(at+'.'+body).digest('hex');
-  return reconcileLiveTaxPaidEvent({env:{...env,...override},request,rawBody:new TextEncoder().encode(body),signature:sig,now:at,fetcher:selectedFetcher});
+  return handler({env:{...env,...override},request,rawBody:new TextEncoder().encode(body),signature:sig,now:at,fetcher:selectedFetcher});
  }
  return {...f,env,settle,event,calls,fetcher,sessionId};
 }
@@ -402,4 +403,129 @@ test('draft live tax lost write acknowledgement reads exact ledger once; replay 
  }};
  assert.equal((await f.event()).reason,'already_applied');assert.equal(writes,1);
  assert.equal((await f.event()).reason,'already_applied');assert.equal(writes,1);assert.equal(f.count('payment_ledger'),1);
+});
+
+test('live tax payment failure and cancellation notices preserve paid-through, allow safe reversal, and end only at paid-through',async t=>{
+ const f=liveFixture(t);f.settle();assert.equal((await f.event()).applied,true);
+ const notice=p=>f.event({handler:reconcileLiveTaxLifecycle,override:{LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED:'true'},...p});
+ const sub=f.objects['/v1/subscriptions/sub_fixture'];
+ sub.cancel_at_period_end=true;
+ const scheduled={type:'customer.subscription.updated',id:'evt_cancel_schedule',object:{id:'sub_fixture',cancel_at_period_end:true},previousAttributes:{cancel_at_period_end:false},at:now+10};
+ assert.equal((await notice(scheduled)).applied,true);
+ assert.equal((await notice(scheduled)).reason,'already_applied');
+ assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+month);
+ sub.cancel_at_period_end=false;
+ assert.equal((await notice({...scheduled,id:'evt_cancel_reverse',object:{id:'sub_fixture',cancel_at_period_end:false},previousAttributes:{cancel_at_period_end:true},at:now+20})).applied,true);
+ const renew=f.settle({renewal:true}),inv=f.objects['/v1/invoices/'+renew.invoiceId];
+ Object.assign(inv,{status:'open',attempted:true,amount_paid:0,amount_remaining:f.gross});
+ f.objects['/v1/subscriptions/sub_fixture'].status='past_due';
+ assert.equal((await notice({type:'invoice.payment_failed',id:'evt_tax_failed',objectId:renew.invoiceId,at:now+month-1})).applied,true);
+ assert.equal(f.count('payment_ledger'),1);
+ assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+month);
+ const renewalSub=f.objects['/v1/subscriptions/sub_fixture'];
+ Object.assign(renewalSub,{status:'canceled',ended_at:now+month-1});
+ const deletion={type:'customer.subscription.deleted',id:'evt_tax_deleted',objectId:'sub_fixture',at:now+month};
+ assert.equal((await notice(deletion)).reason,'tax_refund_or_early_cancellation_pending');
+ assert.equal(f.sql.prepare('SELECT status FROM billing_accounts').get().status,'active');
+ renewalSub.ended_at=now+month;
+ assert.equal((await notice(deletion)).applied,true);
+ assert.equal(f.sql.prepare('SELECT status FROM billing_accounts').get().status,'free');
+ assert.equal(f.count('subscription_notices'),4);
+ assert.equal((await notice(deletion)).reason,'already_applied');
+ assert.equal(f.count('account_restrictions'),0);
+});
+
+test('live tax lifecycle cannot bypass signature, independent flag, live account isolation, or exact durable subscription identity',async t=>{
+ const f=liveFixture(t);f.settle();assert.equal((await f.event()).applied,true);
+ const notice=p=>f.event({handler:reconcileLiveTaxLifecycle,type:'customer.subscription.updated',id:'evt_notice_reject',object:{id:'sub_fixture',cancel_at_period_end:true},previousAttributes:{cancel_at_period_end:false},at:now+10,override:{LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED:'true'},...p});
+ const before=f.calls.length;
+ for(const patch of [{signature:'invalid'},{providerLive:false},{override:{}},{request:new Request(origin+'/api/stripe-webhook-live',{method:'POST'})}]){
+  assert.equal((await notice(patch)).applied,false);assert.equal(f.calls.length,before);
+ }
+ f.objects['/v1/account'].livemode=false;
+ assert.equal((await notice()).applied,false);delete f.objects['/v1/account'].livemode;
+ const sub=f.objects['/v1/subscriptions/sub_fixture'];
+ sub.cancel_at_period_end=true;sub.metadata={...sub.metadata,workspace_id:'other-w'};
+ assert.equal((await notice()).applied,false);
+ assert.equal(f.count('subscription_notices'),0);
+});
+
+test('live tax refund verifies both full gross amounts only with exact original invoice and approved first purchase; no completion or restrictions',async t=>{
+ for(const plan of ['business','business_plus']){
+  const f=liveFixture(t,{plan});f.settle();assert.equal((await f.event()).applied,true);
+  const event=p=>f.event({handler:verifyLiveTaxRefundEvent,type:'refund.updated',id:'evt_live_refund',objectId:'re_fixture',at:now+30,override:{LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true'},...p});
+  Object.assign(f.objects['/v1/charges/ch_fixture'],{refunded:true,amount_refunded:f.gross});
+  Object.assign(f.objects['/v1/subscriptions/sub_fixture'],{status:'canceled',ended_at:now+20});
+  const refund=f.objects['/v1/refunds/re_fixture']={object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now+25};
+  const before=f.calls.length;
+  assert.equal((await event({signature:'bad'})).reason,'invalid_signature');
+  assert.equal((await event({override:{}})).reason,'live_tax_reconciliation_disabled');assert.equal(f.calls.length,before);
+  assert.equal((await event()).verified,false);
+  f.sql.prepare("INSERT INTO customer_refund_requests VALUES('review','w','owner','pi_fixture','satisfaction',?)").run(now+1);
+  f.sql.prepare("INSERT INTO satisfaction_refund_approvals VALUES('review','other',?,?)").run(now+1,now+10);
+  for(const [key,value] of [['amount',f.base],['status','pending'],['livemode',false],['created',now+3],['charge','ch_wrong']]){
+   const old=refund[key];refund[key]=value;assert.equal((await event()).verified,false,key);if(old===undefined)delete refund[key];else refund[key]=old;
+  }
+  const invoice=f.objects['/v1/invoices/in_fixture'];invoice.total=f.base;assert.equal((await event()).verified,false);invoice.total=f.gross;
+  const result={verified:true,reason:'tax_report_review_required',taxReportVerified:false,completionAllowed:false,baseMinor:f.base,taxMinor:f.tax,grossMinor:f.gross,currency:'USD'};
+  assert.deepEqual(await event(),result);assert.deepEqual(await event(),result);
+  assert.equal(f.sql.prepare("SELECT status FROM refund_reviews WHERE id='review'").get().status,'approved');
+  assert.equal(f.sql.prepare('SELECT refunded_minor FROM payment_ledger').get().refunded_minor,0);
+  assert.equal(f.count('satisfaction_refund_completions'),0);
+  assert.equal(f.count('account_restrictions'),0);
+  assert.equal(f.count('live_refund_execution_attempts'),0);
+  assert.equal(f.count('live_payment_risk_observations'),0);
+  assert.ok(f.calls.every(x=>x.method==='GET'));
+ }
+});
+
+import {onRequestPost as liveWebhookPost} from '../functions/api/stripe-webhook-live.js';
+test('draft live endpoint routes signed durable tax payments without metadata and blocks tax fallback when gates or schema are missing',async t=>{
+ const f=liveFixture(t);f.settle();
+ t.mock.method(globalThis,'fetch',f.fetcher);
+ t.mock.method(Date,'now',()=>now*1000);
+ function webhook({type='checkout.session.completed',id='evt_route_initial',object={id:f.sessionId},override={},at=now}={}){
+  const body=JSON.stringify({object:'event',livemode:true,id,type,created:at,data:{object}});
+  const sig='t='+at+',v1='+createHmac('sha256',signing).update(at+'.'+body).digest('hex');
+  return liveWebhookPost({request:new Request('https://businesscheckai.com/api/stripe-webhook-live',{method:'POST',body,headers:{'Stripe-Signature':sig}}),env:{...f.env,...override}});
+ }
+ const noTaxFlags={LIVE_TAX_RECONCILIATION_ENABLED:'false',LIVE_TAX_MODE:'reviewed_no_collection'};
+ assert.equal((await webhook({override:noTaxFlags})).status,503);
+ assert.equal(f.count('payment_ledger'),0);
+ assert.equal((await webhook()).status,200);
+ assert.equal((await webhook()).status,200);
+ assert.equal(f.count('payment_ledger'),1);
+ const renew=f.settle({renewal:true});
+ t.mock.method(Date,'now',()=> (now+month)*1000);
+ const e={type:'invoice.paid',id:'evt_route_renew',object:{id:renew.invoiceId},at:now+month};
+ assert.equal((await webhook({...e,override:noTaxFlags})).status,503);
+ assert.equal(f.count('payment_ledger'),1);
+ assert.equal((await webhook(e)).status,200);
+ assert.equal(f.count('payment_ledger'),2);
+ const sub=f.objects['/v1/subscriptions/sub_fixture'];
+ sub.cancel_at_period_end=true;
+ const reason=await webhook({type:'customer.subscription.updated',id:'evt_route_update',object:{id:sub.id,cancel_at_period_end:true},at:now+month});
+ assert.equal(reason.status,503);
+ assert.equal(f.count('subscription_notices'),0);
+ assert.ok(f.calls.every(c=>c.method==='GET'));
+});
+
+test('draft live endpoint does not acknowledge a tax refund even with valid monetary evidence and flags',async t=>{
+ const f=liveFixture(t);f.settle();assert.equal((await f.event()).applied,true);
+ t.mock.method(globalThis,'fetch',f.fetcher);
+ t.mock.method(Date,'now',()=> (now+30)*1000);
+ Object.assign(f.objects['/v1/charges/ch_fixture'],{refunded:true,amount_refunded:f.gross});
+ Object.assign(f.objects['/v1/subscriptions/sub_fixture'],{status:'canceled',ended_at:now+20});
+ f.objects['/v1/refunds/re_fixture']={object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:f.gross,status:'succeeded',created:now+25};
+ f.sql.prepare("INSERT INTO customer_refund_requests VALUES('review','w','owner','pi_fixture','satisfaction',?)").run(now+1);
+ f.sql.prepare("INSERT INTO satisfaction_refund_approvals VALUES('review','other',?,?)").run(now+1,now+10);
+ const body=JSON.stringify({object:'event',livemode:true,id:'evt_route_refund',type:'refund.updated',created:now+30,data:{object:{id:'re_fixture'}}});
+ const sig='t='+(now+30)+',v1='+createHmac('sha256',signing).update((now+30)+'.'+body).digest('hex');
+ for(const override of [{LIVE_TAX_RECONCILIATION_ENABLED:'false',LIVE_TAX_MODE:'reviewed_no_collection'},{LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true'}]){
+  const r=await liveWebhookPost({request:new Request('https://businesscheckai.com/api/stripe-webhook-live',{method:'POST',body,headers:{'Stripe-Signature':sig}}),env:{...f.env,...override}});
+  assert.equal(r.status,503);
+  assert.equal(f.count('satisfaction_refund_completions'),0);
+  assert.equal(f.count('account_restrictions'),0);
+  assert.equal(f.count('live_payment_risk_observations'),0);
+ }
 });
