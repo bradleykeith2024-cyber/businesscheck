@@ -592,3 +592,83 @@ test('monitor pagination refuses duplicate, reversed or repeated cursor includin
   assert.equal((await inspect(keys,cursor)).reason,'release_monitor_unavailable');
  }
 });
+
+async function refundExecutionFixture(t){
+ const {f,subscription}=await heldRenewalFixture(t);releaseFixture(f);
+ const at=now+10,operatorToken='b'.repeat(64),operatorHash=createHash('sha256').update(operatorToken).digest('hex');
+ f.sql.prepare("INSERT INTO account_sessions(token_hash,account_id,created_at,expires_at) VALUES(?,'other',?,?)").run(operatorHash,now,now+3600);
+ f.sql.prepare("INSERT INTO customer_refund_requests(review_id,workspace_id,account_id,payment_id,category,requested_at) VALUES('refund','w','owner','pi_fixture','satisfaction',?)").run(now+3);
+ f.sql.prepare("INSERT INTO satisfaction_refund_approvals(review_id,approved_by,requested_at,approved_at) VALUES('refund','other',?,?)").run(now+3,now+4);
+ assert.equal(f.sql.prepare('SELECT COUNT(*) AS n FROM live_ky_refund_release_eligible').get().n,1);
+ subscription.latest_invoice='in_fixture';
+ const invoice={object:'invoice',id:'in_fixture',livemode:true,customer:'cus_fixture',parent:{subscription_details:{subscription:'sub_fixture'}},billing_reason:'subscription_create',status:'paid',currency:'usd',automatic_tax:{enabled:true},
+  subtotal_excluding_tax:1900,total_excluding_tax:1900,total:2014,amount_paid:2014,amount_remaining:0,pre_payment_credit_notes_amount:0,post_payment_credit_notes_amount:0};
+ const sess={object:'checkout.session',id:'cs_live_fixture',livemode:true,status:'complete',payment_status:'paid',mode:'subscription',metadata:subscription.metadata,customer:'cus_fixture',subscription:'sub_fixture',invoice:'in_fixture',amount_total:2014,amount_subtotal:1900};
+ const pi={object:'payment_intent',id:'pi_fixture',livemode:true,customer:'cus_fixture',status:'succeeded',currency:'usd',amount_received:2014,latest_charge:'ch_fixture'};
+ const charge={object:'charge',id:'ch_fixture',livemode:true,customer:'cus_fixture',payment_intent:'pi_fixture',currency:'usd',amount:2014,amount_captured:2014,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,payment_method_details:{type:'card'}};
+ const list=data=>({object:'list',has_more:false,data});
+ Object.assign(f.objects,{'/v1/subscriptions/sub_fixture':subscription,'/v1/invoices/in_fixture':invoice,'/v1/checkout/sessions/cs_live_fixture':sess,'/v1/payment_intents/pi_fixture':pi,'/v1/charges/ch_fixture':charge,
+  '/v1/subscriptions':list([subscription]),'/v1/invoices':list([invoice]),'/v1/invoiceitems':list([]),
+  '/v1/invoice_payments':list([{object:'invoice_payment',livemode:true,invoice:'in_fixture',status:'paid',currency:'usd',amount_paid:2014,payment:{type:'payment_intent',payment_intent:'pi_fixture'},status_transitions:{paid_at:now+2}}])});
+ const writes=[],state=()=>f.sql.prepare('SELECT state FROM live_ky_refund_releases').get()?.state;
+ const fetcher=async(url,opts)=>{
+  const u=new URL(url);assert.equal(u.origin,'https://api.stripe.com');assert.equal(opts.headers.Authorization,'Bearer '+key);assert.equal(opts.redirect,'manual');
+  if(opts.method==='GET'){
+   if(u.pathname==='/v1/subscriptions')assert.equal(u.search,'?customer=cus_fixture&status=all&limit=2');
+   if(u.pathname==='/v1/invoices')assert.equal(u.search,'?customer=cus_fixture&limit=2');
+   if(u.pathname==='/v1/invoiceitems')assert.equal(u.search,'?customer=cus_fixture&pending=true&limit=1');
+   return f.args.fetcher(url,opts);
+  }
+  if(opts.method==='DELETE'){
+   assert.equal(u.pathname,'/v1/subscriptions/sub_fixture');assert.equal(u.search,'?invoice_now=false&prorate=false');
+   assert.equal(state(),'canceling');writes.push('cancel');
+   if(f.failCancel)throw Error('fictional uncertain cancellation');
+   Object.assign(subscription,{status:'canceled',ended_at:at});return Response.json(subscription);
+  }
+  assert.equal(opts.method,'POST');assert.equal(u.pathname,'/v1/refunds');assert.equal(opts.headers['Idempotency-Key'],'businesscheck/ky-tax-refund/refund');
+  assert.equal(state(),'refunding');assert.deepEqual(Object.fromEntries(new URLSearchParams(opts.body)),{payment_intent:'pi_fixture',amount:'2014',reason:'requested_by_customer'});writes.push('refund');
+  if(f.failRefund)throw Error('fictional uncertain refund');
+  return Response.json({object:'refund',id:'re_fixture',payment_intent:'pi_fixture',charge:'ch_fixture',currency:'usd',amount:2014,created:at,status:'succeeded'});
+ };
+ const {executeApprovedKyTaxRefund}=await import('../server-preparation/stripe-live-ky-refund-release.js');
+ const run=(phase,patch={})=>executeApprovedKyTaxRefund({env:f.env,request:f.request(origin,operatorToken),reviewId:'refund',phase,confirmation:phase==='cancel'?'CANCEL APPROVED SUBSCRIPTION':'REFUND EXACT GROSS',clock:()=>at,fetcher,...patch});
+ return {f,run,state,writes,at,subscription,invoice,charge};
+}
+test('KY tax refund requires distinct approval and separate exact cancellation and one gross refund; signed evidence still owns accounting',async t=>{
+ const {f,run,state,writes}=await refundExecutionFixture(t);
+ assert.equal((await run('refund')).advanced,false);assert.equal((await run('cancel',{request:f.request()})).advanced,false);
+ assert.equal((await run('cancel',{confirmation:'wrong'})).advanced,false);assert.deepEqual(writes,[]);
+ assert.deepEqual(await run('cancel'),{advanced:true,completed:false,reason:'cancellation_verified'});assert.equal(state(),'canceled');
+ assert.equal((await run('cancel')).advanced,false);assert.deepEqual(writes,['cancel']);
+ assert.deepEqual(await run('refund'),{advanced:true,completed:false,reason:'refund_submitted_awaiting_signed_event_and_tax_report'});assert.equal(state(),'submitted');
+ assert.equal((await run('refund')).advanced,false);assert.deepEqual(writes,['cancel','refund']);
+ assert.deepEqual(f.sql.prepare("SELECT actor_id,reason_code FROM admin_audit WHERE action='reserve_ky_tax_refund' ORDER BY reason_code").all().map(r=>({...r})),[{actor_id:'other',reason_code:'cancel'},{actor_id:'other',reason_code:'refund'}]);
+ assert.equal(f.sql.prepare('SELECT refunded_minor FROM payment_ledger').get().refunded_minor,0);assert.equal(f.count('satisfaction_refund_completions'),0);assert.equal(f.count('account_restrictions'),0);
+ assert.equal(f.sql.prepare("SELECT plan_key FROM billing_accounts WHERE workspace_id='w'").get().plan_key,'business');
+});
+test('KY tax refund ambiguous writes are never replayed and monitor escalates original claims',async t=>{
+ const {inspectKyCommercialReleases}=await import('../server-preparation/stripe-live-ky-release-monitor.js');
+ for(const phase of ['cancel','refund']){
+  const {f,run,state,writes,at}=await refundExecutionFixture(t);
+  if(phase==='refund'){assert.equal((await run('cancel')).advanced,true);f.failRefund=true;}else f.failCancel=true;
+  assert.deepEqual(await run(phase),{advanced:false,completed:false,reason:'refund_reconciliation_required'});assert.equal(state(),'uncertain');
+  assert.equal((await run(phase)).advanced,false);assert.equal((await run('refund')).advanced,false);
+  assert.deepEqual(writes,phase==='refund'?['cancel','refund']:['cancel']);
+  const monitor=await inspectKyCommercialReleases({db:f.env.DB,kind:'refund',now:at+500});
+  assert.equal(monitor.items[0].reason,'uncertain_never_retry');assert.equal(monitor.paymentAllowed,false);
+  assert.equal(f.sql.prepare('SELECT refunded_minor FROM payment_ledger').get().refunded_minor,0);assert.equal(f.count('satisfaction_refund_completions'),0);
+ }
+});
+test('KY tax refund blocks conflicting lists, mismatched amounts, post-claim changes and concurrent claims',async t=>{
+ for(const scenario of ['extra_invoice','pending_item','wrong_total','revoked_post_claim','concurrent']){
+  const {f,run,state,writes,invoice}=await refundExecutionFixture(t);
+  if(scenario==='extra_invoice')f.objects['/v1/invoices'].has_more=true;
+  if(scenario==='pending_item')f.objects['/v1/invoiceitems'].data.push({object:'invoiceitem'});
+  if(scenario==='wrong_total')invoice.total=1900;
+  if(scenario==='revoked_post_claim')f.onRead=()=>{if(state()==='canceling')f.sql.exec("UPDATE account_sessions SET revoked_at=1800000010 WHERE account_id='other'");};
+  if(scenario==='concurrent'){
+   const results=await Promise.all([run('cancel'),run('cancel')]);assert.equal(results.filter(r=>r.advanced).length,1);assert.deepEqual(writes,['cancel']);assert.equal(state(),'canceled');continue;
+  }
+  assert.equal((await run('cancel')).advanced,false,scenario);assert.deepEqual(writes,[],scenario);assert.equal(state(),scenario==='revoked_post_claim'?'uncertain':undefined,scenario);
+ }
+});

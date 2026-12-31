@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {scanKyCommercialMonitor} from '../ky-commercial-monitor-core.js';
+import {scanKyCommercialMonitor,formatKyMonitorAlert} from '../ky-commercial-monitor-core.js';
 const empty=kind=>({monitorComplete:true,hasMore:false,nextCursor:null,checked:0,[kind==='hold'?'issues':'items']:[],paymentAllowed:false});
 const hold=(cursor='')=>cursor===''?{...empty('hold'),checked:10,hasMore:true,monitorComplete:false,nextCursor:'attempt10',issues:[{attemptId:'attempt01',reason:'renewal_hold_missing'}]}:
  {...empty('hold'),checked:1,issues:[{attemptId:'attempt11',reason:'checkout_recovery_required'}]};
@@ -46,4 +46,15 @@ test('auth failure, rate limiting and page budget clear partial evidence and nev
  }
  const r=await scanKyCommercialMonitor(q=>q.kind==='hold'?hold():empty(q.kind),{maxPages:4});
  assert.deepEqual(r,{complete:false,reason:'scan_budget_reached',pages:4,paymentAllowed:false});
+});
+
+test('manual alert summary redacts all provider IDs, arbitrary text and partial evidence',async()=>{
+ const reviewed=await scanKyCommercialMonitor(q=>q.kind==='hold'?{...empty(q.kind),checked:1,issues:[{attemptId:'private_attempt_123',reason:'renewal_hold_missing'}]}:q.kind==='renewal'?{...empty(q.kind),checked:1,items:[item('in_private_123','uncertain_never_retry','uncertain')]}:empty(q.kind));
+ const text=formatKyMonitorAlert(reviewed);
+ assert.match(text,/Severity: review required/);assert.match(text,/Checkout holds: 1 review item/);assert.match(text,/Renewal releases: 1 review item/);assert.doesNotMatch(text,/private|uncertain_never_retry|renewal_hold_missing/);
+ const clean=await scanKyCommercialMonitor(q=>empty(q.kind));assert.match(formatKyMonitorAlert(clean),/Severity: no review items reported/);
+ const failed=formatKyMonitorAlert(null);
+ for(const bad of [null,{complete:false,reason:'private_123'}, {...reviewed,notes:'private_123'},{...reviewed,paymentAllowed:true},{...reviewed,reviews:[{...reviewed.reviews[0],reference:'private_123',reason:'unknown reason'}]},{...reviewed,categories:reviewed.categories.map(c=>({...c,reviewCount:999}))},{...reviewed,reviews:[...reviewed.reviews,reviewed.reviews[0]]}]){
+  assert.equal(formatKyMonitorAlert(bad),failed);assert.doesNotMatch(formatKyMonitorAlert(bad),/private_123/);
+ }
 });

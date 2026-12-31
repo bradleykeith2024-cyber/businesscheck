@@ -38,10 +38,19 @@ test account. A provider response alone does not grant a paid entitlement.
 | Full refund provider observation; missing tax report | Verify the exact signed refund, canceled subscription, charge/invoice, original amount and matching Stripe Tax reversal in the expected account | Do not issue another refund or insert a guessed tax receipt |
 | Accounting completion conflict or unapproved/partial/renewal refund | Escalate for individual accounting review and approved correction path; reconcile against the original signed provider evidence and local ledger | No automatic fallback, manual database edits or entitlement changes |
 
-## Alert delivery acceptance (not yet implemented/deployed)
+## Alert delivery acceptance (manual rehearsal; automation not deployed)
 
-The operator screen reports review items; it does not deliver independent
-out-of-band alerts. An independently reviewed delivery mechanism must:
+The operator screen reports review items and generates a separate manual
+handoff containing only fixed category labels, severity, review counts
+and coverage status. Incomplete or malformed scans produce a generic
+review-required alert with no partial data. It never sends the alert:
+the authorized operator must transfer it to the approved private channel
+and record receipt separately. A December 30, 2026 owner-approved single
+fictional self-addressed alert was delivered to the business support
+mailbox and independently found in the inbox. This proves manual mailbox
+receipt only; no real incident, application-driven delivery, operator
+acknowledgement, escalation or recurring alert was demonstrated.
+An independently reviewed delivery mechanism must:
 - Report a missing or incomplete scan, unresolved renewal hold, uncertain
   provider operation and unmatched signed evidence to a privately approved
   operator channel; use only category, severity, count and review-needed

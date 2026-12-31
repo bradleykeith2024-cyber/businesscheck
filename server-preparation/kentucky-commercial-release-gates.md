@@ -96,6 +96,13 @@ reversal is initiated. References:
 https://docs.stripe.com/api/subscriptions/cancel and
 https://docs.stripe.com/tax/invoicing/refunds.
 
+The dedicated adapter now has local SQLite regression coverage for separate
+cancellation/refund claims, gross amount, operator distinction, concurrent
+claims, mismatched provider lists, post-claim session revocation, ambiguous
+provider calls and the read-only uncertain-state monitor. The fictional
+refund submission leaves the paid ledger and restrictions unchanged pending
+signed monetary evidence and independently verified tax reversal.
+
 Remaining: real controlled sandbox provider rehearsal of the new adapter,
 report availability and correction paths, protected operator endpoint deployment and controlled authentication rehearsal,
 independent supervised recovery/alerting, and final production readiness. The
@@ -130,8 +137,11 @@ only after a complete scan; an access failure, rate limit, malformed page or
 exhausted budget clears details and reports an incomplete scan. The view
 never stores or sends records elsewhere, auto-refreshes, or executes recovery.
 For large queues, arrange a separately reviewed supervision plan rather than
-raising limits or treating partial results as clean. Separate out-of-band
-alert delivery and controlled recovery rehearsal remain required.
+raising limits or treating partial results as clean. A redacted manual
+handoff is available without transmitting or retaining provider references;
+the December 30 fictional email receipt rehearsal passed. Separate
+application-driven alert delivery, acknowledgement, escalation and
+controlled recovery rehearsal remain required.
 The
 Kentucky new checkout context now requires the actual refund/renewal schema,
 operator and monitor gates and intersecting allowlists, not just readiness
