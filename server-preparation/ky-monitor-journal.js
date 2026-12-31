@@ -27,10 +27,19 @@ async function change(stmt,match){
 }
 export async function openKyMonitorJournal(db,customerDb){
  if(!db||!customerDb||db===customerDb)throw Error('Separate monitoring journal required');
+ return openJournal(db,'ky-commercial-monitor-journal-v1');
+}
+// Only the isolated fictional worker calls this explicit namespace. Production
+// callers above still require a separate customer binding and production marker.
+export async function openKyFictionalMonitorJournal(db){
+ if(!db)throw Error('Separate fictional journal required');
+ return openJournal(db,'ky-commercial-monitor-fictional-journal-v1');
+}
+async function openJournal(db,purpose){
  const names=await all(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('accounts','checkout_attempts','payment_sandbox_environment')"),3);
  if(names.length)throw Error('Wrong monitoring journal');
  const marker=await all(db.prepare('SELECT id,purpose FROM ky_monitor_namespace'),1);
- if(marker.length!==1||marker[0].id!==1||marker[0].purpose!=='ky-commercial-monitor-journal-v1')throw Error('Wrong monitoring journal');
+ if(marker.length!==1||marker[0].id!==1||marker[0].purpose!==purpose)throw Error('Wrong monitoring journal');
  async function baseline(start){
   const records=await all(db.prepare('SELECT id,start_slot FROM ky_monitor_baseline'),1);
   if(records.length!==1||records[0].id!==1||!validSlot(records[0].start_slot)||records[0].start_slot<3600||

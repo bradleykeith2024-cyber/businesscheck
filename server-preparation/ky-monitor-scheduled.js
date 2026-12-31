@@ -7,20 +7,11 @@ import {inspectKyRenewalHolds} from './stripe-live-ky-hold-monitor.js';
 import {inspectKyCommercialReleases} from './stripe-live-ky-release-monitor.js';
 import {deliverKyMonitorAlert} from './ky-commercial-alert-delivery.js';
 import {openKyMonitorJournal} from './ky-monitor-journal.js';
+import {authorized} from './ky-monitor-auth.js';
 const unavailable=()=>reply({error:'Monitoring unavailable.',paymentAllowed:false},503);
 const deny=()=>reply({error:'Unauthorized.',paymentAllowed:false},401);
 const clock=()=>Math.floor(Date.now()/1000);
 const exact=(b,keys)=>Object.keys(b).length===keys.length&&keys.every(k=>Object.hasOwn(b,k));
-const digest=/^[a-f0-9]{64}$/;
-async function authorized(request,expected,digests){
- const input=request.headers.get('Authorization')??'';
- if(request.headers.has('Cookie')||!digest.test(expected??'')||digests.some(d=>!digest.test(d??''))||new Set(digests).size!==digests.length||!/^Bearer [a-f0-9]{64}$/.test(input))return false;
- const raw=new TextEncoder().encode(input.slice(7));
- const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',raw));
- const actual=Array.from(hash,v=>v.toString(16).padStart(2,'0')).join('');
- let difference=0;for(let i=0;i<64;i++)difference|=actual.charCodeAt(i)^expected.charCodeAt(i);
- return difference===0;
-}
 const allow=(env,actor,setting='KY_MONITOR_ACK_ACCOUNTS')=>{
  try{const ids=JSON.parse(env[setting]??'null');return Array.isArray(ids)&&ids.length>=1&&ids.length<=10&&ids.every(validBillingId)&&new Set(ids).size===ids.length&&ids.includes(actor);}catch{return false;}
 };

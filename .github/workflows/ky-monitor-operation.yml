@@ -13,6 +13,9 @@ on:
       - 'functions/api/ky-monitor-*'
       - 'tests/ky-monitor-operation.test.mjs'
       - 'tests/d1-ky-monitor-journal.mjs'
+      - 'tests/*ky-monitor-fictional-worker.mjs'
+      - 'rehearsals/ky-monitor-fictional-*'
+      - 'scripts/build-ky-monitor-fictional-worker.mjs'
   workflow_dispatch:
     inputs:
       expected_commit:
@@ -44,6 +47,11 @@ jobs:
         with:
           node-version: '24'
       - run: node --test tests/ky-monitor-operation.test.mjs tests/ky-commercial-alert-delivery.test.mjs tests/ky-commercial-monitor.test.mjs
+      - run: node tests/ky-monitor-fictional-worker.mjs
+      - name: Validate deterministic standalone fictional Worker bundle
+        run: |
+          node scripts/build-ky-monitor-fictional-worker.mjs "$RUNNER_TEMP/fictional-worker.mjs"
+          node --check "$RUNNER_TEMP/fictional-worker.mjs"
       - name: Install pinned local D1 tool (no credentials)
         run: npm install --prefix "$RUNNER_TEMP/bc-monitor-d1" --no-audit --no-fund wrangler@4.173.1
       - name: Rehearse actual dedicated disposable D1 journal
@@ -51,6 +59,11 @@ jobs:
           D1_TOOL_ROOT: ${{ runner.temp }}/bc-monitor-d1
           CLOUDFLARE_SEND_METRICS: 'false'
         run: node tests/d1-ky-monitor-journal.mjs
+      - name: Rehearse full isolated fictional Worker against disposable D1
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-monitor-d1
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-ky-monitor-fictional-worker.mjs
   scan:
     needs: offline
     if: >-
