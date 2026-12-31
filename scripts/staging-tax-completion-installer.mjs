@@ -58,10 +58,13 @@ async function state(db,installed,at){
  check((await rows(db,'SELECT COUNT(*) AS n FROM oidc_login_state WHERE expires_at>?',at))[0]?.n===0,'Active login state; arrange quiet window.');
  check((await rows(db,'PRAGMA foreign_key_check')).length===0,'Foreign key check failed.');
  const counts={};
+ // D1 imposes a low limit on the number of compound SELECT terms. Use
+ // independent scalar subqueries in a single ordinary row instead.
  for(let i=0;i<baseTables.length;i+=8){
-  const names=baseTables.slice(i,i+8), result=await rows(db,names.map(name=>"SELECT '"+name+"' AS name, COUNT(*) AS n FROM "+name).join(' UNION ALL '));
-  check(same(result.map(x=>x.name),names)&&result.every(x=>Number.isSafeInteger(x.n)&&x.n>=0),'Unable to verify counts.');
-  for(const x of result)counts[x.name]=x.n;
+  const names=baseTables.slice(i,i+8);
+  const result=await rows(db,'SELECT '+names.map(name=>'(SELECT COUNT(*) FROM '+name+') AS '+name).join(', '));
+  check(result.length===1&&names.every(name=>Number.isSafeInteger(result[0][name])&&result[0][name]>=0),'Unable to verify counts.');
+  for(const name of names)counts[name]=result[0][name];
  }
  if(installed)check((await rows(db,'SELECT COUNT(*) AS n FROM '+table))[0]?.n===0,'New completion evidence must be empty.');
  // Count and bounded monetary/review aggregates only; no customer identifiers in a plan or log.
@@ -114,6 +117,15 @@ export async function installStagingCompletion({dbId,adapter,confirmation,planDi
   const names=baseTables.slice(i,i+6);
   assertSql(names.map(name=>'(SELECT COUNT(*) FROM '+name+')=?').join(' AND '),...names.map(name=>before.counts[name]));
  }
+ // Recheck the bounded monetary and review aggregates inside the same
+ // transaction as the schema replacement, not just row counts.
+ const totals=before.finances[0];
+ assertSql(`(SELECT COALESCE(SUM(gross_minor),0) FROM payment_ledger)=?
+ AND (SELECT COALESCE(SUM(refunded_minor),0) FROM payment_ledger)=?
+ AND (SELECT COALESCE(SUM(gross_minor),0) FROM sandbox_tax_refund_observations)=?
+ AND (SELECT COUNT(*) FROM refund_reviews WHERE status='approved')=?
+ AND (SELECT COUNT(*) FROM refund_reviews WHERE status='completed')=?`,
+ totals.gross,totals.refunded,totals.observed,totals.approved,totals.completed);
  for(const s of ddl)stmts.push(db.prepare(s));
  stmts.push(db.prepare('DROP TABLE '+guard));
  // A schema may have a large number of objects. D1 provider limits must be
