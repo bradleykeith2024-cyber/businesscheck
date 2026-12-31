@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const html=readFileSync(new URL('../ky-commercial-monitor.html',import.meta.url),'utf8');
+const ids=[...html.matchAll(/id="([^"]+)"/g)].map(m=>m[1]);
+const el=()=>({textContent:'',hidden:false,disabled:false,children:[],replaceChildren(){this.children=[];},append(node){this.children.push(node);},addEventListener(name,fn){this[name]=fn;}});
+const elements=Object.fromEntries(ids.map(id=>[id,el()]));
+elements.results.hidden=true;
+globalThis.document={getElementById:id=>elements[id],createElement:el};
+globalThis.location={origin:'https://businesscheckai.com'};
+globalThis.window={addEventListener(name,fn){this[name]=fn;}};
+let calls=[],denied=false,blocked=null;
+globalThis.fetch=async(url,opts)=>{
+ calls.push({url,opts});assert.equal(url.pathname,'/api/ky-commercial-operator');assert.equal(opts.method,'POST');assert.equal(opts.credentials,'same-origin');assert.equal(opts.cache,'no-store');assert.equal(opts.redirect,'error');
+ const {action,kind,cursor}=JSON.parse(opts.body);assert.equal(action,'monitor');assert.equal(cursor,'');
+ if(blocked)await blocked;
+ if(denied&&kind==='renewal')return Response.json({error:'Forbidden.'},{status:403});
+ return Response.json({monitorComplete:true,hasMore:false,nextCursor:null,checked:kind==='hold'?1:0,[kind==='hold'?'issues':'items']:kind==='hold'?[{attemptId:'fictional_attempt',reason:'renewal_hold_missing'}]:[],paymentAllowed:false});
+};
+test('monitor view never auto-runs, reports review, prevents concurrent scan, clears private data after denied access and rejects aliases',async()=>{
+ await import('../ky-commercial-monitor.js');
+ assert.equal(calls.length,0);assert.equal(elements.results.hidden,true);
+ let release;blocked=new Promise(r=>release=r);
+ const pending=elements.scan.click();assert.equal(elements.scan.disabled,true);await elements.scan.click();assert.equal(calls.length,1);release();blocked=null;await pending;
+ assert.equal(calls.length,4);assert.equal(elements.results.hidden,false);assert.match(elements.status.textContent,/review required/i);assert.equal(elements.coverage.children.length,4);assert.match(elements.issues.children[0].textContent,/fictional_attempt/);
+ denied=true;await elements.scan.click();assert.equal(calls.length,6);assert.equal(elements.results.hidden,true);assert.equal(elements.issues.children.length,0);assert.match(elements.status.textContent,/Incomplete scan/);
+ denied=false;blocked=new Promise(r=>release=r);
+ const late=elements.scan.click();assert.equal(calls.length,7);window.pagehide();release();blocked=null;await late;
+ assert.equal(calls.length,7);assert.equal(elements.results.hidden,true);assert.equal(elements.issues.children.length,0);
+ globalThis.location.origin='https://businesscheck-staging.pages.dev';await elements.scan.click();assert.equal(calls.length,7);assert.equal(elements.results.hidden,true);assert.match(elements.status.textContent,/canonical/);
+});

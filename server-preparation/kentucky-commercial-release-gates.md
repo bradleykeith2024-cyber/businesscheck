@@ -122,6 +122,16 @@ then the exact nextCursor until hasMore=false; do the same for renewal,
 refund and observation. A failed response or incomplete page sequence is
 not a clean scan; repeat the read-only scan from the beginning after review.
 Never interpret a single final page as proof that earlier pages were checked.
+The draft operator-only browser view at /ky-commercial-monitor.html performs
+a deliberate same-origin read-only round-robin scan of all four kinds,
+verifies strict cursor progression and response shape, and limits itself
+to 24 requests per run. It displays coverage and individual review items
+only after a complete scan; an access failure, rate limit, malformed page or
+exhausted budget clears details and reports an incomplete scan. The view
+never stores or sends records elsewhere, auto-refreshes, or executes recovery.
+For large queues, arrange a separately reviewed supervision plan rather than
+raising limits or treating partial results as clean. Separate out-of-band
+alert delivery and controlled recovery rehearsal remain required.
 The
 Kentucky new checkout context now requires the actual refund/renewal schema,
 operator and monitor gates and intersecting allowlists, not just readiness
@@ -129,7 +139,7 @@ booleans. Do not turn those flags on merely to pass readiness checks.
 
 Remaining: verify the interface with controlled authenticated accounts and
 provider sandbox, implement an independent monitored alert delivery path and
-supervised recovery procedure, and verify the endpoint remains closed on
+rehearsal of the draft [supervised recovery procedure](kentucky-supervised-recovery-runbook.md), and verify the endpoint remains closed on
 all production aliases until separately activated. Monitor scans must cover
 every page and stale/uncertain records require individual handling.
 
