@@ -1,0 +1,67 @@
+name: Kentucky fictional internal alert delivery
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ky-alert-rehearsal.yml'
+      - 'scripts/ky-alert-fictional-rehearsal.mjs'
+      - 'server-preparation/ky-commercial-alert-delivery.js'
+      - 'ky-commercial-monitor-core.js'
+      - 'tests/ky-commercial-alert-delivery.test.mjs'
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed main SHA
+        type: string
+        required: true
+      confirmation:
+        description: SEND ONE FICTIONAL INTERNAL ALERT
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('bc-ky-alert-pr-{0}', github.event.pull_request.number) || 'bc-ky-alert-one-shot' }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node --test tests/ky-commercial-alert-delivery.test.mjs tests/ky-commercial-monitor.test.mjs tests/ky-commercial-monitor-dom.test.mjs
+  fictional-delivery:
+    name: Protected one-shot fictional internal alert
+    needs: offline
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha &&
+      inputs.confirmation == 'SEND ONE FICTIONAL INTERNAL ALERT'
+    environment: ky-alert-fictional-rehearsal
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Send exactly one synthetic alert; no retries
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+          KY_ALERT_PROTECTED_APPROVAL: ${{ vars.KY_ALERT_PROTECTED_APPROVAL }}
+          KY_ALERT_DELIVERY_ENABLED: ${{ vars.KY_ALERT_DELIVERY_ENABLED }}
+          KY_ALERT_CF_ACCOUNT: ${{ secrets.KY_ALERT_CF_ACCOUNT }}
+          KY_ALERT_CF_TOKEN: ${{ secrets.KY_ALERT_CF_TOKEN }}
+          KY_ALERT_FROM: monitor@alerts.businesscheckai.com
+          KY_ALERT_TO: support@businesscheckai.com
+        run: node scripts/ky-alert-fictional-rehearsal.mjs
