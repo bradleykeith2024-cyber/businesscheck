@@ -1,0 +1,107 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {DatabaseSync} from 'node:sqlite';
+import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {scheduledKyMonitor,acknowledgeKyMonitor} from '../server-preparation/ky-monitor-scheduled.js';
+import {openKyMonitorJournal} from '../server-preparation/ky-monitor-journal.js';
+const origin='https://businesscheckai.com',scanToken='1'.repeat(64),watchToken='2'.repeat(64),humanToken='3'.repeat(64),to='support@businesscheckai.com';
+const hash=v=>createHash('sha256').update(v).digest('hex');
+const base=Math.floor(Date.now()/3600000)*3600;
+function adapter(sql){
+ const prepare=(q,args=[])=>({bind(...a){return prepare(q,a)},async all(){return {success:true,results:sql.prepare(q).all(...args)}},async first(){return sql.prepare(q).get(...args)??null}});
+ return {prepare};
+}
+const empty=kind=>({monitorComplete:true,hasMore:false,nextCursor:null,checked:0,[kind==='hold'?'issues':'items']:[],paymentAllowed:false});
+const review=()=>({...empty('hold'),checked:1,issues:[{attemptId:'private_fictional_reference',reason:'renewal_hold_missing'}]});
+const accept=(state='delivered')=>Response.json({success:true,errors:[],result:{message_id:'private',delivered:state==='delivered'?[to]:[],queued:state==='queued'?[to]:[],permanent_bounces:state==='bounce'?[to]:[],suppressed_recipients:[]}});
+function fixture(t){
+ const journalSql=new DatabaseSync(':memory:'),customerSql=new DatabaseSync(':memory:');
+ t.after(()=>{journalSql.close();customerSql.close();});
+ journalSql.exec(readFileSync(new URL('../server-preparation/ky-monitor-journal-proposal.sql',import.meta.url),'utf8'));
+ customerSql.exec('CREATE TABLE payment_sandbox_environment(id INTEGER); CREATE TABLE accounts(id TEXT); CREATE TABLE account_sessions(token_hash TEXT,account_id TEXT,created_at INTEGER,expires_at INTEGER,revoked_at INTEGER); CREATE TABLE account_restrictions(account_id TEXT,kind TEXT,revoked_at INTEGER,starts_at INTEGER);');
+ customerSql.prepare('INSERT INTO account_sessions VALUES(?,?,?, ?,NULL)').run(hash(humanToken),'authorized-owner',base-3600,base+86400);
+ const f={journalSql,customerSql,time:base+60,reads:[],sends:[],hasIssue:false,malformed:false,accept:()=>accept()};
+ f.env={DB:adapter(customerSql),KY_MONITOR_DB:adapter(journalSql),KY_MONITOR_AUTOMATION_ENABLED:'true',KY_MONITOR_SCHEDULE_ENABLED:'true',KY_MONITOR_WATCH_ENABLED:'true',KY_MONITOR_WATCH_START_SLOT:String(base),LIVE_KY_SCHEDULED_SCAN_ENABLED:'true',LIVE_KY_SCHEDULED_HOLD_READ_ENABLED:'true',
+  LIVE_TAX_MODE:'stripe_automatic_exclusive',LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',KY_MONITOR_SCAN_TOKEN_DIGEST:hash(scanToken),KY_MONITOR_WATCH_TOKEN_DIGEST:hash(watchToken),
+  KY_MONITOR_ACK_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',KY_MONITOR_ACK_ACCOUNTS:'["authorized-owner"]',
+  KY_ALERT_DELIVERY_ENABLED:'true',KY_ALERT_CF_ACCOUNT:'a'.repeat(32),KY_ALERT_CF_TOKEN:'b'.repeat(40),KY_ALERT_FROM:'monitor@alerts.businesscheckai.com',KY_ALERT_TO:to};
+ const deps={now:()=>f.time,holdReader:async q=>{assert.equal(q.operation,'scheduled');f.reads.push('hold');return f.malformed?{unexpected:'private'}:f.hasIssue?review():empty('hold')},
+  releaseReader:async q=>{f.reads.push(q.kind);return empty(q.kind)},fetcher:async(url,options)=>{assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+f.env.KY_ALERT_CF_ACCOUNT+'/email/sending/send');assert.equal(options.method,'POST');assert.equal(journalSql.prepare('SELECT transport_state FROM ky_monitor_runs WHERE slot=?').get(f.time-f.time%3600).transport_state,'sending');f.sends.push(JSON.parse(options.body));return f.accept();}};
+ f.invoke=(action='scan',{token=action==='scan'?scanToken:watchToken,host=origin,env={},body={action},headers={}}={})=>scheduledKyMonitor({...deps,env:{...f.env,...env},
+  request:new Request(host+'/api/ky-monitor-operation',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...headers},body:JSON.stringify(body)})});
+ f.ack=(slot=base,{env={},token=humanToken,body={slot,confirmation:'I RECEIVED THE INTERNAL MONITOR ALERT'},host=origin,requestOrigin=origin,headers={}}={})=>acknowledgeKyMonitor({now:()=>f.time,env:{...f.env,...env},request:new Request(host+'/api/ky-monitor-ack',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+token,...headers},body:JSON.stringify(body)})});
+ f.row=slot=>journalSql.prepare('SELECT * FROM ky_monitor_runs WHERE slot=?').get(slot??base);
+ f.count=()=>journalSql.prepare('SELECT COUNT(*) AS n FROM ky_monitor_runs').get().n;
+ return f;
+}
+test('default-closed and purpose-separated authorizations never claim, scan, or send when denied',async t=>{
+ const f=fixture(t);
+ for(const [action,patch,status] of [
+  ['scan',{env:{KY_MONITOR_AUTOMATION_ENABLED:'false'}},503],
+  ['scan',{env:{KY_MONITOR_SCHEDULE_ENABLED:'false'}},503],
+  ['scan',{env:{LIVE_KY_SCHEDULED_SCAN_ENABLED:'false'}},503],
+  ['scan',{env:{LIVE_KY_SCHEDULED_HOLD_READ_ENABLED:'false'}},503],
+  ['scan',{token:watchToken},401],
+  ['watch',{token:scanToken},401],
+  ['scan',{env:{KY_MONITOR_WATCH_TOKEN_DIGEST:hash(scanToken)}},401],
+  ['scan',{headers:{Cookie:'__Host-bc_session='+humanToken}},401],
+  ['scan',{body:{action:'scan',slot:base}},401],
+  ['scan',{host:'https://businesscheck.pages.dev'},503],
+  ['watch',{env:{KY_MONITOR_WATCH_ENABLED:'false'}},503],
+  ['scan',{env:{KY_MONITOR_DB:f.env.DB}},503]
+ ])assert.equal((await f.invoke(action,patch)).status,status);
+ assert.equal(f.count(),0);assert.deepEqual(f.reads,[]);assert.deepEqual(f.sends,[]);
+});
+test('complete clean scan is durably recorded and a concurrent or repeated hourly scan cannot resend',async t=>{
+ const f=fixture(t);const results=await Promise.all([f.invoke(),f.invoke()]);
+ assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);
+ assert.equal(f.count(),1);assert.equal(f.row().scan_state,'clean');assert.equal(f.row().transport_state,'no_send');
+ assert.deepEqual(f.reads,['hold','renewal','refund','observation']);assert.equal(f.sends.length,0);
+ assert.equal((await f.invoke()).status,409);assert.equal(f.reads.length,4);
+ f.time=base+1800;const w=await f.invoke('watch');assert.equal(w.status,200);assert.deepEqual(await w.json(),{state:'healthy',paymentAllowed:false});
+});
+test('queued result is a failed invocation until actual owner receipt; acknowledgement preserves provider state and cannot be replayed',async t=>{
+ const f=fixture(t);f.hasIssue=true;f.accept=()=>accept('queued');
+ const r=await f.invoke();assert.equal(r.status,503);assert.deepEqual(await r.json(),{state:'queued_unverified',acknowledged:false,paymentAllowed:false});
+ assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/Operational scan interval/);assert.match(f.sends[0].text,/Checkout holds: 1 review item/);
+ assert.doesNotMatch(f.sends[0].text,/private_fictional_reference/);
+ assert.equal(f.row().acknowledged_at,null);assert.equal(f.row().transport_state,'queued_unverified');
+ assert.equal((await f.invoke()).status,409);assert.equal(f.sends.length,1);
+ for(const o of [{token:scanToken},{env:{KY_MONITOR_ACK_ACCOUNTS:'["other"]'}},{body:{slot:base,confirmation:'RETRY PAYMENT'}},{requestOrigin:'https://example.com'},{headers:{Authorization:'Bearer '+scanToken}}]){
+  assert.notEqual((await f.ack(base,o)).status,200);
+ }
+ assert.equal(f.row().acknowledged_at,null);
+ const a=await f.ack();assert.equal(a.status,200);assert.deepEqual(await a.json(),{acknowledged:true,paymentAllowed:false});
+ assert.equal(f.row().acknowledged_by,'authorized-owner');assert.equal(f.row().transport_state,'queued_unverified');
+ assert.equal((await f.ack()).status,409);
+ f.time=base+2400;assert.equal((await f.invoke('watch')).status,200);
+});
+test('provider reported delivery is not human acknowledgement; independent watch escalates after deadline',async t=>{
+ const f=fixture(t);f.hasIssue=true;const s=await f.invoke();assert.equal(s.status,200);assert.equal((await s.json()).acknowledged,false);
+ f.time=base+1900;const w=await f.invoke('watch');assert.equal(w.status,503);assert.equal((await w.json()).state,'escalation_required');
+ assert.equal(f.journalSql.prepare('SELECT state FROM ky_monitor_watch').get().state,'escalation_required');assert.equal(f.sends.length,1);
+ // A new clean interval never masks the older overdue acknowledgement.
+ f.time=base+3660;f.hasIssue=false;assert.equal((await f.invoke()).status,200);
+ f.time=base+5400;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,1);
+});
+test('missing scan, abandoned claim, failed delivery and malformed coverage require escalation without retries',async t=>{
+ const f=fixture(t);f.time=base+1800;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.count(),0);
+ f.time=base+3700;const journal=await openKyMonitorJournal(f.env.KY_MONITOR_DB,f.env.DB);assert.equal(await journal.claim(f.time),base+3600);
+ f.time=base+5400;assert.equal((await f.invoke('watch')).status,503);assert.equal((await f.invoke()).status,409);assert.equal(f.sends.length,0);
+ f.time=base+7260;f.malformed=true;f.accept=()=>accept('bounce');const r=await f.invoke();assert.equal(r.status,503);
+ assert.equal(f.row(base+7200).scan_state,'incomplete');assert.equal(f.row(base+7200).transport_state,'delivery_failed');
+ assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/incomplete or unverified/);assert.doesNotMatch(f.sends[0].text,/private|Checkout holds:/);
+ assert.equal((await f.ack(base+7200)).status,409);assert.equal((await f.invoke()).status,409);
+ f.time=base+9000;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,1);
+});
+test('wrong or contaminated journal is refused; failed transport record leaves immutable ambiguous send claim',async t=>{
+ const f=fixture(t);f.journalSql.exec('CREATE TABLE accounts(id INTEGER)');
+ assert.equal((await f.invoke()).status,503);assert.equal(f.count(),0);f.journalSql.exec('DROP TABLE accounts');
+ const journal=await openKyMonitorJournal(f.env.KY_MONITOR_DB,f.env.DB);
+ assert.equal(await journal.claim(base+60),base);assert.equal(await journal.scan(base,'review',base+61),true);
+ assert.equal(await journal.sendClaim(base,base+62),true);assert.equal(await journal.sendClaim(base,base+63),false);
+ assert.equal(await journal.record(base,'arbitrary',base+64),false);
+ assert.equal(f.row().transport_state,'sending');assert.equal((await f.invoke()).status,409);
+ f.time=base+1800;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,0);
+});
