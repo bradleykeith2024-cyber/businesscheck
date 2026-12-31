@@ -12,6 +12,9 @@ on:
       - 'server-preparation/stripe-live-ky-hold-monitor.js'
       - 'functions/api/ky-monitor-*'
       - 'tests/ky-monitor-operation.test.mjs'
+      - 'tests/ky-monitor-clock.test.mjs'
+      - 'scripts/ky-monitor-heartbeat-scheduled.mjs'
+      - 'rehearsals/ky-monitor-heartbeat.workflow.example.yml'
       - 'tests/d1-ky-monitor-journal.mjs'
       - 'tests/*ky-monitor-fictional-worker.mjs'
       - 'rehearsals/ky-monitor-fictional-*'
@@ -47,6 +50,7 @@ jobs:
         with:
           node-version: '24'
       - run: node --test tests/ky-monitor-operation.test.mjs tests/ky-commercial-alert-delivery.test.mjs tests/ky-commercial-monitor.test.mjs
+      - run: node --test tests/ky-monitor-clock.test.mjs
       - run: node tests/ky-monitor-fictional-worker.mjs
       - name: Validate deterministic standalone fictional Worker bundle
         run: |

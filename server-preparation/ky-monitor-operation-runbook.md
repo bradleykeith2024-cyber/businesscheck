@@ -112,3 +112,33 @@ actual mailbox receipt, operator ack, missed/stalled scan, early/late watcher an
 and a verified independent escalation channel. Verify free-tier workload and
 operator coverage. Rehearse the monotonic, separately authorized disposition path remotely before production use. Do not reset a start slot, delete history or treat heartbeat coverage as payment clearance.
 This proposal is not evidence of installed or working recurring monitoring.
+
+## Candidate real-clock separation (not installed)
+
+Use two distinct Cloudflare Cron Workers, one built from
+`ky-monitor-scan-clock.js` (`5 * * * *` UTC) and one from
+`ky-monitor-watch-clock.js` (`20,50 * * * *` UTC). No public URL, route,
+customer DB, Stripe key or other role's token on either Worker. Each receives
+only its own KY_CLOCK_TOKEN, exact KY_CLOCK_ROLE, and an explicit default-false
+KY_CLOCK_ENABLED. Reject a late actual invocation rather than using a provider
+timestamp as an application journal slot. The application still claims by its
+own clock, never reruns a slot, and returns no payment permission.
+
+Use a separately protected GitHub Actions standard-runner heartbeat after the
+strict watch window closes, at :27 and :57 UTC. The example workflow remains
+under rehearsals/ and is not executable by Actions. Pin the reviewed main SHA
+in the protected environment; no scheduled build, install, write permission or
+retry. GitHub scheduling can delay or drop runs, so a heartbeat success is not
+proof of punctual scheduler execution. Independently monitor missing expected
+GitHub workflow records, including total scheduler outage, and require a
+genuine owner notification and receipt separately from the application email.
+Do not activate the template merely because tests pass.
+
+Nominal daily call ceiling: 24 scan, 48 watch, 48 read-only heartbeat = 120
+application invocations, max 480 Stripe GETs and 24 scan-alert attempts. Verify
+account headroom, role isolation, actual invocation timestamps and provider
+scope; log only fixed redacted status. Do not configure paid runners, automatic
+retries or broad credentials. The historical coverage queries grow with elapsed
+intervals; review measured row reads against free capacity, and keep admissions
+bounded rather than masking historical gaps. No forced error in a real payment
+record and no assumption that a successful clock test proves commercial readiness.

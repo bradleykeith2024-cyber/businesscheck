@@ -1,0 +1,31 @@
+# INACTIVE TEMPLATE ONLY. Do not copy to .github/workflows or enable until
+# exact reviewed main, separate protected credential, real-clock and independent
+# failure-notification ownership are proven. No paid runner or offline rebuild.
+name: Kentucky independent operational heartbeat
+on:
+  schedule:
+    - cron: '27,57 * * * *'
+permissions:
+  contents: read
+concurrency:
+  group: ky-monitor-independent-operational-heartbeat
+  cancel-in-progress: false
+jobs:
+  heartbeat:
+    if: github.repository == 'bradleykeith2024-cyber/businesscheck' && github.ref == 'refs/heads/main' && github.run_attempt == 1
+    environment: ky-monitor-independent-heartbeat
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Read-only independently scheduled heartbeat
+        env:
+          KY_MONITOR_HEARTBEAT_AUTHORIZED: ${{ vars.KY_MONITOR_HEARTBEAT_AUTHORIZED }}
+          KY_MONITOR_REVIEWED_MAIN_SHA: ${{ vars.KY_MONITOR_REVIEWED_MAIN_SHA }}
+          KY_MONITOR_HEARTBEAT_TOKEN: ${{ secrets.KY_MONITOR_HEARTBEAT_TOKEN }}
+        run: node scripts/ky-monitor-heartbeat-scheduled.mjs
