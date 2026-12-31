@@ -1,0 +1,90 @@
+name: Kentucky independent monitor preparation
+# No cron installed. The operator must independently authorize future scan and
+# watch cadence, configure separate protected environments and verify delivery,
+# receipt and escalation before a schedule may be added.
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/ky-monitor-operation.yml'
+      - 'scripts/ky-monitor-operation.mjs'
+      - 'server-preparation/ky-monitor-*'
+      - 'server-preparation/ky-commercial-alert-delivery.js'
+      - 'server-preparation/stripe-live-ky-hold-monitor.js'
+      - 'functions/api/ky-monitor-*'
+      - 'tests/ky-monitor-operation.test.mjs'
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      action:
+        description: Independent monitor operation (not payment)
+        required: true
+        type: choice
+        options:
+          - scan
+          - watch
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('bc-ky-monitor-pr-{0}', github.event.pull_request.number) || format('bc-ky-monitor-{0}', inputs.action) }}
+  cancel-in-progress: false
+jobs:
+  offline:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - run: node --test tests/ky-monitor-operation.test.mjs tests/ky-commercial-alert-delivery.test.mjs tests/ky-commercial-monitor.test.mjs
+  scan:
+    needs: offline
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha &&
+      inputs.action == 'scan'
+    environment: ky-monitor-scheduled-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Run one separately authorized monitor scan
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          KY_MONITOR_ACTION: scan
+          KY_MONITOR_INVOCATION_AUTHORIZED: ${{ vars.KY_MONITOR_INVOCATION_AUTHORIZED }}
+          KY_MONITOR_INVOCATION_TOKEN: ${{ secrets.KY_MONITOR_SCAN_TOKEN }}
+        run: node scripts/ky-monitor-operation.mjs
+  watch:
+    needs: offline
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha &&
+      inputs.action == 'watch'
+    environment: ky-monitor-independent-watch
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check missed scan, durable escalation and acknowledgement
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          KY_MONITOR_ACTION: watch
+          KY_MONITOR_INVOCATION_AUTHORIZED: ${{ vars.KY_MONITOR_INVOCATION_AUTHORIZED }}
+          KY_MONITOR_INVOCATION_TOKEN: ${{ secrets.KY_MONITOR_WATCH_TOKEN }}
+        run: node scripts/ky-monitor-operation.mjs
