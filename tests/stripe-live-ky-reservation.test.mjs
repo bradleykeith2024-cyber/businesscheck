@@ -332,7 +332,7 @@ function releaseFixture(f){
   LIVE_CHECKOUT_ENABLED:'true',LIVE_BILLING_PREFLIGHT_ENABLED:'true',LIVE_KY_CHECKOUT_ENABLED:'true',LIVE_KY_RENEWAL_HOLD_ENABLED:'true',
   LIVE_KY_INITIAL_HOLD_RECOVERY_READY:'true',LIVE_KY_RENEWAL_RELEASE_READY:'true',LIVE_KY_TAX_REFUND_READY:'true',LIVE_KY_RELEASE_MONITOR_READY:'true',
   LIVE_KY_OPERATOR_API_ENABLED:'true',LIVE_KY_OPERATOR_API_ACCOUNTS:'["other"]',LIVE_KY_RENEWAL_REHEARSAL_ENABLED:'true',LIVE_KY_RENEWAL_EXECUTION_ENABLED:'true',LIVE_KY_RENEWAL_OPERATOR_ACCOUNTS:'["other"]',
-  LIVE_KY_REFUND_EXECUTION_ENABLED:'true',LIVE_KY_REFUND_RELEASE_READY:'true',LIVE_KY_REFUND_EXECUTION_OPERATORS:'["other"]',LIVE_TAX_REFUND_COMPLETION_ENABLED:'true',LIVE_TAX_REFUND_OBSERVATION_ENABLED:'true',LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true',LIVE_TAX_REFUND_OPERATOR_ACCOUNTS:'["other"]',LIVE_KY_RELEASE_MONITOR_ENABLED:'true',LIVE_KY_MONITOR_OPERATOR_ACCOUNTS:'["other"]',
+  LIVE_KY_REFUND_EXECUTION_ENABLED:'true',LIVE_KY_REFUND_RELEASE_READY:'true',LIVE_KY_REFUND_EXECUTION_OPERATORS:'["other"]',LIVE_TAX_REFUND_COMPLETION_ENABLED:'true',LIVE_TAX_REFUND_OBSERVATION_ENABLED:'true',LIVE_TAX_REFUND_RECONCILIATION_ENABLED:'true',LIVE_TAX_REFUND_OPERATOR_ACCOUNTS:'["other"]',LIVE_KY_RELEASE_MONITOR_ENABLED:'true',LIVE_KY_HOLD_MONITOR_ENABLED:'true',LIVE_KY_MONITOR_OPERATOR_ACCOUNTS:'["other"]',
   LIVE_TAX_RECONCILIATION_ENABLED:'true',LIVE_TAX_TERMINAL_RECONCILIATION_ENABLED:'true',LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED:'true',
   LIVE_KY_ADDRESS_DIGEST_KEY:'01'.repeat(32),LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',STRIPE_LIVE_WEBHOOK_SECRET:'whsec_fictional',
   LIVE_REFUND_RESERVE_VERIFIED:'true',LIVE_REFUND_EXECUTION_READY:'true',LIVE_REFUND_EXECUTION_ENABLED:'true',LIVE_REFUND_ADMIN_ENABLED:'true',LIVE_REFUND_REQUESTS_ENABLED:'true',
@@ -455,7 +455,7 @@ test('gated KY Checkout creation uses durable verified saved Customer, no editab
  }
 });
 test('KY Checkout cannot open before release flags or with ambiguous provider response or changed saved address',async t=>{
- for(const flag of ['LIVE_KY_RENEWAL_RELEASE_READY','LIVE_KY_INITIAL_HOLD_RECOVERY_READY','LIVE_KY_TAX_REFUND_READY','LIVE_KY_RELEASE_MONITOR_READY','LIVE_KY_CHECKOUT_ENABLED','LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED','LIVE_KY_REFUND_EXECUTION_ENABLED','LIVE_KY_OPERATOR_API_ENABLED','LIVE_KY_RELEASE_MONITOR_ENABLED','LIVE_TAX_REFUND_COMPLETION_ENABLED']){
+ for(const flag of ['LIVE_KY_RENEWAL_RELEASE_READY','LIVE_KY_INITIAL_HOLD_RECOVERY_READY','LIVE_KY_TAX_REFUND_READY','LIVE_KY_RELEASE_MONITOR_READY','LIVE_KY_CHECKOUT_ENABLED','LIVE_TAX_LIFECYCLE_RECONCILIATION_ENABLED','LIVE_KY_REFUND_EXECUTION_ENABLED','LIVE_KY_OPERATOR_API_ENABLED','LIVE_KY_RELEASE_MONITOR_ENABLED','LIVE_KY_HOLD_MONITOR_ENABLED','LIVE_TAX_REFUND_COMPLETION_ENABLED']){
   const f=fixture(t),create=releaseFixture(f);f.env[flag]='false';
   assert.equal((await create()).created,false,flag);assert.equal(f.posts.length,0,flag);
  }
@@ -532,6 +532,15 @@ test('read-only hold monitor flags paid Checkout without hold, missed settlement
  assert.deepEqual((await inspectKyRenewalHolds(req)).issues,[{attemptId:'attempt',reason:'checkout_recovery_required'}]);
  assert.equal((await inspectKyRenewalHolds({...req,cursor:'attempt'})).checked,0);
  f.env.LIVE_KY_HOLD_MONITOR_REHEARSAL_ENABLED='false';assert.equal((await inspectKyRenewalHolds(req)).monitorComplete,false);
+ const operator={...req,operation:'operator',limit:10};
+ assert.equal((await inspectKyRenewalHolds(operator)).monitorComplete,false);
+ Object.assign(f.env,{LIVE_KY_OPERATOR_API_ENABLED:'true',LIVE_KY_RELEASE_MONITOR_ENABLED:'true',LIVE_KY_HOLD_MONITOR_ENABLED:'true',LIVE_CHECKOUT_ENABLED:'true',PUBLIC_REGISTRATION_ENABLED:'true'});
+ assert.deepEqual((await inspectKyRenewalHolds(operator)).issues,[{attemptId:'attempt',reason:'checkout_recovery_required'}]);
+ assert.equal((await inspectKyRenewalHolds({...operator,limit:11})).monitorComplete,false);
+ assert.equal((await inspectKyRenewalHolds({...operator,operation:'unknown'})).monitorComplete,false);
+ f.env.LIVE_CHECKOUT_ENABLED='false';f.env.PUBLIC_REGISTRATION_ENABLED='false';
+ assert.equal((await inspectKyRenewalHolds(operator)).checked,1);
+ f.env.LIVE_KY_HOLD_MONITOR_ENABLED='false';assert.equal((await inspectKyRenewalHolds(operator)).monitorComplete,false);
  assert.equal(f.posts.length,1);assert.equal(f.count('payment_ledger'),0);
 });
 
@@ -551,4 +560,35 @@ test('bounded release monitor reports stalled and submitted renewals without any
  assert.equal(f.count('payment_ledger'),1);
  const x=await executionFixture(t);x.f.failFinalize=true;await x.run('finalize');
  assert.equal((await inspectKyCommercialReleases({db:x.f.env.DB,kind:'renewal',now:x.renewal+500})).items[0].reason,'uncertain_never_retry');
+});
+
+test('protected hold monitor accepts an authorized operator while checkout is paused, and denies wrong origin, missing gate, and unauthorized actor',async t=>{
+ const {onRequestPost}=await import('../functions/api/ky-commercial-operator.js');
+ const f=fixture(t);releaseFixture(f);
+ Object.assign(f.env,{LIVE_CHECKOUT_ENABLED:'false',PUBLIC_REGISTRATION_ENABLED:'false',
+  LIVE_KY_OPERATOR_API_ACCOUNTS:'["owner"]',LIVE_KY_MONITOR_OPERATOR_ACCOUNTS:'["owner"]'});
+ t.mock.method(Date,'now',()=>now*1000);
+ t.mock.method(globalThis,'fetch',()=>assert.fail('empty or denied monitor must not read Stripe'));
+ const run=(patch={},requestOrigin=origin)=>onRequestPost({env:f.env,request:new Request(origin+'/api/ky-commercial-operator',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+token},
+  body:JSON.stringify({action:'monitor',kind:'hold',cursor:'',limit:10,...patch})})});
+ assert.equal((await run({},'https://example.test')).status,403);
+ assert.equal((await run({limit:11})).status,400);
+ f.env.LIVE_KY_HOLD_MONITOR_ENABLED='false';assert.equal((await run()).status,503);
+ f.env.LIVE_KY_HOLD_MONITOR_ENABLED='true';f.env.LIVE_KY_MONITOR_OPERATOR_ACCOUNTS='["other"]';assert.equal((await run()).status,403);
+ f.env.LIVE_KY_MONITOR_OPERATOR_ACCOUNTS='["owner"]';
+ const r=await run();assert.equal(r.status,200);assert.deepEqual(await r.json(),{monitorComplete:true,hasMore:false,nextCursor:null,checked:0,issues:[],paymentAllowed:false});
+ assert.equal(f.count('payment_ledger'),0);assert.equal(f.posts.length,0);
+});
+
+test('monitor pagination refuses duplicate, reversed or repeated cursor including the lookahead row',async ()=>{
+ const {inspectKyCommercialReleases}=await import('../server-preparation/stripe-live-ky-release-monitor.js');
+ const row=invoice_id=>({invoice_id,updated_at:now,state:'uncertain',signed_payment:null});
+ const inspect=(keys,cursor='')=>inspectKyCommercialReleases({kind:'renewal',now,cursor,limit:1,db:{prepare(q){
+  return q.includes('payment_sandbox_environment')?{all:async()=>({success:true,results:[]})}:{bind:()=>({all:async()=>({success:true,results:keys.map(row)})})};
+ }}});
+ const first=await inspect(['in_a','in_b']);assert.equal(first.hasMore,true);assert.equal(first.nextCursor,'in_a');assert.equal(first.monitorComplete,false);
+ const last=await inspect(['in_b'],first.nextCursor);assert.equal(last.monitorComplete,true);assert.equal(last.nextCursor,null);
+ for(const [keys,cursor] of [[['in_a','in_a'],''],[['in_b','in_a'],''],[['in_a'],'in_a'],[['in_a','malformed'],'']]){
+  assert.equal((await inspect(keys,cursor)).reason,'release_monitor_unavailable');
+ }
 });

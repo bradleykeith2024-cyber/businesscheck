@@ -1,5 +1,5 @@
-// Read-only release monitor rehearsal. Only durable attributed attempts and
-// exact provider resources are inspected. No route, scheduler, recovery write,
+// Read-only hold monitor for rehearsal and protected commercial operations. Only durable attributed attempts and
+// exact provider resources are inspected. No scheduler, recovery write,
 // provider mutation, entitlement change, or payment permission is provided.
 import {liveWebhookConfig,liveStripeReader} from './stripe-live-payment-reconciliation.js';
 import {taxSandboxSchema} from './stripe-tax-sandbox-routing.js';
@@ -13,9 +13,11 @@ const meta=(x,r)=>x?.metadata?.checkout_id===r.id&&x.metadata.workspace_id===r.w
 
 // One bounded page, never treats a partial scan or an ambiguous Checkout as
 // safe. A future privileged scheduler must cover all pages and alert/recover.
-export async function inspectKyRenewalHolds({env,request,cursor='',limit=20,fetcher=fetch}={}){
+export async function inspectKyRenewalHolds({env,request,cursor='',limit=20,operation='rehearsal',fetcher=fetch}={}){
  try{
-  if(env.LIVE_KY_HOLD_MONITOR_REHEARSAL_ENABLED!=='true'||env.LIVE_CHECKOUT_ENABLED!=='false'||env.PUBLIC_REGISTRATION_ENABLED!=='false'||
+  const enabled=operation==='rehearsal'?env.LIVE_KY_HOLD_MONITOR_REHEARSAL_ENABLED==='true'&&env.LIVE_CHECKOUT_ENABLED==='false'&&env.PUBLIC_REGISTRATION_ENABLED==='false':
+   operation==='operator'&&env.LIVE_KY_OPERATOR_API_ENABLED==='true'&&env.LIVE_KY_RELEASE_MONITOR_ENABLED==='true'&&env.LIVE_KY_HOLD_MONITOR_ENABLED==='true'&&limit<=10;
+  if(!enabled||
    env.LIVE_TAX_MODE!==mode||env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only'||(cursor!==''&&!local(cursor))||!Number.isSafeInteger(limit)||limit<1||limit>50)return stop();
   const cfg=await liveWebhookConfig(request,env);if(!cfg||await taxSandboxSchema(cfg.db)!=='installed')return stop();
   const q=await cfg.db.prepare(`SELECT a.id,a.workspace_id,a.state,a.provider_session_id,k.customer_id,k.provider_account_id,i.subscription_id
@@ -25,6 +27,7 @@ export async function inspectKyRenewalHolds({env,request,cursor='',limit=20,fetc
    WHERE m.environment='live' AND m.mode=? AND a.id>? AND a.state IN ('creating','open','uncertain','completed')
    ORDER BY a.id LIMIT ?`).bind(mode,cursor,limit+1).all();
   if(q?.success!==true||!Array.isArray(q.results)||q.results.length>limit+1)return stop();
+  if(q.results.some((r,i)=>!local(r.id)||r.id<=(i?q.results[i-1].id:cursor)))return stop();
   const rows=q.results.slice(0,limit),issues=[];
   if(!rows.length)return {monitorComplete:true,hasMore:false,nextCursor:null,checked:0,issues,paymentAllowed:false};
   const get=await liveStripeReader({...cfg,fetcher});

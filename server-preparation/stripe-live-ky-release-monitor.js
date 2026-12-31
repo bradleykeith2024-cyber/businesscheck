@@ -64,6 +64,8 @@ export async function inspectKyCommercialReleases({db,kind,cursor='',limit=20,no
   if(marker?.success!==true||!Array.isArray(marker.results)||marker.results.length!==0)return denied();
   const r=await db.prepare(sources[kind]).bind(cursor,limit+1).all();
   if(r?.success!==true||!Array.isArray(r.results)||r.results.length>limit+1)return denied();
+  const key=kind==='renewal'?'invoice_id':'review_id';
+  if(r.results.some((x,i)=>!(kind==='renewal'?id(x[key],'in_'):local(x[key]))||x[key]<=(i?r.results[i-1][key]:cursor)))return denied();
   const rows=r.results.slice(0,limit),items=rows.map(x=>classify(kind,x,now));
   if(items.some(x=>!x))return denied();
   const hasMore=r.results.length>limit;
