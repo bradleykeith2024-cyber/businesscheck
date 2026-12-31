@@ -65,6 +65,11 @@ jobs:
           D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
           CLOUDFLARE_SEND_METRICS: 'false'
         run: node tests/d1-incremental-034.mjs
+      - name: Rehearse guarded staging-only tax completion installer
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-staging-tax-completion-installer.mjs
       - name: Rehearse signed live-shaped tax refund accounting in a separate disposable D1
         env:
           D1_TOOL_ROOT: ${{ runner.temp }}/bc-d1-tool
