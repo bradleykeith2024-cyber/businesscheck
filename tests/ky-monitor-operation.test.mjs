@@ -30,7 +30,7 @@ function fixture(t){
   KY_ALERT_DELIVERY_ENABLED:'true',KY_ALERT_CF_ACCOUNT:'a'.repeat(32),KY_ALERT_CF_TOKEN:'b'.repeat(40),KY_ALERT_FROM:'monitor@alerts.businesscheckai.com',KY_ALERT_TO:to};
  const deps={now:()=>f.time,holdReader:async q=>{assert.equal(q.operation,'scheduled');f.reads.push('hold');return f.malformed?{unexpected:'private'}:f.hasIssue?review():empty('hold')},
   releaseReader:async q=>{f.reads.push(q.kind);return empty(q.kind)},fetcher:async(url,options)=>{assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+f.env.KY_ALERT_CF_ACCOUNT+'/email/sending/send');assert.equal(options.method,'POST');assert.equal(journalSql.prepare('SELECT transport_state FROM ky_monitor_runs WHERE slot=?').get(f.time-f.time%3600).transport_state,'sending');f.sends.push(JSON.parse(options.body));return f.accept();}};
- f.invoke=(action='scan',{token=action==='scan'?scanToken:action==='watch'?watchToken:heartbeatToken,host=origin,env={},body={action},headers={}}={})=>scheduledKyMonitor({...deps,env:{...f.env,...env},
+ f.invoke=(action='scan',{token=action==='scan'?scanToken:action==='watch'?watchToken:heartbeatToken,host=origin,env={},body={action},headers={},holdReader=deps.holdReader,stripeFetcher}={})=>scheduledKyMonitor({...deps,holdReader,fetcher:stripeFetcher?async(url,options)=>url.startsWith('https://api.stripe.com/')?stripeFetcher(url,options):deps.fetcher(url,options):deps.fetcher,env:{...f.env,...env},
   request:new Request(host+'/api/ky-monitor-operation',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...headers},body:JSON.stringify(body)})});
  f.ack=(slot=base,{env={},token=humanToken,body={slot,confirmation:'I RECEIVED THE INTERNAL MONITOR ALERT'},host=origin,requestOrigin=origin,headers={}}={})=>acknowledgeKyMonitor({now:()=>f.time,env:{...f.env,...env},request:new Request(host+'/api/ky-monitor-ack',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+token,...headers},body:JSON.stringify(body)})});
  f.review=(body,{env={},token=humanToken,requestOrigin=origin,headers={}}={})=>reviewKyMonitorException({now:()=>f.time,env:{...f.env,KY_MONITOR_REVIEW_ENABLED:'true',KY_MONITOR_REVIEW_ACCOUNTS:'["authorized-owner"]',...env},request:new Request(origin+'/api/ky-monitor-review',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+token,...headers},body:JSON.stringify({confirmation:'I REVIEWED THE MONITORING EXCEPTION AND NO PAYMENT ACTION IS AUTHORIZED',...body})})});
@@ -252,4 +252,18 @@ test('actual scheduled hold reader verifies the restricted account even with zer
  const before=calls.length;
  assert.equal((await read(Response.json({object:'account',id:account}),{STRIPE_LIVE_MONITOR_READ_KEY:env.STRIPE_LIVE_RESTRICTED_KEY})).monitorComplete,false);
  assert.equal(calls.length,before);assert.ok(queries.some(q=>q.includes('checkout_attempts')));
+});
+
+
+test('exhausted provider budget remains incomplete even when reader suppresses errors and alert reports delivery',async t=>{
+ const f=fixture(t);let calls=0;
+ const r=await f.invoke('scan',{stripeFetcher:async()=>{calls++;return Response.json({})},holdReader:async({fetcher})=>{
+  for(let i=0;i<21;i++){try{await fetcher('https://api.stripe.com/v1/account',{method:'GET',redirect:'manual'});}catch{}}
+  return empty('hold');
+ }});
+ assert.equal(r.status,503);assert.deepEqual(await r.json(),{state:'provider_reported_delivered',acknowledged:false,paymentAllowed:false});
+ assert.equal(calls,20);assert.equal(f.row().scan_state,'incomplete');assert.equal(f.row().transport_state,'provider_reported_delivered');
+ assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/incomplete or unverified/);
+ assert.equal((await f.invoke()).status,409);assert.equal(f.sends.length,1);
+ f.time=base+1200;assert.equal((await f.invoke('watch')).status,503);
 });

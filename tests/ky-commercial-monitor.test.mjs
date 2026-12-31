@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {scanKyCommercialMonitor,formatKyMonitorAlert} from '../ky-commercial-monitor-core.js';
+import {createKyScheduledStripeRead} from '../server-preparation/ky-monitor-stripe-read.js';
 const empty=kind=>({monitorComplete:true,hasMore:false,nextCursor:null,checked:0,[kind==='hold'?'issues':'items']:[],paymentAllowed:false});
 const hold=(cursor='')=>cursor===''?{...empty('hold'),checked:10,hasMore:true,monitorComplete:false,nextCursor:'attempt10',issues:[{attemptId:'attempt01',reason:'renewal_hold_missing'}]}:
  {...empty('hold'),checked:1,issues:[{attemptId:'attempt11',reason:'checkout_recovery_required'}]};
@@ -56,5 +57,52 @@ test('manual alert summary redacts all provider IDs, arbitrary text and partial 
  const failed=formatKyMonitorAlert(null);
  for(const bad of [null,{complete:false,reason:'private_123'}, {...reviewed,notes:'private_123'},{...reviewed,paymentAllowed:true},{...reviewed,reviews:[{...reviewed.reviews[0],reference:'private_123',reason:'unknown reason'}]},{...reviewed,categories:reviewed.categories.map(c=>({...c,reviewCount:999}))},{...reviewed,reviews:[...reviewed.reviews,reviewed.reviews[0]]}]){
   assert.equal(formatKyMonitorAlert(bad),failed);assert.doesNotMatch(formatKyMonitorAlert(bad),/private_123/);
+ }
+});
+
+
+test('unverified provider read clears partial observations and cannot format as completed coverage',async()=>{
+ const bad={...empty('hold'),checked:2,issues:[{attemptId:'fictional_a',reason:'renewal_hold_missing'},{attemptId:'fictional_b',reason:'provider_read_unverified'}]};
+ let calls=0;
+ const r=await scanKyCommercialMonitor(q=>{calls++;return q.kind==='hold'?bad:empty(q.kind)});
+ assert.deepEqual(r,{complete:false,reason:'provider_read_unverified',pages:1,paymentAllowed:false});
+ assert.equal(calls,1);
+ assert.match(formatKyMonitorAlert(r),/incomplete or unverified/);
+ assert.doesNotMatch(formatKyMonitorAlert(r),/fictional|Checkout holds:/);
+ const reviewed=await scanKyCommercialMonitor(q=>q.kind==='hold'?{...empty('hold'),checked:1,issues:[bad.issues[0]]}:empty(q.kind));
+ reviewed.reviews[0].reason='provider_read_unverified';
+ assert.match(formatKyMonitorAlert(reviewed),/incomplete or unverified/);
+});
+const stripeOrigin='https://api.stripe.com/v1/';
+const get={method:'GET',redirect:'manual'};
+test('scheduled Stripe reader permits exact three resource types and at most twenty calls',async()=>{
+ const calls=[];
+ const guard=createKyScheduledStripeRead(async(url,options)=>{calls.push([url,options]);return Response.json({});});
+ for(let i=0;i<20;i++)await guard.read(stripeOrigin+['account','checkout/sessions/cs_live_fictional','subscriptions/sub_fictional'][i%3],get);
+ assert.equal(guard.failed(),false);
+ await assert.rejects(guard.read(stripeOrigin+'account',get),/coverage unavailable/);
+ await assert.rejects(guard.read(stripeOrigin+'account',get),/coverage unavailable/);
+ assert.equal(guard.failed(),true);assert.equal(calls.length,20);
+});
+test('scheduled Stripe reader refuses unexpected destinations, methods and redirects without egress',async()=>{
+ for(const [url,options] of [
+  ['https://example.test/v1/account',get],[stripeOrigin+'invoices/in_fictional',get],
+  [stripeOrigin+'account?expand=private',get],[stripeOrigin+'account#private',get],
+  [stripeOrigin+'account/',get],[stripeOrigin+'account\n',get],[stripeOrigin+'checkout/sessions/cs_test_fictional',get],
+  [stripeOrigin+'account',{...get,method:'POST'}],[stripeOrigin+'account',{...get,redirect:'follow'}],
+  [stripeOrigin+'account',{...get,body:'fictional'}]
+ ]){
+  let calls=0;const guard=createKyScheduledStripeRead(async()=>{calls++;return Response.json({});});
+  await assert.rejects(guard.read(url,options),/coverage unavailable/);
+  await assert.rejects(guard.read(stripeOrigin+'account',get),/coverage unavailable/);
+  assert.equal(guard.failed(),true);assert.equal(calls,0);
+ }
+});
+test('scheduled Stripe reader latches unsuccessful, redirected or thrown responses',async()=>{
+ for(const respond of [()=>Response.json({}, {status:429}),()=>Response.json({}, {status:403}),()=>({ok:true,redirected:true}),()=>{throw Error('fictional confidential error');}]){
+  let calls=0;const guard=createKyScheduledStripeRead(async()=>{calls++;return respond();});
+  await assert.rejects(guard.read(stripeOrigin+'account',get),/^Error: Scheduled Stripe coverage unavailable$/);
+  await assert.rejects(guard.read(stripeOrigin+'account',get),/coverage unavailable/);
+  assert.equal(guard.failed(),true);assert.equal(calls,1);
  }
 });

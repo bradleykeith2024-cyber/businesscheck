@@ -36,7 +36,12 @@ customer registration, checkout and recovery closed during controlled tests.
   completed attempts also remain in the current query. Before enabling, measure
   representative counts, cap admissions at a reviewed provably covered level
   or implement durable bounded coverage across appropriately designed scan
-  intervals. Never treat an exhausted budget as clean, silently truncate
+  intervals. Ten completed holds requiring two provider reads each cannot fit
+  even one page plus account verification in this budget. Budget/transport
+  failure is incomplete coverage, not a successful completed review, even
+  if the redacted alert provider reports delivery. The read-only transport
+  accepts only exact account, live Checkout session and subscription GETs.
+  Never treat an exhausted budget as clean, silently truncate
   historical coverage or simply raise limits without free-tier capacity proof.
   Transition to sending before the external POST. A crash, timeout, ambiguous
   result or failed journal write is never a reason to rerun the same slot.

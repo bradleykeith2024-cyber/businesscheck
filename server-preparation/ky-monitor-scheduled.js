@@ -8,6 +8,7 @@ import {inspectKyCommercialReleases} from './stripe-live-ky-release-monitor.js';
 import {deliverKyMonitorAlert} from './ky-commercial-alert-delivery.js';
 import {openKyMonitorJournal} from './ky-monitor-journal.js';
 import {authorized} from './ky-monitor-auth.js';
+import {createKyScheduledStripeRead} from './ky-monitor-stripe-read.js';
 const unavailable=()=>reply({error:'Monitoring unavailable.',paymentAllowed:false},503);
 const deny=()=>reply({error:'Unauthorized.',paymentAllowed:false},401);
 const clock=()=>Math.floor(Date.now()/1000);
@@ -38,19 +39,26 @@ export async function scheduledKyMonitor({request,env,now=clock,fetcher=fetch,ho
   if(!Number.isSafeInteger(started)||started<0||started%3600>=900)return reply({state:'scan_window_missed',paymentAllowed:false},503);
   const slot=await journal.claim(started);
   if(slot===null)return reply({state:'slot_already_claimed',paymentAllowed:false},409);
-  let reads=0;
-  const limitedRead=async(url,options)=>{
-   if(options?.method!=='GET'||++reads>20)throw Error('Monitor read budget reached');
-   return fetcher(url,options);
-  };
+  const stripe=createKyScheduledStripeRead(fetcher);
+  let scanCoverage;
   const result=await deliverKyMonitorAlert({env,intervalStart:slot,maxPages:8,
-   readPage:({kind,cursor,limit})=>kind==='hold'?holdReader({env,request,cursor,limit,operation:'scheduled',fetcher:limitedRead}):releaseReader({db:env.DB,kind,cursor,limit,now:now()}),
-   recordScan:coverage=>journal.scan(slot,coverage,now()),
+   readPage:async({kind,cursor,limit})=>{
+    if(kind!=='hold')return releaseReader({db:env.DB,kind,cursor,limit,now:now()});
+    const page=await holdReader({env,request,cursor,limit,operation:'scheduled',fetcher:stripe.read});
+    if(stripe.failed())throw Error('Scheduled Stripe coverage unavailable');
+    return page;
+   },
+   recordScan:async coverage=>{
+    const persisted=await journal.scan(slot,coverage,now());
+    if(persisted===true)scanCoverage=coverage;
+    return persisted;
+   },
    claim:()=>journal.sendClaim(slot,now()),
    record:state=>journal.record(slot,state,now()),
    fetcher
   });
-  return reply({state:result.state,acknowledged:false,paymentAllowed:false},result.state==='no_review_items'||result.state==='provider_reported_delivered'?200:503);
+  // Successful delivery of an incomplete-scan alert is not successful coverage.
+  return reply({state:result.state,acknowledged:false,paymentAllowed:false},['clean','review'].includes(scanCoverage)&&(result.state==='no_review_items'||result.state==='provider_reported_delivered')?200:503);
  }catch{return unavailable();}
 }
 export async function acknowledgeKyMonitor({request,env,now=clock}){
