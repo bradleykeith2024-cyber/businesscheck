@@ -12,6 +12,19 @@ unattended external actions remain off until release is separately verified.
 Use fictional records and disposable local D1 first. Do not install these
 unnumbered SQL proposals on existing remote databases.
 
+## Owner decision — December 30, 2026
+
+The owner elected to defer the optional detailed **sandbox** Stripe Tax
+report as a pre-launch checkpoint. The two existing controlled sandbox
+payments and full gross refunds were observed, while the detailed report
+had not populated. Do not recreate either transaction, infer a verified
+tax report, or mark the tax-report rehearsal passed. Review the existing
+report when available; its delayed availability alone is not a launch gate.
+This decision does not waive real-customer refund reconciliation, applicable
+tax obligations, provider and operator safeguards, independent production
+readiness gates, or separate activation approval. No production flags or
+accounting controls are changed by this decision.
+
 ## Independent pre-release gates
 
 - [ ] Verify Kentucky sales-tax account status, assigned filing frequency and
@@ -104,7 +117,7 @@ refund submission leaves the paid ledger and restrictions unchanged pending
 signed monetary evidence and independently verified tax reversal.
 
 Remaining: real controlled sandbox provider rehearsal of the new adapter,
-report availability and correction paths, protected operator endpoint deployment and controlled authentication rehearsal,
+review of production tax-report receipt handling and correction paths (not waiting for the optional sandbox report), protected operator endpoint deployment and controlled authentication rehearsal,
 independent supervised recovery/alerting, and final production readiness. The
 completion adapter itself does not issue a refund, tax reversal or provider
 write. The draft execution adapter requires an independent disabled-by-default
@@ -139,7 +152,7 @@ never stores or sends records elsewhere, auto-refreshes, or executes recovery.
 For large queues, arrange a separately reviewed supervision plan rather than
 raising limits or treating partial results as clean. A redacted manual
 handoff is available without transmitting or retaining provider references;
-the December 30 fictional email receipt rehearsal passed. Separate
+the December 30 fictional email receipt and human acknowledgement rehearsal passed. Separate
 application-driven alert delivery, acknowledgement, escalation and
 controlled recovery rehearsal remain required.
 The
@@ -156,7 +169,7 @@ every page and stale/uncertain records require individual handling.
 ## Stop conditions
 
 Stop and reconcile on wrong account/tenant/location, partial or mismatched
-amount, changed address/method, missing tax report, expired/revoked session,
+amount, changed address/method, missing required real-customer tax receipt evidence, expired/revoked session,
 pending refund, risk/dispute, unexpected prior event, or uncertain write.
 Keep registration/new checkout and renewal execution disabled until the
 required proofs are present. Never waive an unresolved gate to report launch
