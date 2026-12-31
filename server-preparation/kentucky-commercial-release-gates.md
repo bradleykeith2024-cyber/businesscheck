@@ -25,6 +25,32 @@ tax obligations, provider and operator safeguards, independent production
 readiness gates, or separate activation approval. No production flags or
 accounting controls are changed by this decision.
 
+## Production database baseline and guarded 035 package
+
+The protected production 034 apply completed on December 29 (Actions run
+52510440176, protected production apply success). The separate isolated
+remote recovery drill passed (50632331683). December 30 direct read-only
+Cloudflare inspection confirmed production has exactly 34 ordered recorded
+migrations ending in 034, no Kentucky release tables, zero checkout/payment
+records and zero active sessions at the instant of review. Do not re-run 034.
+A zero session count is not a quiet-window attestation; authentication or
+other writes must still be paused and reviewed separately.
+
+The guarded 035 candidate combines only the five pinned live-compatible
+SQL proposals into a single generated D1 migration
+`035_kentucky_commercial.sql` in a temporary migration directory alongside
+the exact 34 original files. It excludes the sandbox-only refund completion
+proposal. The source proposals stay in place for existing fictional fixture
+tests. The ordinary 034 workflow must not be rerun against a 035 database.
+The package compares schema definitions and history, old table counts, empty
+new tables, zero payment activity, no sandbox rows, no current login/session,
+foreign keys and a recent recovery bookmark. The candidate changes no flags.
+Its protected workflow requires a new owner-reviewed main-only environment,
+short-lived credentials, a successful same-commit plan, explicit exact
+apply confirmation and an actual quiet window. Do not use old initializer
+or staging credentials; no automatic retry, restore or change of activation
+flags. The workflow is offline-only in pull requests.
+
 ## Independent pre-release gates
 
 - [ ] Verify Kentucky sales-tax account status, assigned filing frequency and
@@ -40,8 +66,8 @@ accounting controls are changed by this decision.
   release handling. No fee-bearing preview, live charge or tax reversal as a
   rehearsal. Prior controlled sandbox examples already demonstrated gross
   payment and refund; do not recreate them just to obtain a new receipt.
-- [ ] Review a safe production migration and rollback/recovery rehearsal on
-  separate disposable data. Live refund completion proposal is **not** the
+- [ ] Finish exact 035 migration verification and protected production plan/apply;
+  review rollback/recovery evidence on separate disposable data. Live refund completion proposal is **not** the
   sandbox completion proposal; do not combine them. No production migration
   or merge inferred from green unit tests.
 - [ ] Confirm operator eligibility, session assurance, least-privilege keys
