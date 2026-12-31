@@ -10,6 +10,22 @@ const hex=v=>Array.from(v,x=>x.toString(16).padStart(2,'0')).join('');
 const hash=async v=>hex(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(v))));
 const check=(v)=>{if(v!==true)throw Error('Fictional rehearsal assertion failed');};
 const reply=(v,status)=>Response.json({fictional:true,paymentAllowed:false,...v},{status,headers:{'Cache-Control':'no-store'}});
+// Some HTTP transports represent a zero-byte POST as an empty stream rather
+// than null. Inspect a bounded number of chunks and require explicit EOF;
+// even one byte, an unbounded stream, or a read error must fail before claim.
+async function hasNoBody(request){
+ if(request.body===null)return true;
+ let reader;
+ try{
+  reader=request.body.getReader();
+  for(let i=0;i<2;i++){
+   const {done,value}=await reader.read();
+   if(done===true)return true;
+   if(!(value instanceof Uint8Array)||value.byteLength!==0)return false;
+  }
+  return false;
+ }catch{return false;}finally{if(reader){void reader.cancel().catch(()=>{});reader.releaseLock();}}
+}
 const fixtureConfig={KY_ALERT_DELIVERY_ENABLED:'true',KY_ALERT_CF_ACCOUNT:'0'.repeat(32),
  KY_ALERT_CF_TOKEN:'fictional'.repeat(5),KY_ALERT_FROM:'monitor@alerts.businesscheckai.com',KY_ALERT_TO:'support@businesscheckai.com'};
 const fixtureOrigin='https://fictional.invalid';
@@ -113,7 +129,7 @@ export default {async fetch(request,env){
   env.KY_LAB_ENABLED!=='true'||Object.keys(env).some(k=>!['LAB_DB','KY_LAB_ENABLED','KY_LAB_TRIGGER_DIGEST'].includes(k)))return reply({state:'disabled'},404);
  if(!await authorized(request,env.KY_LAB_TRIGGER_DIGEST,[env.KY_LAB_TRIGGER_DIGEST]))return reply({state:'unauthorized'},401);
  // Exact no-body command; no caller-supplied IDs, clock or fixture.
- if(request.body!==null)return reply({state:'invalid_request'},400);
+ if(!await hasNoBody(request))return reply({state:'invalid_request'},400);
  let claimed=false,db=env.LAB_DB;
  try{
   const journal=await openKyFictionalMonitorJournal(db);

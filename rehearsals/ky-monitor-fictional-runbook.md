@@ -27,7 +27,10 @@ the live monitoring journal schema. No additional purchases.
    Use private dashboard preview if supported; no public URLs or custom domain.
 3. Deliberately test denied wrong token with empty POST, no state change. Then one
    exact POST /run-fictional-monitor with empty body and the authorized bearer
-   credential. Expect 200 fixture_passed: 25 role pairs, five runs, eight watch
+   credential. Zero bytes must be verified: either no stream, or an empty stream
+   ending at EOF within two reads. Any payload, read error, or non-terminating
+   sequence of empty chunks must fail before claim. Expect 200 fixture_passed:
+   25 role pairs, five runs, eight watch
    records, five dispositions, two simulated transport attempts, zero actual
    provider requests, no actual human receipt or schedule verified. If ambiguous,
    stop; inspect attempt and durable states read-only. Never rerun a consumed

@@ -26,9 +26,12 @@ try{
  proxy=await getPlatformProxy({configPath:config,persist:{path:join(state,'v3')},remoteBindings:false});
  const {LAB_DB}=proxy.env,token='e'.repeat(64),digest=createHash('sha256').update(token).digest('hex');
  const bindings={LAB_DB,KY_LAB_ENABLED:'true',KY_LAB_TRIGGER_DIGEST:digest};
- const req=()=>new Request('https://isolated.invalid/run-fictional-monitor',{method:'POST',headers:{Authorization:'Bearer '+token}});
+ const req=(body)=>new Request('https://isolated.invalid/run-fictional-monitor',{method:'POST',headers:{Authorization:'Bearer '+token},...(body===undefined?{}:{body})});
  await assert.rejects(openKyMonitorJournal(LAB_DB,{}),/Wrong monitoring journal/);
- const r=await worker.fetch(req(),bindings);assert.equal(r.status,200,JSON.stringify(await r.clone().json()));
+ assert.equal((await worker.fetch(req('x'),bindings)).status,400);
+ assert.deepEqual((await LAB_DB.prepare('SELECT COUNT(*) AS n FROM ky_monitor_fictional_attempt').all()).results,[{n:0}]);
+ const emptyRequest=req('');assert.notEqual(emptyRequest.body,null);
+ const r=await worker.fetch(emptyRequest,bindings);assert.equal(r.status,200,JSON.stringify(await r.clone().json()));
  const b=await r.json();assert.deepEqual(b,{fictional:true,paymentAllowed:false,state:'fixture_passed',rolePairsChecked:25,sampleRuns:5,originalWatchRecords:8,appendOnlyDispositions:5,simulatedTransportAttempts:2,actualProviderRequests:0,actualHumanAcknowledgement:false,actualScheduleVerified:false});
  assert.equal((await worker.fetch(req(),bindings)).status,409);
  assert.deepEqual((await LAB_DB.prepare('SELECT state FROM ky_monitor_fictional_attempt').all()).results,[{state:'passed'}]);
