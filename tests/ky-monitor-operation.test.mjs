@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
-import {scheduledKyMonitor,acknowledgeKyMonitor} from '../server-preparation/ky-monitor-scheduled.js';
+import {scheduledKyMonitor,acknowledgeKyMonitor,reviewKyMonitorException} from '../server-preparation/ky-monitor-scheduled.js';
 import {openKyMonitorJournal} from '../server-preparation/ky-monitor-journal.js';
 const origin='https://businesscheckai.com',scanToken='1'.repeat(64),watchToken='2'.repeat(64),humanToken='3'.repeat(64),heartbeatToken='4'.repeat(64),to='support@businesscheckai.com';
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -19,6 +19,7 @@ function fixture(t){
  const journalSql=new DatabaseSync(':memory:'),customerSql=new DatabaseSync(':memory:');
  t.after(()=>{journalSql.close();customerSql.close();});
  journalSql.exec(readFileSync(new URL('../server-preparation/ky-monitor-journal-proposal.sql',import.meta.url),'utf8'));
+ journalSql.prepare('INSERT INTO ky_monitor_baseline VALUES(1,?)').run(base);
  customerSql.exec('CREATE TABLE payment_sandbox_environment(id INTEGER); CREATE TABLE accounts(id TEXT); CREATE TABLE account_sessions(token_hash TEXT,account_id TEXT,created_at INTEGER,expires_at INTEGER,revoked_at INTEGER); CREATE TABLE account_restrictions(account_id TEXT,kind TEXT,revoked_at INTEGER,starts_at INTEGER);');
  customerSql.prepare('INSERT INTO account_sessions VALUES(?,?,?, ?,NULL)').run(hash(humanToken),'authorized-owner',base-3600,base+86400);
  const f={journalSql,customerSql,time:base+60,reads:[],sends:[],hasIssue:false,malformed:false,accept:()=>accept()};
@@ -31,6 +32,7 @@ function fixture(t){
  f.invoke=(action='scan',{token=action==='scan'?scanToken:action==='watch'?watchToken:heartbeatToken,host=origin,env={},body={action},headers={}}={})=>scheduledKyMonitor({...deps,env:{...f.env,...env},
   request:new Request(host+'/api/ky-monitor-operation',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...headers},body:JSON.stringify(body)})});
  f.ack=(slot=base,{env={},token=humanToken,body={slot,confirmation:'I RECEIVED THE INTERNAL MONITOR ALERT'},host=origin,requestOrigin=origin,headers={}}={})=>acknowledgeKyMonitor({now:()=>f.time,env:{...f.env,...env},request:new Request(host+'/api/ky-monitor-ack',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+token,...headers},body:JSON.stringify(body)})});
+ f.review=(body,{env={},token=humanToken,requestOrigin=origin,headers={}}={})=>reviewKyMonitorException({now:()=>f.time,env:{...f.env,KY_MONITOR_REVIEW_ENABLED:'true',KY_MONITOR_REVIEW_ACCOUNTS:'["authorized-owner"]',...env},request:new Request(origin+'/api/ky-monitor-review',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+token,...headers},body:JSON.stringify({confirmation:'I REVIEWED THE MONITORING EXCEPTION AND NO PAYMENT ACTION IS AUTHORIZED',...body})})});
  f.row=slot=>journalSql.prepare('SELECT * FROM ky_monitor_runs WHERE slot=?').get(slot??base);
  f.count=()=>journalSql.prepare('SELECT COUNT(*) AS n FROM ky_monitor_runs').get().n;
  return f;
@@ -165,4 +167,68 @@ test('an imported early or late watchdog record is not timely coverage',async t=
  f.journalSql.prepare("INSERT INTO ky_monitor_watch VALUES(?,?,'healthy')").run(base+1800,base+3301);
  f.time=base+3301;assert.equal((await f.invoke('heartbeat')).status,503);
  assert.equal(f.journalSql.prepare('SELECT COUNT(*) AS n FROM ky_monitor_watch').get().n,2);
+});
+
+test('bound baseline cannot be reset, removed or replaced; missing or mismatched baseline denies operation',async t=>{
+ const f=fixture(t);
+ assert.throws(()=>f.journalSql.prepare('UPDATE ky_monitor_baseline SET start_slot=?').run(base+3600),/immutable monitoring baseline/);
+ assert.throws(()=>f.journalSql.prepare('DELETE FROM ky_monitor_baseline').run(),/immutable monitoring baseline/);
+ assert.throws(()=>f.journalSql.prepare('INSERT OR REPLACE INTO ky_monitor_baseline VALUES(1,?)').run(base+3600),/immutable monitoring baseline/);
+ assert.equal((await f.invoke('scan',{env:{KY_MONITOR_WATCH_START_SLOT:String(base+3600)}})).status,503);
+ f.time=base+1200;assert.equal((await f.invoke('watch',{env:{KY_MONITOR_WATCH_START_SLOT:String(base-3600)}})).status,503);
+ f.time=base+1500;assert.equal((await f.invoke('heartbeat',{env:{KY_MONITOR_WATCH_START_SLOT:String(base+3600)}})).status,503);
+ assert.equal(f.count(),0);assert.equal(f.reads.length,0);
+});
+test('review requires independent operator privilege, historical exception and later complete evidence; no backfill or overwrite',async t=>{
+ const f=fixture(t);
+ f.time=base+1200;assert.equal((await f.invoke('watch')).status,503);
+ f.time=base+1500;assert.equal((await f.invoke('heartbeat')).status,503);
+ f.time=base+3660;assert.equal((await f.invoke()).status,200);
+ const gap={kind:'scan_gap',slot:base,evidenceSlot:base+3600,evidenceWatchSlot:null};
+ for(const options of [{env:{KY_MONITOR_REVIEW_ENABLED:'false'}},{env:{KY_MONITOR_REVIEW_ACCOUNTS:'["other"]'}},{token:scanToken},{requestOrigin:'https://example.org'},{headers:{Authorization:'Bearer '+heartbeatToken}}])
+  assert.notEqual((await f.review(gap,options)).status,200);
+ assert.equal((await f.review({...gap,evidenceSlot:base+7200})).status,409);
+ assert.equal((await f.review({...gap,kind:'run_failure'})).status,409);
+ assert.equal((await f.review({...gap,confirmation:'AUTHORIZE PAYMENT'})).status,401);
+ const done=await f.review(gap);assert.equal(done.status,200);assert.deepEqual(await done.json(),{reviewed:true,paymentAllowed:false});
+ assert.equal((await f.review(gap)).status,409);
+ assert.equal(f.row(base),undefined);
+ const escalation={kind:'watch_escalation',slot:base,evidenceSlot:base+3600,evidenceWatchSlot:base+3600};
+ assert.equal((await f.review(escalation)).status,409);
+ f.time=base+4800;assert.equal((await f.invoke('watch')).status,200);
+ assert.equal((await f.review(escalation)).status,200);
+ const watchGap={...escalation,kind:'watch_gap',slot:base+1800};
+ assert.equal((await f.review(watchGap)).status,200);
+ assert.equal((await f.review({...watchGap,slot:base})).status,409);
+ f.time=base+5100;const heartbeat=await f.invoke('heartbeat');
+ assert.equal(heartbeat.status,200);assert.deepEqual(await heartbeat.json(),{state:'watch_coverage_reviewed',paymentAllowed:false});
+ assert.equal(f.journalSql.prepare('SELECT state FROM ky_monitor_watch WHERE slot=?').get(base).state,'escalation_required');
+ assert.equal(f.journalSql.prepare('SELECT * FROM ky_monitor_watch WHERE slot=?').get(base+1800),undefined);
+ const dispositions=f.journalSql.prepare('SELECT * FROM ky_monitor_dispositions ORDER BY kind').all();
+ assert.equal(dispositions.length,3);assert.ok(dispositions.every(r=>r.reviewed_by==='authorized-owner'&&r.evidence_slot===base+3600));
+ assert.throws(()=>f.journalSql.exec('DELETE FROM ky_monitor_dispositions'),/immutable monitoring disposition/);
+ assert.throws(()=>f.journalSql.exec("UPDATE ky_monitor_dispositions SET reviewed_by='other'"),/immutable monitoring disposition/);
+ assert.throws(()=>f.journalSql.exec("INSERT OR REPLACE INTO ky_monitor_dispositions SELECT * FROM ky_monitor_dispositions"),/immutable monitoring disposition/);
+ assert.equal(f.reads.length,4);assert.equal(f.sends.length,0);
+});
+test('review of unconfirmed delivery requires distinct manual evidence confirmation and never writes a receipt',async t=>{
+ const f=fixture(t);f.hasIssue=true;f.accept=()=>accept('queued');assert.equal((await f.invoke()).status,503);
+ f.time=base+3000;assert.equal((await f.invoke('watch')).status,503);
+ f.time=base+3660;f.hasIssue=false;assert.equal((await f.invoke()).status,200);
+ const review={kind:'unconfirmed_delivery',slot:base,evidenceSlot:base+3600,evidenceWatchSlot:null};
+ assert.equal((await f.review(review)).status,401);
+ assert.equal((await f.review({...review,confirmation:'I INDEPENDENTLY REVIEWED PROVIDER AND MAILBOX EVIDENCE; NO RECEIPT OR PAYMENT ACTION IS AUTHORIZED'})).status,200);
+ assert.equal(f.row().transport_state,'queued_unverified');assert.equal(f.row().acknowledged_at,null);
+ f.time=base+4800;assert.equal((await f.invoke('watch')).status,200);
+ assert.equal(f.sends.length,1);
+});
+test('incomplete or failed scan must be separately reviewed, never converted to clean or retried',async t=>{
+ const f=fixture(t);f.malformed=true;f.accept=()=>accept('bounce');assert.equal((await f.invoke()).status,503);
+ f.time=base+1200;assert.equal((await f.invoke('watch')).status,503);
+ f.time=base+3660;f.malformed=false;assert.equal((await f.invoke()).status,200);
+ const disposition={kind:'run_failure',slot:base,evidenceSlot:base+3600,evidenceWatchSlot:null};
+ assert.equal((await f.review(disposition)).status,200);assert.equal((await f.review(disposition)).status,409);
+ assert.equal(f.row().scan_state,'incomplete');assert.equal(f.row().transport_state,'delivery_failed');assert.equal(f.row().acknowledged_at,null);
+ f.time=base+4800;assert.equal((await f.invoke('watch')).status,200);
+ assert.equal(f.sends.length,1);
 });

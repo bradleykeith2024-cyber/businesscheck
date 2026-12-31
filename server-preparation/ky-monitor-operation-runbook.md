@@ -6,7 +6,9 @@ This proposal adds a separate durable journal schema (not production migration
 and an independently protected manual invocation workflow. No cron, secrets,
 database bindings or live flags are installed by this code. Never apply the
 journal proposal to the customer database. Use a new isolated monitoring journal
-with its marker and verify absence of customer/payment tables. Keep actual
+with its marker and verify absence of customer/payment tables. The proposed
+SQL now also includes a baseline and append-only disposition table; do not upgrade or
+reinitialize any existing journal implicitly. Keep actual
 customer registration, checkout and recovery closed during controlled tests.
 
 ## Proposed configuration (private, review independently)
@@ -14,7 +16,8 @@ customer registration, checkout and recovery closed during controlled tests.
   and exact marker before any scan. Reject the sandbox marker on live reads.
 - Separate flags KY_MONITOR_AUTOMATION_ENABLED, KY_MONITOR_SCHEDULE_ENABLED,
   KY_MONITOR_WATCH_ENABLED, KY_MONITOR_HEARTBEAT_ENABLED, LIVE_KY_SCHEDULED_SCAN_ENABLED,
-  LIVE_KY_SCHEDULED_HOLD_READ_ENABLED, KY_MONITOR_ACK_ENABLED. Defaults deny.
+  LIVE_KY_SCHEDULED_HOLD_READ_ENABLED, KY_MONITOR_ACK_ENABLED,
+  KY_MONITOR_REVIEW_ENABLED. Defaults deny.
 - Generate three independent unpredictable 32-byte tokens represented as lowercase
   64-character hex, with distinct SHA-256 hex digests in Pages
   KY_MONITOR_SCAN_TOKEN_DIGEST, KY_MONITOR_WATCH_TOKEN_DIGEST and
@@ -38,7 +41,12 @@ customer registration, checkout and recovery closed during controlled tests.
   stalled claim and 30-minute receipt deadline). The watch may record only within
   :20–:24:59 or :50–:54:59 UTC, never early or late. No workflow schedule until the
   actual remote tests and independent escalation channel/ownership pass.
-  A privately reviewed immutable KY_MONITOR_WATCH_START_SLOT establishes the first expected UTC hour (epoch seconds); a gap anywhere since that baseline requires escalation. Watch returns failure for missed, stalled, incomplete, failed or overdue
+  Provision the independently reviewed first UTC hourly slot (epoch seconds)
+  exactly once in ky_monitor_baseline via the isolated journal setup, and set
+  KY_MONITOR_WATCH_START_SLOT to that exact value. SQL triggers reject update,
+  deletion and replacement. The scan, watch and heartbeat refuse operation
+  without matching durable and environment baselines; no auto-initialization.
+  A gap anywhere since that baseline requires escalation. Watch returns failure for missed, stalled, incomplete, failed or overdue
   unacknowledged records. Its failure must be observed through a separately
   verified owner channel. Do not silently treat missing invocation as healthy.
 - A third, independently authorized heartbeat action is strictly read-only.
@@ -46,16 +54,39 @@ customer registration, checkout and recovery closed during controlled tests.
   timely stored watchdog observation and any historical escalation. The first
   heartbeat is due at :25 UTC; subsequent checks are due at :55 and :25. Missing,
   early/late and historical escalating observations require escalation even
-  if the newest watcher result is healthy. This deliberately does not clear
-  history. The heartbeat returns only a redacted state, never changes the
+  if the newest watcher result is healthy. A later clean result alone does not
+  clear history. The heartbeat returns only a redacted state, never changes the
   journal or invokes a provider. Put its credential in a distinct protected
   main-only environment (ky-monitor-independent-heartbeat). Its actual scheduler
   and failure/outage notification must be independent of the scan/watch
   scheduler and must be remotely rehearsed; the manual workflow does not prove
   that independence. No shared credentials or retry.
-  An unresolved incomplete or failed record is not cleared by a later clean scan;
-  preserve it until supervised review. A reviewed disposition/correction path
-  and reliable independent escalation acknowledgment still require remote rehearsal.
+- Historical monitoring exceptions have a separate, default-closed, human
+  review path at POST /api/ky-monitor-review. Configure independent
+  KY_MONITOR_REVIEW_ACCOUNTS privately; session and same-origin required.
+  No bearer credential, payment grant, customer state or receipt mutation.
+  The exact JSON fields are kind, slot, evidenceSlot, evidenceWatchSlot,
+  confirmation. Kinds: scan_gap, run_failure, unconfirmed_delivery, watch_gap,
+  watch_escalation. The target must be a closed historical exception and the
+  later complete clean scan must be durable and recent (this or previous UTC
+  hour). Watch exceptions additionally need a later timely healthy watcher
+  observation; supply its epoch slot, or null for scan/run/transport reviews.
+  Independently inspect journal evidence, failure/alternate notification and
+  remediation before confirmation. For other kinds the literal confirmation is
+  I REVIEWED THE MONITORING EXCEPTION AND NO PAYMENT ACTION IS AUTHORIZED.
+  For unconfirmed_delivery require independently checked provider and mailbox
+  evidence and confirm I INDEPENDENTLY REVIEWED PROVIDER AND MAILBOX EVIDENCE;
+  NO RECEIPT OR PAYMENT ACTION IS AUTHORIZED (the semicolon is literal).
+  This is a human assertion, not automated external evidence verification.
+  The append-only disposition preserves the missing slot or original result,
+  including an absent receipt. Duplicate reviews fail; there is no deletion,
+  replacement or backfill path. The watch may report no outstanding exceptions
+  after valid dispositions, and the heartbeat explicitly returns
+  watch_coverage_reviewed rather than watch_coverage_verified when the history
+  includes reviewed exceptions. Neither constitutes payment readiness or
+  proof of continuous historical coverage.
+  Independently rehearse all dispositions and escalation acknowledgment.
+
 - No customer-facing notifications, provider writes, automatic retry, entitlement
   changes or recovery actions from this system. No raw provider responses, record
   IDs, account identifiers or secret values in alert messages or workflow output.
@@ -65,5 +96,5 @@ Use isolated fictional data, dedicated test journal, proof that scan/watcher/hea
 cannot invoke any payment endpoint, failure/ambiguous result, duplicate claim,
 actual mailbox receipt, operator ack, missed/stalled scan, early/late watcher and watchdog outage
 and a verified independent escalation channel. Verify free-tier workload and
-operator coverage. Review a monotonic, separately authorized disposition path before production use. Do not reset a start slot, delete history or treat heartbeat coverage as payment clearance.
+operator coverage. Rehearse the monotonic, separately authorized disposition path remotely before production use. Do not reset a start slot, delete history or treat heartbeat coverage as payment clearance.
 This proposal is not evidence of installed or working recurring monitoring.

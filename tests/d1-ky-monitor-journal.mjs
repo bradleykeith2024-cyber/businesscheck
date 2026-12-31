@@ -32,6 +32,7 @@ try{
   {cwd:dir,env,encoding:'utf8',stdio:['ignore','pipe','inherit'],timeout:120000});
  proxy=await getPlatformProxy({configPath:config,persist:{path:join(state,'v3')},remoteBindings:false});
  const {JOURNAL,CUSTOMER}=proxy.env;
+ assert.equal((await JOURNAL.prepare('INSERT INTO ky_monitor_baseline VALUES(1,?)').bind(base).run()).success,true);
  assert.equal((await CUSTOMER.prepare('CREATE TABLE accounts(id TEXT PRIMARY KEY)').run()).success,true);
  assert.equal((await CUSTOMER.prepare("INSERT INTO accounts VALUES('fictional-owner')").run()).success,true);
  const original=(await CUSTOMER.prepare('SELECT id FROM accounts').all()).results;
@@ -101,7 +102,32 @@ try{
   ['no_send','queued_unverified','no_send','sending','no_send']);
  assert.equal((await JOURNAL.prepare('SELECT COUNT(*) AS n FROM ky_monitor_watch').all()).results[0].n,7);
  assert.equal((await JOURNAL.prepare('SELECT COUNT(*) AS n FROM ky_monitor_watch WHERE state=?').bind('escalation_required').all()).results[0].n,4);
- console.log('PASS: isolated disposable D1 journal, concurrent claim, no-send clean scan, durable uncertain delivery, owner receipt, missed/overdue escalation, historical unresolved issue and unchanged separate customer fixture. No remote calls.');
+ // Verify the actual D1 SQL triggers, baseline pin and append-only
+ // supervised disposition, not just the Node SQLite adapter.
+ assert.equal(await j.baseline(base),base);
+ await assert.rejects(j.baseline(base+hour),/Immutable monitoring baseline/);
+ for(const statement of ["UPDATE ky_monitor_baseline SET start_slot="+(base+hour),"DELETE FROM ky_monitor_baseline","INSERT OR REPLACE INTO ky_monitor_baseline VALUES(1,"+(base+hour)+")"]){
+  await assert.rejects(async()=>{const r=await JOURNAL.prepare(statement).run();if(r?.success!==true)throw Error('Rejected immutable baseline mutation');});
+ }
+ assert.equal(await j.review('scan_gap',missed,later,null,'fictional-owner',later+1501,base),true);
+ assert.equal(await j.review('scan_gap',missed,later,null,'fictional-owner',later+1502,base),false);
+ assert.equal(await j.review('run_failure',uncertain,later,null,'fictional-owner',later+1502,base),true);
+ // Cannot fabricate a clean earlier run or replacement receipt.
+ assert.equal((await JOURNAL.prepare('SELECT COUNT(*) AS n FROM ky_monitor_runs WHERE slot=?').bind(missed).all()).results[0].n,0);
+ const ambiguous=(await JOURNAL.prepare('SELECT transport_state,acknowledged_at FROM ky_monitor_runs WHERE slot=?').bind(uncertain).all()).results[0];
+ assert.equal(ambiguous.transport_state,'sending');assert.equal(ambiguous.acknowledged_at,null);
+ assert.equal(await j.review('watch_gap',base+1800,later,later+1800,'fictional-owner',later+1503,base),false);
+ assert.deepEqual(await j.watch(later+3000,base),expected('healthy'));
+ assert.equal(await j.review('watch_gap',base+1800,later,later+1800,'fictional-owner',later+3001,base),true);
+ assert.equal(await j.review('watch_escalation',review+1800,later,later+1800,'fictional-owner',later+3002,base),true);
+ assert.equal((await JOURNAL.prepare('SELECT COUNT(*) AS n FROM ky_monitor_dispositions').all()).results[0].n,4);
+ assert.equal((await JOURNAL.prepare('SELECT state FROM ky_monitor_watch WHERE slot=?').bind(review+1800).all()).results[0].state,'escalation_required');
+ assert.deepEqual(await j.heartbeat(later+3300,base),expected('escalation_required')); // other historical exceptions remain
+ for(const statement of ["UPDATE ky_monitor_dispositions SET reviewed_by='another-owner'","DELETE FROM ky_monitor_dispositions","INSERT OR REPLACE INTO ky_monitor_dispositions SELECT * FROM ky_monitor_dispositions"]){
+  await assert.rejects(async()=>{const r=await JOURNAL.prepare(statement).run();if(r?.success!==true)throw Error('Rejected immutable disposition mutation');});
+ }
+ assert.deepEqual((await CUSTOMER.prepare('SELECT id FROM accounts').all()).results,original);
+ console.log('PASS: isolated disposable D1 journal, concurrent claim, no-send clean scan, durable uncertain delivery, owner receipt, missed/overdue escalation, historical unresolved issue, independent heartbeat, immutable baseline/disposition and unchanged separate customer fixture. No remote calls.');
 }finally{
  if(proxy)await proxy.dispose();
  rmSync(dir,{recursive:true,force:true});

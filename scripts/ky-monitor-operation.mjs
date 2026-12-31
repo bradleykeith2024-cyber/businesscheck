@@ -15,7 +15,7 @@ try{
  if(r.status===200&&/application\/json/i.test(r.headers.get('content-type')??'')&&/no-store/i.test(r.headers.get('cache-control')??'')){
   const b=await r.json();
   success=b&&b.paymentAllowed===false&&((action==='watch'&&Object.keys(b).length===2&&b.state==='healthy')||
-   (action==='heartbeat'&&Object.keys(b).length===2&&b.state==='watch_coverage_verified')||
+   (action==='heartbeat'&&Object.keys(b).length===2&&['watch_coverage_verified','watch_coverage_reviewed'].includes(b.state))||
    (action==='scan'&&Object.keys(b).length===3&&b.acknowledged===false&&['no_review_items','provider_reported_delivered'].includes(b.state)));
  }
 }catch{}

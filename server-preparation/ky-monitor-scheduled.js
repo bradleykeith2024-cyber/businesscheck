@@ -21,8 +21,8 @@ async function authorized(request,expected,digests){
  let difference=0;for(let i=0;i<64;i++)difference|=actual.charCodeAt(i)^expected.charCodeAt(i);
  return difference===0;
 }
-const allow=(env,actor)=>{
- try{const ids=JSON.parse(env.KY_MONITOR_ACK_ACCOUNTS??'null');return Array.isArray(ids)&&ids.length>=1&&ids.length<=10&&ids.every(validBillingId)&&new Set(ids).size===ids.length&&ids.includes(actor);}catch{return false;}
+const allow=(env,actor,setting='KY_MONITOR_ACK_ACCOUNTS')=>{
+ try{const ids=JSON.parse(env[setting]??'null');return Array.isArray(ids)&&ids.length>=1&&ids.length<=10&&ids.every(validBillingId)&&new Set(ids).size===ids.length&&ids.includes(actor);}catch{return false;}
 };
 export async function scheduledKyMonitor({request,env,now=clock,fetcher=fetch,holdReader=inspectKyRenewalHolds,releaseReader=inspectKyCommercialReleases}){
  try{
@@ -34,11 +34,12 @@ export async function scheduledKyMonitor({request,env,now=clock,fetcher=fetch,ho
   const digests=[env.KY_MONITOR_SCAN_TOKEN_DIGEST,env.KY_MONITOR_WATCH_TOKEN_DIGEST,env.KY_MONITOR_HEARTBEAT_TOKEN_DIGEST];
   if(!await authorized(request,digests[heartbeat?2:watch?1:0],digests))return deny();
   const journal=await openKyMonitorJournal(env.KY_MONITOR_DB,env.DB);
+  const start=env.KY_MONITOR_WATCH_START_SLOT;
+  if(typeof start!=='string'||!/^[0-9]{1,12}$/.test(start))return unavailable();
+  await journal.baseline(Number(start));
   if(watch||heartbeat){
-   const start=env.KY_MONITOR_WATCH_START_SLOT;
-   if(typeof start!=='string'||!/^[0-9]{1,12}$/.test(start))return unavailable();
    const result=heartbeat?await journal.heartbeat(now(),Number(start)):await journal.watch(now(),Number(start));
-   return reply(result,(heartbeat?result.state==='watch_coverage_verified':result.state==='healthy')?200:503);
+   return reply(result,(heartbeat?['watch_coverage_verified','watch_coverage_reviewed'].includes(result.state):result.state==='healthy')?200:503);
   }
   // The clock determines the interval; input cannot target another slot.
   // A stale/ambiguous claim is deliberately not retried by another request.
@@ -73,5 +74,23 @@ export async function acknowledgeKyMonitor({request,env,now=clock}){
   if(await authenticatedAccount(context.db,request,now())!==context.account||!allow(env,context.account))return deny();
   const acknowledged=await journal.acknowledge(b.slot,context.account,now());
   return reply({acknowledged,paymentAllowed:false},acknowledged?200:409);
+ }catch{return unavailable();}
+}
+
+export async function reviewKyMonitorException({request,env,now=clock}){
+ try{
+  if(request.method!=='POST'||request.headers.get('Origin')!==PUBLIC_ORIGIN||new URL(request.url).origin!==PUBLIC_ORIGIN||
+   env.KY_MONITOR_REVIEW_ENABLED!=='true'||request.headers.has('Authorization'))return unavailable();
+  const context=await liveBillingContext(env,request,'KY_MONITOR_REVIEW_ENABLED');
+  if(context.error||!allow(env,context.account,'KY_MONITOR_REVIEW_ACCOUNTS'))return deny();
+  let b;try{b=await readBillingJson(request);}catch{return deny();}
+  if(!exact(b,['kind','slot','evidenceSlot','evidenceWatchSlot','confirmation'])||
+   b.confirmation!==(b.kind==='unconfirmed_delivery'?'I INDEPENDENTLY REVIEWED PROVIDER AND MAILBOX EVIDENCE; NO RECEIPT OR PAYMENT ACTION IS AUTHORIZED':'I REVIEWED THE MONITORING EXCEPTION AND NO PAYMENT ACTION IS AUTHORIZED'))return deny();
+  const start=env.KY_MONITOR_WATCH_START_SLOT;
+  if(typeof start!=='string'||!/^[0-9]{1,12}$/.test(start))return unavailable();
+  const journal=await openKyMonitorJournal(env.KY_MONITOR_DB,context.db);
+  if(await authenticatedAccount(context.db,request,now())!==context.account||!allow(env,context.account,'KY_MONITOR_REVIEW_ACCOUNTS'))return deny();
+  const reviewed=await journal.review(b.kind,b.slot,b.evidenceSlot,b.evidenceWatchSlot,context.account,now(),Number(start));
+  return reply({reviewed,paymentAllowed:false},reviewed?200:409);
  }catch{return unavailable();}
 }
