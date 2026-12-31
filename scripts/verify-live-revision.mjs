@@ -2,6 +2,13 @@ import {resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {setTimeout as sleep} from 'node:timers/promises';
 const origins=Object.freeze(['https://businesscheck.pages.dev','https://businesscheckai.com','https://www.businesscheckai.com','https://businesscheck-staging.pages.dev']);
+// The isolated acceptance branch is deployed separately; never require its
+// revision to equal main. Reject unknown branches instead of silently skipping.
+export function revisionOriginsForBranch(ref){
+ if(ref==='refs/heads/main')return Object.freeze(origins.slice(0,3));
+ if(ref==='refs/heads/sandbox/tax-acceptance')return Object.freeze([origins[3]]);
+ throw Error('invalid deployment branch');
+}
 const path='/release-info.json';
 const sha=v=>typeof v==='string'&&/^[a-f0-9]{40}$/.test(v);
 const assert=(ok,message)=>{if(!ok)throw Error(message);};
@@ -24,7 +31,8 @@ export async function verifyLiveRevision(origin,expected,fetcher=fetch){
 async function main(){
  const expected=process.env.GITHUB_SHA;
  assert(sha(expected),'valid expected revision is required');
- const pending=new Set(origins);
+ const targets=revisionOriginsForBranch(process.env.GITHUB_REF);
+ const pending=new Set(targets);
  const reasons=new Map();
  const safe=new Set(['unexpected canonical redirect','revision response unavailable','unexpected revision content type','revision response missing no-store','revision response invalid','deployed revision differs from expected commit']);
  // Cloudflare and alias promotion may finish after the GitHub push event.
@@ -37,7 +45,7 @@ async function main(){
   if(pending.size&&attempt<9)await sleep(10000);
  }
  for(const origin of pending)console.log('FAIL canonical revision '+origin+': '+reasons.get(origin));
- console.log('Canonical revisions: '+(origins.length-pending.size)+'/'+origins.length+' matched');
+ console.log('Canonical revisions: '+(targets.length-pending.size)+'/'+targets.length+' matched');
  if(pending.size)process.exitCode=1;
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href)main().catch(()=>{console.error('Revision verification unavailable');process.exitCode=1;});
