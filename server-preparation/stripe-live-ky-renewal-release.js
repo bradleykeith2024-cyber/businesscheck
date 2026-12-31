@@ -1,4 +1,4 @@
-// Draft-only operator adapter. Not imported by any route or scheduler.
+// Draft-only operator adapter, called by the independently gated operator API.
 // Keep the indefinite subscription hold; never retry an ambiguous POST.
 // Provider response does not grant entitlement: signed paid reconciliation owns that.
 import {PUBLIC_ORIGIN} from './public-registration.js';
@@ -77,6 +77,14 @@ export async function executeHeldKyRenewal({env,request,subscriptionId,invoiceId
   // Do not issue a provider write if the action has become stale or the
   // operator lost access immediately after the irreversible local reservation.
   now=clock();if(!Number.isSafeInteger(now)||now<started||now-started>60||await authenticatedAccount(env.DB,request,now)!==actor||!config(env,request)?.includes(actor))return pending();
+  // A reservation prevents duplicate app submissions, not independent changes
+  // at Stripe or new local eligibility restrictions. Re-read both sources
+  // after claiming and refuse any changed binding, amount or payment method.
+  const rechecked=await inspectHeldKyRenewalForRelease({env,request,subscriptionId,invoiceId,phase:phase==='finalize'?'draft':'open',now,fetcher});
+  if(!rechecked.candidateReady||rechecked.paymentAllowed!==false||!same(p,rechecked)||
+   (phase==='charge'&&(!rechecked.invoicePaymentVerified||rechecked.invoicePaymentId!==p.invoicePaymentId||rechecked.paymentId!==p.paymentId||rechecked.paymentMethodId!==p.paymentMethodId)))return pending();
+  now=clock();
+  if(!Number.isSafeInteger(now)||now<started||now-started>60||await authenticatedAccount(env.DB,request,now)!==actor||!config(env,request)?.includes(actor))return pending();
   if(phase==='finalize'){
    const result=await providerPost(env,p,'finalize',{auto_advance:'false'},fetcher);
    if(!invoiceMatches(result,p,'open')||result.amount_paid!==0||result.amount_remaining!==p.grossMinor)return pending();
