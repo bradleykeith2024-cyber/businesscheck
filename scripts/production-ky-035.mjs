@@ -50,7 +50,7 @@ export function buildKyMigration(databaseDir,proposalDir){
 const EMPTY_BEFORE=['payment_sandbox_environment','checkout_attempts','payment_ledger','billing_events','initial_subscription_activations','subscription_renewals','satisfaction_refund_completions','live_refund_execution_attempts','live_payment_risk_observations','live_payment_settlement_observations'];
 function countSql(names){
  check(names.every(n=>/^[a-z_][a-z0-9_]*$/.test(n)),'Unsafe table name.');
- return names.map(n=>"SELECT '"+n+"' AS name,COUNT(*) AS total FROM "+n).join(' UNION ALL ')+' ORDER BY name';
+ return "SELECT "+names.map(n=>"(SELECT COUNT(*) FROM "+n+") AS "+n).join(",");
 }
 async function verify(client,pkg,upgraded){
  const history=await client.query('SELECT name FROM d1_migrations ORDER BY id');
@@ -61,8 +61,9 @@ async function verify(client,pkg,upgraded){
  // count query bounded and validate the complete ordered inventory.
  const raw=[];
  for(let i=0;i<expected.length;i+=10){
-  const part=await client.query(countSql(expected.slice(i,i+10)));
-  check(Array.isArray(part),'Record-count query failed.');raw.push(...part);
+  const names=expected.slice(i,i+10),part=await client.query(countSql(names));
+  check(Array.isArray(part)&&part.length===1&&eq(Object.keys(part[0]).sort(),names),'Record-count query failed.');
+  raw.push(...names.map(name=>({name,total:part[0][name]})));
  }
  check(Array.isArray(raw)&&eq(raw.map(r=>r.name),expected)&&raw.every(r=>Number.isSafeInteger(r.total)&&r.total>=0),'Record-count verification failed.');
  const counts=Object.fromEntries(raw.map(r=>[r.name,r.total]));
