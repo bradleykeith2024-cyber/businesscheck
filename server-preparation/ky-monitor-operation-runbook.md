@@ -1,0 +1,54 @@
+# Independent monitor preparation — default closed
+A one-shot fictional transport test is not remote operational monitoring. Do not replay an ambiguous send; independently reconcile the provider and mailbox, then remove the temporary credential.
+
+This proposal adds a separate durable journal schema (not production migration
+036), service-only scan/watch authorization, an operator receipt-only endpoint,
+and an independently protected manual invocation workflow. No cron, secrets,
+database bindings or live flags are installed by this code. Never apply the
+journal proposal to the customer database. Use a new isolated monitoring journal
+with its marker and verify absence of customer/payment tables. Keep actual
+customer registration, checkout and recovery closed during controlled tests.
+
+## Proposed configuration (private, review independently)
+- Pages: a dedicated KY_MONITOR_DB, separate from DB. Verify the physical binding
+  and exact marker before any scan. Reject the sandbox marker on live reads.
+- Separate flags KY_MONITOR_AUTOMATION_ENABLED, KY_MONITOR_SCHEDULE_ENABLED,
+  KY_MONITOR_WATCH_ENABLED, LIVE_KY_SCHEDULED_SCAN_ENABLED,
+  LIVE_KY_SCHEDULED_HOLD_READ_ENABLED, KY_MONITOR_ACK_ENABLED. Defaults deny.
+- Generate independent unpredictable 32-byte tokens represented as lowercase
+  64-character hex, with distinct SHA-256 hex digests in Pages
+  KY_MONITOR_SCAN_TOKEN_DIGEST and KY_MONITOR_WATCH_TOKEN_DIGEST. Store raw
+  secrets only in their respective owner-protected main-only Actions environments.
+  Do not reuse operator session, webhook or payment keys. Restrict
+  STRIPE_LIVE_MONITOR_READ_KEY to account, Checkout session and subscription
+  reads only; verify the intended Stripe account and actual permissions.
+- Durable one claim per UTC hourly scan interval. Bound work to eight pages
+  and twenty Stripe reads; incomplete/limited coverage is a review case.
+  Transition to sending before the external POST. A crash, timeout, ambiguous
+  result or failed journal write is never a reason to rerun the same slot.
+- Send only to the previously approved private verified address. The generated
+  interval is the non-customer correlation reference. The owner verifies actual
+  mailbox receipt, then uses an authenticated independently allowlisted operator
+  account at /api/ky-monitor-ack with the exact epoch slot and receipt confirmation.
+  Ack does not imply provider log success, incident resolution or payment permission.
+- The separate watch action records one durable result per half hour. Proposed
+  cadence: scan at :05 UTC, watch at :20 and :50 UTC (15-minute scan grace, 10-minute
+  stalled claim and 30-minute receipt deadline). No workflow schedule until the
+  actual remote tests and independent escalation channel/ownership pass.
+  A privately reviewed immutable KY_MONITOR_WATCH_START_SLOT establishes the first expected UTC hour (epoch seconds); a gap anywhere since that baseline requires escalation. Watch returns failure for missed, stalled, incomplete, failed or overdue
+  unacknowledged records. Its failure must be observed through a separately
+  verified owner channel. Do not silently treat missing invocation as healthy.
+  An unresolved incomplete or failed record is not cleared by a later clean scan;
+  preserve it until supervised review. A reviewed disposition/correction path
+  and reliable independent escalation acknowledgment still require remote rehearsal.
+- No customer-facing notifications, provider writes, automatic retry, entitlement
+  changes or recovery actions from this system. No raw provider responses, record
+  IDs, account identifiers or secret values in alert messages or workflow output.
+
+## Required remote proof before activation
+Use isolated fictional data, dedicated test journal, proof that scan/watcher keys
+cannot invoke any payment endpoint, failure/ambiguous result, duplicate claim,
+actual mailbox receipt, operator ack, missed/stalled scan (and watchdog outage)
+and a verified independent escalation channel. Verify free-tier workload and
+operator coverage. Review a monotonic disposition path before production use.
+This proposal is not evidence of installed or working recurring monitoring.
