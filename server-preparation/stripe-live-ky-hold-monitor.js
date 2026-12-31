@@ -1,6 +1,7 @@
 // Read-only hold monitor for rehearsal and protected commercial operations. Only durable attributed attempts and
 // exact provider resources are inspected. No scheduler, recovery write,
 // provider mutation, entitlement change, or payment permission is provided.
+import {PUBLIC_ORIGIN} from './public-registration.js';
 import {liveWebhookConfig,liveStripeReader} from './stripe-live-payment-reconciliation.js';
 import {taxSandboxSchema} from './stripe-tax-sandbox-routing.js';
 import {indefiniteKyRenewalHold} from './stripe-live-ky-renewal-hold.js';
@@ -11,15 +12,28 @@ const stop=()=>({monitorComplete:false,paymentAllowed:false,reason:'hold_monitor
 const exact=(x,t,v)=>x?.object===t&&x.id===v&&x.livemode===true;
 const meta=(x,r)=>x?.metadata?.checkout_id===r.id&&x.metadata.workspace_id===r.workspace_id&&x.metadata.purpose==='subscription'&&x.metadata.tax_mode===mode;
 
+// Independent scheduler reader. No webhook, write-capable key or operator
+// session is reused; caller is the separately authorized scan-only route.
+async function scheduledConfig(request,env){
+ if(env.LIVE_KY_SCHEDULED_SCAN_ENABLED!=='true'||env.LIVE_KY_SCHEDULED_HOLD_READ_ENABLED!=='true'||
+ new URL(request.url).origin!==PUBLIC_ORIGIN||!env.DB||
+ !/^rk_live_[A-Za-z0-9_]{16,}$/.test(env.STRIPE_LIVE_MONITOR_READ_KEY??'')||
+ env.STRIPE_LIVE_MONITOR_READ_KEY===env.STRIPE_LIVE_RESTRICTED_KEY||!id(env.STRIPE_LIVE_ACCOUNT_ID,'acct_'))return null;
+ const marker=await env.DB.prepare('SELECT id FROM payment_sandbox_environment LIMIT 1').all();
+ if(marker?.success!==true||!Array.isArray(marker.results)||marker.results.length!==0)return null;
+ return {db:env.DB,secret:env.STRIPE_LIVE_MONITOR_READ_KEY,accountId:env.STRIPE_LIVE_ACCOUNT_ID};
+}
+
 // One bounded page, never treats a partial scan or an ambiguous Checkout as
 // safe. A future privileged scheduler must cover all pages and alert/recover.
 export async function inspectKyRenewalHolds({env,request,cursor='',limit=20,operation='rehearsal',fetcher=fetch}={}){
  try{
   const enabled=operation==='rehearsal'?env.LIVE_KY_HOLD_MONITOR_REHEARSAL_ENABLED==='true'&&env.LIVE_CHECKOUT_ENABLED==='false'&&env.PUBLIC_REGISTRATION_ENABLED==='false':
+   operation==='scheduled'?env.LIVE_KY_SCHEDULED_SCAN_ENABLED==='true'&&env.LIVE_KY_SCHEDULED_HOLD_READ_ENABLED==='true'&&limit<=10:
    operation==='operator'&&env.LIVE_KY_OPERATOR_API_ENABLED==='true'&&env.LIVE_KY_RELEASE_MONITOR_ENABLED==='true'&&env.LIVE_KY_HOLD_MONITOR_ENABLED==='true'&&limit<=10;
   if(!enabled||
    env.LIVE_TAX_MODE!==mode||env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only'||(cursor!==''&&!local(cursor))||!Number.isSafeInteger(limit)||limit<1||limit>50)return stop();
-  const cfg=await liveWebhookConfig(request,env);if(!cfg||await taxSandboxSchema(cfg.db)!=='installed')return stop();
+  const cfg=await (operation==='scheduled'?scheduledConfig(request,env):liveWebhookConfig(request,env));if(!cfg||await taxSandboxSchema(cfg.db)!=='installed')return stop();
   const q=await cfg.db.prepare(`SELECT a.id,a.workspace_id,a.state,a.provider_session_id,k.customer_id,k.provider_account_id,i.subscription_id
    FROM checkout_attempts a JOIN checkout_tax_modes m ON m.attempt_id=a.id
    LEFT JOIN live_ky_checkout_admissions k ON k.attempt_id=a.id
