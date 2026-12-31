@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {prepareLiveSubscriptionCheckout,verifiedLiveCheckoutUrl} from '../server-preparation/stripe-live-checkout.js';
 const origin='https://businesscheckai.com';
 function fixture(){
- const prices={business:{amountMinor:2900,providerPriceId:'price_business_fixture'},business_plus:{amountMinor:5900,providerPriceId:'price_pro_fixture'}};
+ const prices={business:{amountMinor:1900,providerPriceId:'price_business_fixture'},business_plus:{amountMinor:4900,providerPriceId:'price_pro_fixture'}};
  const policy={currency:'USD',interval:'month',prices};
  const account={object:'account',id:'acct_fixture',charges_enabled:true,payouts_enabled:true,details_submitted:true,capabilities:{card_payments:'active'}};
  const env={PUBLIC_CUSTOMER_ACCESS_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',OIDC_LOGIN_ENABLED:'true',WORKSPACE_PRIVACY_ENABLED:'true',OIDC_ISSUER:'https://accounts.google.com',OIDC_REDIRECT_URI:origin+'/api/auth-callback',OIDC_AUTHORIZATION_ENDPOINT:'https://accounts.google.com/o/oauth2/v2/auth',OIDC_CLIENT_ID:'fixture',OIDC_CLIENT_SECRET:'fixture',REGISTRATION_RATE_SECRET:'fictional-value-at-least-thirty-two-characters',LIVE_BILLING_PREFLIGHT_ENABLED:'true',STRIPE_LIVE_ACCOUNT_ID:account.id,STRIPE_LIVE_RESTRICTED_KEY:'rk_live_fictional_fixture_only',LIVE_SUBSCRIPTION_POLICY:JSON.stringify(policy),LIVE_CHECKOUT_ENABLED:'true',LIVE_WEBHOOK_RECONCILIATION_ENABLED:'true',LIVE_REFUND_RESERVE_VERIFIED:'true',LIVE_TAX_MODE:'reviewed_no_collection',DB:{prepare(){return {all:async()=>({success:true,results:[]})};}}};
@@ -25,7 +25,7 @@ function fixture(){
 }
 test('both live plans use provider-approved price, durable attempt and hosted checkout only',async()=>{
  for(const plan of ['business','business_plus']){
-  const f=fixture();if(plan==='business_plus')f.reservation.price={plan,amountMinor:5900,providerPriceId:'price_pro_fixture',currency:'USD',interval:'month'};
+  const f=fixture();if(plan==='business_plus')f.reservation.price={plan,amountMinor:4900,providerPriceId:'price_pro_fixture',currency:'USD',interval:'month'};
   const execute=await prepareLiveSubscriptionCheckout(f);assert.equal(f.calls.length,3);assert.ok(f.calls.every(c=>c.opts.method==='GET'));
   assert.equal((await execute()).sessionId,'cs_live_fixture');assert.equal(f.calls.length,4);
   const {opts}=f.calls[3],body=new URLSearchParams(opts.body);
@@ -76,7 +76,7 @@ test('unreviewed tax modes cannot contact provider and unexpected tax cannot ret
    {amount_total:plan==='business'?3074:6254}
   ]){
    const f=fixture();
-   if(plan==='business_plus')f.reservation.price={plan,amountMinor:5900,providerPriceId:'price_pro_fixture',currency:'USD',interval:'month'};
+   if(plan==='business_plus')f.reservation.price={plan,amountMinor:4900,providerPriceId:'price_pro_fixture',currency:'USD',interval:'month'};
    f.postOverride=patch;
    const execute=await prepareLiveSubscriptionCheckout(f);
    await assert.rejects(execute,/reconciliation/);

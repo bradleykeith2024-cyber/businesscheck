@@ -5,19 +5,19 @@ import {reconcileLivePaidEvent,liveWebhookConfig} from '../server-preparation/st
 const now=1800000000,secret='whsec_fictional_live_key',origin='https://businesscheckai.com';
 const list=x=>({has_more:false,data:[x]});
 function fixture(){
- const prices={business:{amountMinor:2900,providerPriceId:'price_b'},business_plus:{amountMinor:5900,providerPriceId:'price_pro'}};
+ const prices={business:{amountMinor:1900,providerPriceId:'price_b'},business_plus:{amountMinor:4900,providerPriceId:'price_pro'}};
  const metadata={checkout_id:'attempt1',purpose:'subscription'};
  const event={id:'evt_initial',object:'event',type:'checkout.session.completed',created:now,livemode:true,data:{object:{id:'cs_live_1'}}};
- const attempt={id:'attempt1',workspace_id:'workspace1',state:'open',plan_key:'business',provider_price_id:'price_b',amount_minor:2900,provider_session_id:'cs_live_1',created_at:now-100};
- const billing={workspace_id:'workspace1',provider_customer_id:'cus_1',provider_subscription_id:'sub_1',plan_key:'business',status:'active',period_end:now,provider_price_id:'price_b',amount_minor:2900,provider_session_id:'cs_live_1'};
+ const attempt={id:'attempt1',workspace_id:'workspace1',state:'open',plan_key:'business',provider_price_id:'price_b',amount_minor:1900,provider_session_id:'cs_live_1',created_at:now-100};
+ const billing={workspace_id:'workspace1',provider_customer_id:'cus_1',provider_subscription_id:'sub_1',plan_key:'business',status:'active',period_end:now,provider_price_id:'price_b',amount_minor:1900,provider_session_id:'cs_live_1'};
  const objects={
  '/v1/account':{id:'acct_fixture',object:'account'},
- '/v1/checkout/sessions/cs_live_1':{id:'cs_live_1',object:'checkout.session',livemode:true,mode:'subscription',status:'complete',payment_status:'paid',currency:'usd',customer:'cus_1',subscription:'sub_1',invoice:'in_1',client_reference_id:'attempt1',metadata,amount_total:2900,amount_subtotal:2900},
- '/v1/subscriptions/sub_1':{id:'sub_1',object:'subscription',livemode:true,status:'active',customer:'cus_1',latest_invoice:'in_1',metadata,items:list({id:'si_1',quantity:1,current_period_start:now,current_period_end:now+2592000,price:{id:'price_b',livemode:true,currency:'usd',unit_amount:2900,recurring:{interval:'month',interval_count:1,usage_type:'licensed'}}})},
- '/v1/invoices/in_1':{id:'in_1',object:'invoice',livemode:true,customer:'cus_1',parent:{type:'subscription_details',subscription_details:{subscription:'sub_1'}},billing_reason:'subscription_create',status:'paid',currency:'usd',amount_paid:2900,total:2900,amount_remaining:0,post_payment_credit_notes_amount:0,lines:list({amount:2900,quantity:1,parent:{subscription_item_details:{subscription_item:'si_1',proration:false}},pricing:{price_details:{price:'price_b'}},period:{start:now,end:now+2592000}})},
- '/v1/invoice_payments':list({object:'invoice_payment',livemode:true,invoice:'in_1',status:'paid',currency:'usd',amount_paid:2900,payment:{type:'payment_intent',payment_intent:'pi_1'},status_transitions:{paid_at:now}}),
- '/v1/payment_intents/pi_1':{id:'pi_1',object:'payment_intent',livemode:true,status:'succeeded',customer:'cus_1',currency:'usd',amount_received:2900,latest_charge:'ch_1'},
- '/v1/charges/ch_1':{id:'ch_1',object:'charge',livemode:true,payment_intent:'pi_1',customer:'cus_1',currency:'usd',amount:2900,amount_captured:2900,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,payment_method_details:{type:'card'}}
+ '/v1/checkout/sessions/cs_live_1':{id:'cs_live_1',object:'checkout.session',livemode:true,mode:'subscription',status:'complete',payment_status:'paid',currency:'usd',customer:'cus_1',subscription:'sub_1',invoice:'in_1',client_reference_id:'attempt1',metadata,amount_total:1900,amount_subtotal:1900},
+ '/v1/subscriptions/sub_1':{id:'sub_1',object:'subscription',livemode:true,status:'active',customer:'cus_1',latest_invoice:'in_1',metadata,items:list({id:'si_1',quantity:1,current_period_start:now,current_period_end:now+2592000,price:{id:'price_b',livemode:true,currency:'usd',unit_amount:1900,recurring:{interval:'month',interval_count:1,usage_type:'licensed'}}})},
+ '/v1/invoices/in_1':{id:'in_1',object:'invoice',livemode:true,customer:'cus_1',parent:{type:'subscription_details',subscription_details:{subscription:'sub_1'}},billing_reason:'subscription_create',status:'paid',currency:'usd',amount_paid:1900,total:1900,amount_remaining:0,post_payment_credit_notes_amount:0,lines:list({amount:1900,quantity:1,parent:{subscription_item_details:{subscription_item:'si_1',proration:false}},pricing:{price_details:{price:'price_b'}},period:{start:now,end:now+2592000}})},
+ '/v1/invoice_payments':list({object:'invoice_payment',livemode:true,invoice:'in_1',status:'paid',currency:'usd',amount_paid:1900,payment:{type:'payment_intent',payment_intent:'pi_1'},status_transitions:{paid_at:now}}),
+ '/v1/payment_intents/pi_1':{id:'pi_1',object:'payment_intent',livemode:true,status:'succeeded',customer:'cus_1',currency:'usd',amount_received:1900,latest_charge:'ch_1'},
+ '/v1/charges/ch_1':{id:'ch_1',object:'charge',livemode:true,payment_intent:'pi_1',customer:'cus_1',currency:'usd',amount:1900,amount_captured:1900,paid:true,captured:true,refunded:false,amount_refunded:0,disputed:false,payment_method_details:{type:'card'}}
  };
  const f={event,attempt,billing,objects,marker:[],queries:[],gets:[],writes:[],replay:false,failWrite:false};
  const DB={prepare(sql){
@@ -94,11 +94,11 @@ test('unexpected tax on live checkout or invoice cannot activate or renew, even 
  const cases=[
   ['/v1/checkout/sessions/cs_live_1',{automatic_tax:{enabled:true}}],
   ['/v1/checkout/sessions/cs_live_1',{total_details:{amount_tax:164}}],
-  ['/v1/checkout/sessions/cs_live_1',{amount_total:3074,total_details:{amount_tax:174}}],
+  ['/v1/checkout/sessions/cs_live_1',{amount_total:2014,total_details:{amount_tax:114}}],
   ['/v1/invoices/in_1',{automatic_tax:{enabled:true}}],
   ['/v1/invoices/in_1',{total_taxes:[{amount:164}]}],
-  ['/v1/invoices/in_1',{total_excluding_tax:2736}],
-  ['/v1/invoices/in_1',{amount_paid:3074,total:3074,total_taxes:[{amount:174}]}],
+  ['/v1/invoices/in_1',{total_excluding_tax:1736}],
+  ['/v1/invoices/in_1',{amount_paid:2014,total:2014,total_taxes:[{amount:114}]}],
   ['/v1/subscriptions/sub_1',{automatic_tax:{enabled:true}}],
   ['/v1/subscriptions/sub_1',{default_tax_rates:['txr_fixture']}],
  ];
@@ -116,7 +116,22 @@ test('unexpected tax on live checkout or invoice cannot activate or renew, even 
  }
  const f=fixture();
  Object.assign(f.objects['/v1/checkout/sessions/cs_live_1'],{automatic_tax:{enabled:false},total_details:{amount_tax:0}});
- Object.assign(f.objects['/v1/invoices/in_1'],{automatic_tax:{enabled:false},total_taxes:[],default_tax_rates:[],total_excluding_tax:2900});
+ Object.assign(f.objects['/v1/invoices/in_1'],{automatic_tax:{enabled:false},total_taxes:[],default_tax_rates:[],total_excluding_tax:1900});
  Object.assign(f.objects['/v1/subscriptions/sub_1'],{automatic_tax:{enabled:false},default_tax_rates:[]});
  assert.deepEqual(await f.run(),{applied:true});assert.equal(f.writes.length,1);
+});
+
+test('previously activated subscriptions renew using their durable original amount and Price, not the new launch catalog',async()=>{
+ const f=fixture();f.event.id='evt_historical';f.event.type='invoice.paid';f.event.data.object={id:'in_1'};
+ const oldPrice='price_historical',amount=2900;
+ Object.assign(f.billing,{provider_price_id:oldPrice,amount_minor:amount});
+ Object.assign(f.objects['/v1/subscriptions/sub_1'].items.data[0].price,{id:oldPrice,unit_amount:amount});
+ const inv=f.objects['/v1/invoices/in_1'];
+ Object.assign(inv,{billing_reason:'subscription_cycle',amount_paid:amount,total:amount});
+ inv.lines.data[0].amount=amount;inv.lines.data[0].pricing.price_details.price=oldPrice;
+ f.objects['/v1/invoice_payments'].data[0].amount_paid=amount;
+ f.objects['/v1/payment_intents/pi_1'].amount_received=amount;
+ Object.assign(f.objects['/v1/charges/ch_1'],{amount,amount_captured:amount});
+ assert.deepEqual(await f.run(),{applied:true});
+ assert.equal(f.writes[0].args[6],oldPrice);assert.equal(f.writes[0].args[7],amount);
 });

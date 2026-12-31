@@ -48,18 +48,21 @@ test('no-questions request is owned, live, durable and does not execute a refund
  assert.equal(sql.prepare("SELECT status FROM refund_reviews WHERE id=?").get(result.reviewId).status,'approved');
 });
 test('portal never writes for nonowners, sandbox purchases or unsafe config',async t=>{
- const {call}=await fixture(t);let posts=0,unsafe=true;
+ const {call}=await fixture(t);let posts=0,unsafe=true,addressEdits=false,allowedUpdates=[];
  t.mock.method(globalThis,'fetch',async(url,opts)=>{
   if(opts.method==='POST'){posts++;return Response.json({object:'billing_portal.session',id:'bps_fixture',livemode:true,customer:'cus_A',configuration:'bpc_fixture',return_url:origin+'/account.html',url:'https://billing.stripe.com/p/session/fictional'});}
   if(url.endsWith('/account'))return Response.json({object:'account',id:'acct_fixture'});
   if(url.endsWith('/customers/cus_A'))return Response.json({object:'customer',id:'cus_A',livemode:true});
   assert.ok(url.endsWith('/billing_portal/configurations/bpc_fixture'));
-  return Response.json({object:'billing_portal.configuration',id:'bpc_fixture',active:true,livemode:true,login_page:{enabled:false},features:{subscription_update:{enabled:unsafe},subscription_cancel:{enabled:true,mode:'at_period_end',proration_behavior:'none',cancellation_reason:{enabled:false}},invoice_history:{enabled:true},payment_method_update:{enabled:true}}});
+  return Response.json({object:'billing_portal.configuration',id:'bpc_fixture',active:true,livemode:true,login_page:{enabled:false},features:{customer_update:{enabled:addressEdits,allowed_updates:allowedUpdates},subscription_update:{enabled:unsafe},subscription_cancel:{enabled:true,mode:'at_period_end',proration_behavior:'none',cancellation_reason:{enabled:false}},invoice_history:{enabled:true},payment_method_update:{enabled:true}}});
  });
  assert.equal((await call({kind:'portal',account:'b',body:{workspace:'w1'}})).status,404);
  assert.equal((await call({kind:'portal',account:'b',body:{workspace:'w2'}})).status,404);
  assert.equal((await call({kind:'portal',body:{workspace:'w1'}})).status,503);assert.equal(posts,0);
- unsafe=false;const r=await call({kind:'portal',body:{workspace:'w1'}});assert.equal(r.status,200);assert.equal((await r.json()).url,'https://billing.stripe.com/p/session/fictional');assert.equal(posts,1);
+ unsafe=false;addressEdits=true;allowedUpdates=['address'];
+ assert.equal((await call({kind:'portal',body:{workspace:'w1'}})).status,503);assert.equal(posts,0);
+ addressEdits=false;assert.equal((await call({kind:'portal',body:{workspace:'w1'}})).status,503);assert.equal(posts,0);
+ allowedUpdates=[];const r=await call({kind:'portal',body:{workspace:'w1'}});assert.equal(r.status,200);assert.equal((await r.json()).url,'https://billing.stripe.com/p/session/fictional');assert.equal(posts,1);
 });
 test('portal only accepts exact provider URL shapes',()=>{
  for(const url of ['https://billing.stripe.com.evil.example/p/session/abc','https://user@billing.stripe.com/p/session/abc','https://billing.stripe.com/p/session/abc#other','https://billing.stripe.com/p/session?secret=abc&extra=1'])assert.throws(()=>verifiedLivePortalUrl(url));

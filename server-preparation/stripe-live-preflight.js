@@ -1,8 +1,8 @@
 import {PUBLIC_ORIGIN,publicCustomerAccessAvailable} from './public-registration.js';
+import {launchSubscriptionPrices as plans} from './launch-catalog.js';
 
 // Read-only release checks for the live Stripe catalog. This module cannot
 // create a customer, Checkout session, subscription, refund or transfer.
-const plans=Object.freeze({business:2900,business_plus:5900});
 const priceId=/^price_[A-Za-z0-9_]{1,122}$/;
 const accountId=/^acct_[A-Za-z0-9]{1,64}$/;
 const liveRestrictedKey=/^rk_live_[A-Za-z0-9_]{16,}$/;

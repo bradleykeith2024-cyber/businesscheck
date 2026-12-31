@@ -64,3 +64,24 @@ test('invalid event signature cannot query provider or local database',async()=>
  const result=await reconcileLiveLifecycleEvent({env:{STRIPE_LIVE_WEBHOOK_SECRET:'whsec_test_fake',DB:{prepare(){assert.fail('db access')}}},request:new Request('https://businesscheckai.com/api/future'),rawBody:new Uint8Array([1]),signature:'bad',now,fetcher:()=>assert.fail('fetch')});
  assert.deepEqual(result,{applied:false,reason:'invalid_signature'});
 });
+
+test('legacy terminal reconciliation never releases a tax-marked or tax-enabled Checkout, even at base-only total',async()=>{
+ for(const mutate of [
+  f=>{f.records['checkout/sessions/cs_live_1'].automatic_tax={enabled:true}},
+  f=>{f.records['checkout/sessions/cs_live_1'].metadata.tax_mode='stripe_automatic_exclusive'},
+  f=>{f.records['checkout/sessions/cs_live_1'].total_details={amount_tax:114}}
+ ]){
+  const f=fixture();mutate(f);assert.equal((await reconcileLiveSessionTerminal(f)).applied,false);assert.equal(f.writes.length,0);
+ }
+ for(const mutate of [
+  f=>{f.records['subscriptions/sub_1'].automatic_tax={enabled:true}},
+  f=>{f.records['subscriptions/sub_1'].metadata.tax_mode='stripe_automatic_exclusive'},
+  f=>{f.records['invoices/in_1'].automatic_tax={enabled:true}},
+  f=>{f.records['invoices/in_1'].parent.subscription_details.metadata={tax_mode:'stripe_automatic_exclusive'}}
+ ]){
+  const f=fixture();notice(f,'checkout.session.async_payment_failed',{id:'cs_live_1'});
+  Object.assign(f.records['checkout/sessions/cs_live_1'],{status:'complete',subscription:'sub_1',invoice:'in_1'});
+  f.records['subscriptions/sub_1'].status='incomplete_expired';f.records['invoices/in_1'].status='void';
+  mutate(f);assert.equal((await reconcileLiveSessionTerminal(f)).applied,false);assert.equal(f.writes.length,0);
+ }
+});

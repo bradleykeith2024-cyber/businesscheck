@@ -74,6 +74,46 @@ try{
    console.log('PASS: refund admin '+width+'px, access denial, explicit confirmation, one fictional submission and no completion claim.');
   }finally{await context.close();}
  }
+ // Protected commercial monitoring: all canonical-host requests are intercepted
+ // and fulfilled from local built assets and fictional responses. No live access.
+ for(const width of [320,844]){
+  const context=await browser.newContext({viewport:{width,height:width===320?800:390},isMobile:true,hasTouch:true,deviceScaleFactor:1,serviceWorkers:'block'});
+  try{
+   let denied=false,scans=[];
+   await context.route('**/*',async route=>{
+    const req=route.request(),url=new URL(req.url());
+    if(url.origin!=='https://businesscheckai.com')return route.abort();
+    if(url.pathname==='/api/ky-commercial-operator'){
+     assert.equal(req.method(),'POST');const q=req.postDataJSON();scans.push(q);
+     assert.equal(q.action,'monitor');assert.equal(q.cursor,'');
+     const {kind}=q;
+     if(denied&&kind==='renewal')return route.fulfill({status:403,contentType:'application/json',body:'{"error":"Fictional access denied"}'});
+     return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({monitorComplete:true,hasMore:false,nextCursor:null,checked:kind==='hold'?1:0,[kind==='hold'?'issues':'items']:kind==='hold'?[{attemptId:'fictional_'+('x'.repeat(100)),reason:'renewal_hold_missing'}]:[],paymentAllowed:false})});
+    }
+    if(req.method()!=='GET'||!['/ky-commercial-monitor.html','/ky-commercial-monitor.js','/ky-commercial-monitor-core.js','/customer-api.js'].includes(url.pathname))return route.abort();
+    const file=resolve(root,'.'+url.pathname);
+    return route.fulfill({status:200,contentType:mime[extname(file)],body:await readFile(file)});
+   });
+   const page=await context.newPage();
+   await page.goto('https://businesscheckai.com/ky-commercial-monitor.html');
+   assert.equal(scans.length,0);assert.equal(await page.locator('#results').isVisible(),false);
+   await page.locator('#scan').click();
+   await page.getByText('Complete scan — review required.',{exact:true}).waitFor();
+   assert.equal(scans.length,4);assert.equal(await page.locator('#coverage li').count(),4);
+   assert.equal(await page.locator('#issues li').count(),1);
+   assert.equal(await page.locator('#alert-handoff').isVisible(),true);
+   assert.match(await page.locator('#alert-summary').inputValue(),/Checkout holds: 1 review item/);
+   assert.doesNotMatch(await page.locator('#alert-summary').inputValue(),/fictional_/);
+   await fit(page,'Commercial monitoring '+width);
+   denied=true;await page.locator('#scan').click();
+   await page.getByText('Incomplete scan — Sign in with an authorized platform-operator account.',{exact:true}).waitFor();
+   assert.equal(scans.length,6);assert.equal(await page.locator('#results').isVisible(),false);assert.equal(await page.locator('#issues li').count(),0);
+   assert.match(await page.locator('#alert-summary').inputValue(),/incomplete or unverified/);
+   assert.doesNotMatch(await page.locator('#alert-summary').inputValue(),/fictional_/);
+   await fit(page,'Incomplete monitoring '+width);
+   console.log('PASS: commercial monitor '+width+'px, no automatic scan, complete coverage, access failure, and no private details on denial.');
+  }finally{await context.close();}
+ }
  // Logout must work while the owner workspace is still loading, not only after it mounts.
  {
   const context=await browser.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true,deviceScaleFactor:1});
@@ -279,6 +319,8 @@ try{
    assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');
    await page.goto(origin+'/membership-preview.html');
    await page.getByRole('heading',{name:'Build your business. Not your credit balance.'}).waitFor();
+   assert.equal(await page.getByText('$19',{exact:true}).count(),1);
+   assert.equal(await page.getByText('$49',{exact:true}).count(),1);
    assert.equal(await page.getByRole('link',{name:'Return to BusinessCheck AI',exact:true}).getAttribute('href'),'/welcome.html');
    assert.equal(await page.getByRole('link',{name:'Customer sign-in',exact:true}).getAttribute('href'),'/account.html');
    assert.equal(await page.getByRole('link',{name:'support@businesscheckai.com',exact:true}).getAttribute('href'),'mailto:support@businesscheckai.com');

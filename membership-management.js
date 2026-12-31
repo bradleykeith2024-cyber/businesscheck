@@ -4,7 +4,7 @@ const select=byId('workspace'),refresh=byId('refresh'),details=byId('details'),s
 const planNames={free:'Free',professional:'Professional',business:'Business',business_plus:'Business Pro',enterprise:'Enterprise'};
 const statusNames={active:'Active',free:'Free',cancelled:'Cancelled',past_due:'Payment past due',review_required:'Review required'};
 const count=value=>Number.isSafeInteger(value)&&value>=0?value.toLocaleString():null;
-let generation=0,billingBusy=false,portalAvailable=false,checkoutChoices=[],checkoutBusy=false;
+let generation=0,billingBusy=false,portalAvailable=false,checkoutChoices=[],checkoutBusy=false,checkoutAddressRequired=false;
 function usage(name,used,limit,remaining){
  const u=count(used),l=count(limit),bar=byId(name+'-progress');
  byId(name+'-usage').textContent=u===null?'Unavailable':l===null?u+' used · allowance unavailable':u+' of '+l+' used'+(count(remaining)===null?'':' · '+count(remaining)+' remaining');
@@ -79,16 +79,29 @@ async function openPortal(){
  finally{billingBusy=false;byId('manage-billing').disabled=!portalAvailable||details.hidden;}
 }
 const checkoutPlan=byId('checkout-plan'),checkoutConfirm=byId('checkout-confirm'),checkoutButton=byId('start-checkout');
+const addressPanel=byId('ky-checkout-address');
+const addressFields=['ky-address-line1','ky-address-line2','ky-address-city','ky-address-zip'].map(byId);
+function clearCheckoutAddress(){for(const field of addressFields)if(field)field.value='';}
+function typedKyAddress(){
+ if(!checkoutAddressRequired||addressFields.some(field=>!field))return null;
+ const [line1,line2,city,postal_code]=addressFields.map(field=>field.value.trim());
+ if(!line1||!city||line1.length>200||line2.length>200||city.length>100||!/^[0-9]{5}(-[0-9]{4})?$/.test(postal_code)||
+  [line1,line2,city].some(value=>/[\u0000-\u001f\u007f]/.test(value)))return null;
+ return {country:'US',state:'KY',line1,line2:line2||null,city,postal_code};
+}
 function checkoutSelection(){return checkoutChoices.find(p=>p.plan===checkoutPlan.value);}
-function updateCheckoutButton(){checkoutButton.disabled=checkoutBusy||!checkoutConfirm.checked||!checkoutSelection()||details.hidden;}
+function updateCheckoutButton(){checkoutButton.disabled=checkoutBusy||!checkoutConfirm.checked||!checkoutSelection()||details.hidden||(checkoutAddressRequired&&!typedKyAddress());}
 function renderCheckout(data){
- const known={business:{amountMinor:2900,seats:5},business_plus:{amountMinor:5900,seats:20}};
+ const known={business:{amountMinor:1900,seats:5},business_plus:{amountMinor:4900,seats:20}};
  const raw=Array.isArray(data.checkoutPlans)?data.checkoutPlans:[];
  checkoutChoices=data.checkoutAvailable===true?raw.filter(p=>p&&Object.hasOwn(known,p.plan)&&p.amountMinor===known[p.plan].amountMinor&&p.seats===known[p.plan].seats&&p.currency==='USD'&&p.interval==='month'):[];
  if(new Set(checkoutChoices.map(p=>p.plan)).size!==checkoutChoices.length)checkoutChoices=[];
+ checkoutAddressRequired=data.checkoutAddressRequired===true&&checkoutChoices.length>0;
+ if(checkoutAddressRequired&&(!addressPanel||addressFields.some(field=>!field)))checkoutChoices=[];
+ clearCheckoutAddress();if(addressPanel)addressPanel.hidden=!checkoutAddressRequired||!checkoutChoices.length;
  checkoutPlan.replaceChildren();checkoutConfirm.checked=false;byId('checkout-feedback').textContent='';
  for(const p of checkoutChoices){
-  const option=document.createElement('option');option.value=p.plan;option.textContent=planNames[p.plan]+' — '+new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(p.amountMinor/100)+'/month · '+p.seats+' seats';checkoutPlan.append(option);
+  const option=document.createElement('option');option.value=p.plan;option.textContent=planNames[p.plan]+' — '+new Intl.NumberFormat('en-US',{style:'currency',currency:'USD'}).format(p.amountMinor/100)+'/month'+(checkoutAddressRequired?' + applicable tax':'')+' · '+p.seats+' seats';checkoutPlan.append(option);
  }
  byId('checkout-panel').hidden=!checkoutChoices.length;updateCheckoutButton();
 }
@@ -99,25 +112,27 @@ function checkoutUrl(value){
  return u.href;
 }
 async function startCheckout(){
- const plan=checkoutSelection();
- if(checkoutBusy||!checkoutConfirm.checked||!plan||details.hidden)return;
+ const plan=checkoutSelection(),billingAddress=typedKyAddress();
+ if((checkoutAddressRequired&&!billingAddress)||checkoutBusy||!checkoutConfirm.checked||!plan||details.hidden)return;
  const current=generation,workspace=select.value;
- checkoutBusy=true;updateCheckoutButton();checkoutPlan.disabled=true;checkoutConfirm.disabled=true;
+ checkoutBusy=true;updateCheckoutButton();checkoutPlan.disabled=true;checkoutConfirm.disabled=true;for(const field of addressFields)if(field)field.disabled=true;
  byId('checkout-feedback').textContent='Preparing secure Stripe checkout…';
  try{
-  const result=await customerRequest('checkout-live',{method:'POST',body:{workspace,plan:plan.plan,confirmation:'START PAID SUBSCRIPTION'}});
+  const result=await customerRequest('checkout-live',{method:'POST',body:{workspace,plan:plan.plan,confirmation:'START PAID SUBSCRIPTION',...(checkoutAddressRequired?{billingAddress}:{})}});
   if(current!==generation||workspace!==select.value)return;
   if(result.checkoutCreated!==true)throw Error('Unexpected checkout response');
   location.assign(checkoutUrl(result.url));
  }catch{if(current===generation)byId('checkout-feedback').textContent='Unable to confirm checkout. Refresh membership before trying again; contact support if checkout remains unavailable.';}
  finally{
-  checkoutBusy=false;checkoutPlan.disabled=false;checkoutConfirm.disabled=false;checkoutConfirm.checked=false;
+  checkoutBusy=false;checkoutPlan.disabled=false;checkoutConfirm.disabled=false;checkoutConfirm.checked=false;for(const field of addressFields)if(field)field.disabled=false;
+  if(current===generation)clearCheckoutAddress();
   // Require a fresh server response for any further attempt after a POST.
   if(current===generation){checkoutChoices=[];checkoutButton.disabled=true;}else updateCheckoutButton();
  }
 }
 checkoutPlan.addEventListener('change',()=>{checkoutConfirm.checked=false;updateCheckoutButton();});
 checkoutConfirm.addEventListener('change',updateCheckoutButton);
+for(const field of addressFields)if(field)field.addEventListener('input',()=>{checkoutConfirm.checked=false;updateCheckoutButton();});
 checkoutButton.addEventListener('click',startCheckout);
 const refundStatuses={pending:'Request received',approved:'Approved; awaiting refund confirmation',completed:'Refund completed',denied:'Contact support for individual review'};
 async function loadRefunds(workspace,current){
@@ -145,3 +160,4 @@ async function loadRefunds(workspace,current){
  }catch{if(current===generation)byId('refund-feedback').textContent='Refund information unavailable. Contact support if you need assistance.';}
 }
 select.addEventListener('change',load);refresh.addEventListener('click',load);byId('manage-billing').addEventListener('click',openPortal);start();
+

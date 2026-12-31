@@ -1,3 +1,7 @@
+import {taxSandboxRouteConfig,taxSandboxSchema,taxEventKind} from '../../server-preparation/stripe-tax-sandbox-routing.js';
+import {reconcileTaxSandboxEvent} from '../../server-preparation/stripe-tax-sandbox-reconciliation.js';
+import {reconcileTaxSandboxLifecycle} from '../../server-preparation/stripe-tax-sandbox-lifecycle.js';
+import {reconcileTaxSandboxRefund} from '../../server-preparation/stripe-tax-sandbox-refund.js';
 import {reconcileStripeDispute} from '../../server-preparation/stripe-disputes.js';
 import {reconcileStripeExpiry} from '../../server-preparation/stripe-expiry.js';
 import {sandboxWebhookConfig} from '../../server-preparation/sandbox-access.js';
@@ -38,6 +42,22 @@ export async function onRequestPost({request,env}){
   const prior=await cfg.db.prepare("SELECT provider_event_id FROM billing_events WHERE provider_event_id=?").bind(event.id).first();
   if(prior)return reply({received:true,replayed:true});
   let result;
+  const schema=await taxSandboxSchema(cfg.db),kind=await taxEventKind(cfg.db,event,schema);
+  if(kind!=='legacy'){
+   const tc=taxSandboxRouteConfig(env);
+   if(kind==='blocked'||!tc||schema!=='installed')return reply({error:'Tax reconciliation required.'},503);
+   const taxArgs={...args,...tc,origin:cfg.origin};
+   if(kind==='refund'){
+    if(event.data.object.status!=='succeeded')return reply({received:true,ignored:true});
+    const observation=await reconcileTaxSandboxRefund({...taxArgs,recordObservation:true});
+    return observation.verified===true?reply({received:true,taxReportPending:true}):reply({error:'Tax refund reconciliation required.'},503);
+   }
+   if(kind==='lifecycle')result=await reconcileTaxSandboxLifecycle({...taxArgs,event});
+   else result=await reconcileTaxSandboxEvent(taxArgs);
+   if(result.applied||result.reason==='already_applied')return reply({received:true});
+   if(['initial_invoice_ignored','awaiting_payment','unrelated_update','refund_tax_report_pending','refund_cancellation_already_recorded'].includes(result.reason))return reply({received:true,ignored:true});
+   return reply({error:'Tax reconciliation required.'},503);
+  }
   switch(event.type){
    case 'checkout.session.completed':{
     const session=event.data.object;

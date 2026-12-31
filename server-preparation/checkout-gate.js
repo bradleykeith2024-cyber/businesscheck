@@ -1,4 +1,5 @@
 import {restrictionStatus} from './restrictions.js';
+import {isLaunchSubscriptionPrice} from './launch-catalog.js';
 
 // Provider-neutral checkout gate. A provider adapter must still create the hosted
 // session with a durable idempotency key and reconcile signed provider events.
@@ -17,7 +18,7 @@ export async function authorizeCheckout(db,{account,workspace,plan,policy,now}){
  if(!db||typeof account!=='string'||!account||typeof workspace!=='string'||!workspace||workspace.length>128||!Number.isSafeInteger(now))return {allowed:false,reason:'invalid_context'};
  if(!newCheckoutPlans.includes(plan))return {allowed:false,reason:'checkout_unavailable'};
  const price=checkoutPrice(policy,plan);
- if(!price)return {allowed:false,reason:'checkout_unavailable'};
+ if(!price||!isLaunchSubscriptionPrice(plan,price.amountMinor))return {allowed:false,reason:'checkout_unavailable'};
  const membership=await db.prepare("SELECT role FROM memberships WHERE account_id=? AND workspace_id=? AND role='owner'").bind(account,workspace).first();
  if(membership?.role!=='owner')return {allowed:false,reason:'owner_required'};
  const restrictions=await db.prepare("SELECT kind,starts_at,ends_at,revoked_at FROM account_restrictions WHERE account_id=?").bind(account).all();
