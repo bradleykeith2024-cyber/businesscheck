@@ -16,7 +16,7 @@ function fixture(t,patch={}){
  for(const f of MIGRATIONS){db.exec(readFileSync(join(dbdir,f),'utf8'));db.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(f);}
  db.exec("INSERT INTO accounts(id,email) VALUES('owner','fictional@example.test'); INSERT INTO workspaces(id,name) VALUES('w','Fictional'); INSERT INTO memberships VALUES('w','owner','owner');");
  let calls=[],applies=0,reads=0;
- const client={list:()=>[{name:'businesscheck-production',uuid:id},{name:'businesscheck-staging',uuid:stage}],query(sql){calls.push(sql);if(sql===SCHEMA_QUERY)reads++;if(patch.race&&reads===2&&sql===SCHEMA_QUERY)db.exec("INSERT INTO accounts(id,email) VALUES('race','race@example.test')");return db.prepare(sql).all();},
+ const client={list:()=>[{name:'businesscheck-production',uuid:id},{name:'businesscheck-staging',uuid:stage}],query(sql){calls.push(sql);assert.ok(sql.split(' UNION ALL ').length<=10,'D1 compound SELECT must remain bounded');if(sql===SCHEMA_QUERY)reads++;if(patch.race&&reads===2&&sql===SCHEMA_QUERY)db.exec("INSERT INTO accounts(id,email) VALUES('race','race@example.test')");return db.prepare(sql).all();},
   bookmark:()=>patch.noBookmark?'':'00000001-00000002-00000003-00000000000000000000000000000000',
   apply(){applies++;assert.equal(applies,1);db.exec('BEGIN');try{db.exec(pkg.sql);db.prepare('INSERT INTO d1_migrations(name) VALUES(?)').run(KY_MIGRATION);db.exec('COMMIT');}catch(e){db.exec('ROLLBACK');throw e;}if(patch.postChange)db.exec("INSERT INTO accounts(id,email) VALUES('extra','extra@example.test')");}};
  const run=(opts={})=>upgradeKyProduction({mode:'apply',confirmation:CONFIRMATION,quietWindow:true,dbId:id,pkg,client,log:()=>{},now:()=>1800000000000,...opts});

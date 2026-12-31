@@ -57,7 +57,13 @@ async function verify(client,pkg,upgraded){
  check(eq(history?.map(r=>r.name),[...MIGRATIONS,...(upgraded?[KY_MIGRATION]:[])]),'Unexpected migration history.');
  check(eq(schema(await client.query(SCHEMA_QUERY)),upgraded?pkg.after:pkg.before),'Unexpected or changed schema definition.');
  const expected=upgraded?pkg.afterTables:pkg.beforeTables;
- const raw=await client.query(countSql(expected));
+ // D1 limits compound SELECT terms below desktop SQLite's limit. Keep each
+ // count query bounded and validate the complete ordered inventory.
+ const raw=[];
+ for(let i=0;i<expected.length;i+=10){
+  const part=await client.query(countSql(expected.slice(i,i+10)));
+  check(Array.isArray(part),'Record-count query failed.');raw.push(...part);
+ }
  check(Array.isArray(raw)&&eq(raw.map(r=>r.name),expected)&&raw.every(r=>Number.isSafeInteger(r.total)&&r.total>=0),'Record-count verification failed.');
  const counts=Object.fromEntries(raw.map(r=>[r.name,r.total]));
  check(EMPTY_BEFORE.every(n=>counts[n]===0),'Production has existing payment or sandbox activity; review required.');
