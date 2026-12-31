@@ -413,6 +413,34 @@ test('ambiguous provider response cannot be replayed, even with repeated operato
   const count=posts.length;assert.equal((await run(phase)).advanced,false);assert.equal(posts.length,count);assert.equal(f.count('payment_ledger'),1);
  }
 });
+test('post-claim renewal rechecks reject changed address, payment method, local review and revoked operator without provider writes',async t=>{
+ for(const scenario of ['draft address','open address','card change','local review','revoked operator']){
+  const {f,posts,state,run}=await executionFixture(t);
+  const phase=scenario==='draft address'?'finalize':'charge';
+  if(phase==='charge')assert.equal((await run('finalize')).advanced,true);
+  const batch=f.env.DB.batch.bind(f.env.DB);
+  f.env.DB.batch=async stmts=>{
+   const result=await batch(stmts);
+   const claimed=state()===(phase==='finalize'?'finalizing':'charging');
+   if(claimed){
+    if(scenario.includes('address'))f.customer.address.line1='2 Example Street';
+    if(scenario==='card change'){
+     f.objects['/v1/subscriptions/sub_fixture'].default_payment_method='pm_other';
+     f.objects['/v1/payment_methods/pm_other']={object:'payment_method',id:'pm_other',livemode:true,customer:'cus_fixture',type:'card'};
+    }
+    if(scenario==='local review')f.sql.exec("INSERT INTO refund_reviews(id,workspace_id,provider_payment_id,reason_category) VALUES('late-review','w','pi_fixture','billing_error')");
+    if(scenario==='revoked operator')f.sql.exec("UPDATE account_sessions SET revoked_at=1800000000 WHERE account_id='other'");
+   }
+   return result;
+  };
+  const before=posts.length;
+  assert.deepEqual(await run(phase),{advanced:false,paymentConfirmed:false,reason:'renewal_reconciliation_required'},scenario);
+  assert.equal(state(),'uncertain',scenario);
+  assert.equal(posts.length,before,scenario);
+  assert.equal((await run(phase)).advanced,false,scenario);
+  assert.equal(posts.length,before,scenario);
+ }
+});
 test('gated KY Checkout creation uses durable verified saved Customer, no editable consumption address, tax-inclusive provider total and exact hosted URL',async t=>{
  for(const plan of ['business','business_plus']){
   const f=fixture(t),create=releaseFixture(f);
