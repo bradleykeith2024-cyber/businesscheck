@@ -12,6 +12,7 @@ on:
       - 'server-preparation/stripe-live-ky-hold-monitor.js'
       - 'functions/api/ky-monitor-*'
       - 'tests/ky-monitor-operation.test.mjs'
+      - 'tests/d1-ky-monitor-journal.mjs'
   workflow_dispatch:
     inputs:
       expected_commit:
@@ -33,7 +34,7 @@ concurrency:
 jobs:
   offline:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -42,6 +43,13 @@ jobs:
         with:
           node-version: '24'
       - run: node --test tests/ky-monitor-operation.test.mjs tests/ky-commercial-alert-delivery.test.mjs tests/ky-commercial-monitor.test.mjs
+      - name: Install pinned local D1 tool (no credentials)
+        run: npm install --prefix "$RUNNER_TEMP/bc-monitor-d1" --no-audit --no-fund wrangler@4.173.1
+      - name: Rehearse actual dedicated disposable D1 journal
+        env:
+          D1_TOOL_ROOT: ${{ runner.temp }}/bc-monitor-d1
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: node tests/d1-ky-monitor-journal.mjs
   scan:
     needs: offline
     if: >-
