@@ -68,12 +68,14 @@ try{
  assert.equal(await j.scan(clean,'clean',clean+61),true);
  assert.deepEqual(await j.watch(clean+1200,base),expected('healthy'));
  const uncertain=base+3*hour;
- assert.equal(await j.claim(uncertain+60),uncertain);
- assert.equal(await j.scan(uncertain,'review',uncertain+61),true);
- assert.equal(await j.sendClaim(uncertain,uncertain+62),true);
- assert.equal(await j.claim(uncertain+1200),null);
- assert.equal(await j.acknowledge(uncertain,'fictional-owner',uncertain+1200),false);
+ // Missed scan: the independent watch records the gap before a late claim.
  assert.deepEqual(await j.watch(uncertain+1200,base),expected('escalation_required'));
+ assert.equal(await j.claim(uncertain+1201),uncertain);
+ assert.equal(await j.scan(uncertain,'review',uncertain+1202),true);
+ assert.equal(await j.sendClaim(uncertain,uncertain+1203),true);
+ assert.equal(await j.claim(uncertain+2400),null);
+ assert.equal(await j.acknowledge(uncertain,'fictional-owner',uncertain+2400),false);
+ assert.deepEqual(await j.watch(uncertain+2400,base),expected('escalation_required'));
  const later=base+4*hour;
  assert.equal(await j.claim(later+60),later);
  assert.equal(await j.scan(later,'clean',later+61),true);
@@ -83,7 +85,12 @@ try{
  assert.deepEqual((await CUSTOMER.prepare('SELECT id FROM accounts').all()).results,original);
  assert.equal((await JOURNAL.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name='accounts'").all()).results[0].n,0);
  assert.equal((await CUSTOMER.prepare("SELECT COUNT(*) AS n FROM sqlite_schema WHERE name='ky_monitor_runs'").all()).results[0].n,0);
- assert.deepEqual((await JOURNAL.prepare('PRAGMA integrity_check').all()).results.map(Object.values),[['ok']]);
+ // D1 restricts maintenance PRAGMAs. Assert the actual durable rows and
+ // immutable states instead of attempting to bypass D1's authorization.
+ assert.deepEqual((await JOURNAL.prepare('SELECT transport_state FROM ky_monitor_runs ORDER BY slot').all()).results.map(r=>r.transport_state),
+  ['no_send','queued_unverified','no_send','sending','no_send']);
+ assert.equal((await JOURNAL.prepare('SELECT COUNT(*) AS n FROM ky_monitor_watch').all()).results[0].n,7);
+ assert.equal((await JOURNAL.prepare('SELECT COUNT(*) AS n FROM ky_monitor_watch WHERE state=?').bind('escalation_required').all()).results[0].n,4);
  console.log('PASS: isolated disposable D1 journal, concurrent claim, no-send clean scan, durable uncertain delivery, owner receipt, missed/overdue escalation, historical unresolved issue and unchanged separate customer fixture. No remote calls.');
 }finally{
  if(proxy)await proxy.dispose();
