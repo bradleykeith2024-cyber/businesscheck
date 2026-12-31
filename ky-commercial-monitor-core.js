@@ -55,3 +55,32 @@ export async function scanKyCommercialMonitor(readPage,{maxPages=24}={}){
  }
  return {complete:true,paymentAllowed:false,pages,categories:progress.map(({kind,checked,reviews})=>({kind,checked,reviewCount:reviews.length})),reviews:progress.flatMap(s=>s.reviews)};
 }
+
+// Redacted manual handoff. Only fixed status/category labels and bounded
+// integer counts are serialized; no arbitrary text or record references.
+// Any malformed or incomplete input produces a generic review-needed notice.
+export function formatKyMonitorAlert(scan){
+ const failed='BusinessCheck AI — commercial monitoring\nSeverity: review required\nCoverage: incomplete or unverified\nAction: operator review required. Do not initiate a provider action.';
+ try{
+  if(!keys(scan,['complete','paymentAllowed','pages','categories','reviews'])||scan.complete!==true||scan.paymentAllowed!==false||
+   !Number.isSafeInteger(scan.pages)||scan.pages<4||scan.pages>24||!Array.isArray(scan.categories)||scan.categories.length!==4||!Array.isArray(scan.reviews)||scan.reviews.length>1200)return failed;
+  const counts={hold:0,renewal:0,refund:0,observation:0};
+  const seen=new Set();
+  for(const v of scan.reviews){
+   if(!keys(v,['kind','reference','reason'])||!kinds.includes(v.kind)||!valid(v.kind,v.reference)||!reasons[v.kind].has(v.reason)||healthy.has(v.reason))return failed;
+   const key=v.kind+':'+v.reference;if(seen.has(key))return failed;seen.add(key);counts[v.kind]++;
+  }
+  const labels={hold:'Checkout holds',renewal:'Renewal releases',refund:'Refund releases',observation:'External refund observations'};
+  let checked=0,total=0;
+  const lines=[];
+  for(let i=0;i<kinds.length;i++){
+   const c=scan.categories[i],kind=kinds[i];
+   if(!keys(c,['kind','checked','reviewCount'])||c.kind!==kind||!Number.isSafeInteger(c.checked)||c.checked<0||c.checked>limits[kind]*scan.pages||
+    !Number.isSafeInteger(c.reviewCount)||c.reviewCount<0||c.reviewCount>c.checked||c.reviewCount!==counts[kind])return failed;
+   checked+=c.checked;total+=c.reviewCount;lines.push(labels[kind]+': '+c.reviewCount+' review item(s)');
+  }
+  if(checked>50*scan.pages||total!==scan.reviews.length)return failed;
+  return ['BusinessCheck AI — commercial monitoring','Severity: '+(total?'review required':'no review items reported'),'Coverage: completed scan (not a transactional snapshot)',...lines,
+   total?'Action: operator review required. Do not initiate a provider action.':'Action: retain coverage record. This is not launch approval.'].join('\n');
+ }catch{return failed;}
+}

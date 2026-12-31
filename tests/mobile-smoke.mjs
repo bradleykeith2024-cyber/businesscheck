@@ -100,10 +100,17 @@ try{
    await page.locator('#scan').click();
    await page.getByText('Complete scan — review required.',{exact:true}).waitFor();
    assert.equal(scans.length,4);assert.equal(await page.locator('#coverage li').count(),4);
-   assert.equal(await page.locator('#issues li').count(),1);await fit(page,'Commercial monitoring '+width);
+   assert.equal(await page.locator('#issues li').count(),1);
+   assert.equal(await page.locator('#alert-handoff').isVisible(),true);
+   assert.match(await page.locator('#alert-summary').inputValue(),/Checkout holds: 1 review item/);
+   assert.doesNotMatch(await page.locator('#alert-summary').inputValue(),/fictional_/);
+   await fit(page,'Commercial monitoring '+width);
    denied=true;await page.locator('#scan').click();
    await page.getByText('Incomplete scan — Sign in with an authorized platform-operator account.',{exact:true}).waitFor();
    assert.equal(scans.length,6);assert.equal(await page.locator('#results').isVisible(),false);assert.equal(await page.locator('#issues li').count(),0);
+   assert.match(await page.locator('#alert-summary').inputValue(),/incomplete or unverified/);
+   assert.doesNotMatch(await page.locator('#alert-summary').inputValue(),/fictional_/);
+   await fit(page,'Incomplete monitoring '+width);
    console.log('PASS: commercial monitor '+width+'px, no automatic scan, complete coverage, access failure, and no private details on denial.');
   }finally{await context.close();}
  }
