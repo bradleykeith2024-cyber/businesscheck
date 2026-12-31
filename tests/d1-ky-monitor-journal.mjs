@@ -43,7 +43,12 @@ try{
  assert.equal(claim.filter(x=>x===null).length,1);
  assert.equal(await j.scan(base,'clean',base+61),true);
  assert.equal(await j.sendClaim(base,base+62),false);
+ assert.deepEqual(await j.watch(base+1199,base),expected('watch_window_missed'));
  assert.deepEqual(await j.watch(base+1200,base),expected('healthy'));
+ assert.deepEqual(await j.heartbeat(base+1499,base),expected('heartbeat_not_due'));
+ assert.deepEqual(await j.heartbeat(base+1500,base),expected('watch_coverage_verified'));
+ assert.deepEqual(await j.heartbeat(base+3300,base),expected('escalation_required'));
+ assert.deepEqual(await j.watch(base+3300,base),expected('watch_window_missed'));
 
  const review=base+hour;
  assert.equal(await j.claim(review+60),review);
@@ -54,10 +59,10 @@ try{
  assert.equal(await j.record(review,'provider_reported_delivered',review+65),false);
  assert.equal(await j.acknowledge(review,'not a valid actor',review+66),false);
  assert.deepEqual(await j.watch(review+1200,base),expected('healthy'));
- assert.deepEqual(await j.watch(review+2400,base),expected('escalation_required'));
- assert.deepEqual(await j.watch(review+2401,base),expected('watch_already_recorded'));
- assert.equal(await j.acknowledge(review,'fictional-owner',review+2500),true);
- assert.equal(await j.acknowledge(review,'another-owner',review+2501),false);
+ assert.deepEqual(await j.watch(review+3000,base),expected('escalation_required'));
+ assert.deepEqual(await j.watch(review+3001,base),expected('watch_already_recorded'));
+ assert.equal(await j.acknowledge(review,'fictional-owner',review+3100),true);
+ assert.equal(await j.acknowledge(review,'another-owner',review+3101),false);
  const receipt=(await JOURNAL.prepare('SELECT scan_state,transport_state,acknowledged_by FROM ky_monitor_runs WHERE slot=?').bind(review).all()).results;
  assert.equal(receipt.length,1);
  assert.equal(receipt[0].transport_state,'queued_unverified');
@@ -67,19 +72,24 @@ try{
  assert.equal(await j.claim(clean+60),clean);
  assert.equal(await j.scan(clean,'clean',clean+61),true);
  assert.deepEqual(await j.watch(clean+1200,base),expected('healthy'));
- const uncertain=base+3*hour;
+ const missed=base+3*hour;
  // Missed scan: the independent watch records the gap before a late claim.
- assert.deepEqual(await j.watch(uncertain+1200,base),expected('escalation_required'));
- assert.equal(await j.claim(uncertain+1201),uncertain);
- assert.equal(await j.scan(uncertain,'review',uncertain+1202),true);
- assert.equal(await j.sendClaim(uncertain,uncertain+1203),true);
- assert.equal(await j.claim(uncertain+2400),null);
- assert.equal(await j.acknowledge(uncertain,'fictional-owner',uncertain+2400),false);
- assert.deepEqual(await j.watch(uncertain+2400,base),expected('escalation_required'));
- const later=base+4*hour;
+ assert.deepEqual(await j.watch(missed+1200,base),expected('escalation_required'));
+ assert.equal(await j.claim(missed+1201),null);
+ const uncertain=base+4*hour;
+ assert.equal(await j.claim(uncertain+60),uncertain);
+ assert.equal(await j.scan(uncertain,'review',uncertain+61),true);
+ assert.equal(await j.sendClaim(uncertain,uncertain+62),true);
+ assert.equal(await j.claim(uncertain+3000),null);
+ assert.equal(await j.acknowledge(uncertain,'fictional-owner',uncertain+3000),false);
+ assert.deepEqual(await j.watch(uncertain+3000,base),expected('escalation_required'));
+ const later=base+5*hour;
  assert.equal(await j.claim(later+60),later);
  assert.equal(await j.scan(later,'clean',later+61),true);
  assert.deepEqual(await j.watch(later+1200,base),expected('escalation_required'));
+ const watchBefore=(await JOURNAL.prepare('SELECT * FROM ky_monitor_watch ORDER BY slot').all()).results;
+ assert.deepEqual(await j.heartbeat(later+1500,base),expected('escalation_required'));
+ assert.deepEqual((await JOURNAL.prepare('SELECT * FROM ky_monitor_watch ORDER BY slot').all()).results,watchBefore);
  // A separate D1 binding has no customer tables; the fixture customer database
  // is unchanged by any journal state transition.
  assert.deepEqual((await CUSTOMER.prepare('SELECT id FROM accounts').all()).results,original);

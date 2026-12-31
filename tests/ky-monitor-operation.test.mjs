@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {scheduledKyMonitor,acknowledgeKyMonitor} from '../server-preparation/ky-monitor-scheduled.js';
 import {openKyMonitorJournal} from '../server-preparation/ky-monitor-journal.js';
-const origin='https://businesscheckai.com',scanToken='1'.repeat(64),watchToken='2'.repeat(64),humanToken='3'.repeat(64),to='support@businesscheckai.com';
+const origin='https://businesscheckai.com',scanToken='1'.repeat(64),watchToken='2'.repeat(64),humanToken='3'.repeat(64),heartbeatToken='4'.repeat(64),to='support@businesscheckai.com';
 const hash=v=>createHash('sha256').update(v).digest('hex');
 const base=Math.floor(Date.now()/3600000)*3600;
 function adapter(sql){
@@ -23,12 +23,12 @@ function fixture(t){
  customerSql.prepare('INSERT INTO account_sessions VALUES(?,?,?, ?,NULL)').run(hash(humanToken),'authorized-owner',base-3600,base+86400);
  const f={journalSql,customerSql,time:base+60,reads:[],sends:[],hasIssue:false,malformed:false,accept:()=>accept()};
  f.env={DB:adapter(customerSql),KY_MONITOR_DB:adapter(journalSql),KY_MONITOR_AUTOMATION_ENABLED:'true',KY_MONITOR_SCHEDULE_ENABLED:'true',KY_MONITOR_WATCH_ENABLED:'true',KY_MONITOR_WATCH_START_SLOT:String(base),LIVE_KY_SCHEDULED_SCAN_ENABLED:'true',LIVE_KY_SCHEDULED_HOLD_READ_ENABLED:'true',
-  LIVE_TAX_MODE:'stripe_automatic_exclusive',LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',KY_MONITOR_SCAN_TOKEN_DIGEST:hash(scanToken),KY_MONITOR_WATCH_TOKEN_DIGEST:hash(watchToken),
+  LIVE_TAX_MODE:'stripe_automatic_exclusive',LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',KY_MONITOR_SCAN_TOKEN_DIGEST:hash(scanToken),KY_MONITOR_WATCH_TOKEN_DIGEST:hash(watchToken),KY_MONITOR_HEARTBEAT_TOKEN_DIGEST:hash(heartbeatToken),KY_MONITOR_HEARTBEAT_ENABLED:'true',
   KY_MONITOR_ACK_ENABLED:'true',CUSTOMER_AUTH_ENABLED:'true',KY_MONITOR_ACK_ACCOUNTS:'["authorized-owner"]',
   KY_ALERT_DELIVERY_ENABLED:'true',KY_ALERT_CF_ACCOUNT:'a'.repeat(32),KY_ALERT_CF_TOKEN:'b'.repeat(40),KY_ALERT_FROM:'monitor@alerts.businesscheckai.com',KY_ALERT_TO:to};
  const deps={now:()=>f.time,holdReader:async q=>{assert.equal(q.operation,'scheduled');f.reads.push('hold');return f.malformed?{unexpected:'private'}:f.hasIssue?review():empty('hold')},
   releaseReader:async q=>{f.reads.push(q.kind);return empty(q.kind)},fetcher:async(url,options)=>{assert.equal(url,'https://api.cloudflare.com/client/v4/accounts/'+f.env.KY_ALERT_CF_ACCOUNT+'/email/sending/send');assert.equal(options.method,'POST');assert.equal(journalSql.prepare('SELECT transport_state FROM ky_monitor_runs WHERE slot=?').get(f.time-f.time%3600).transport_state,'sending');f.sends.push(JSON.parse(options.body));return f.accept();}};
- f.invoke=(action='scan',{token=action==='scan'?scanToken:watchToken,host=origin,env={},body={action},headers={}}={})=>scheduledKyMonitor({...deps,env:{...f.env,...env},
+ f.invoke=(action='scan',{token=action==='scan'?scanToken:action==='watch'?watchToken:heartbeatToken,host=origin,env={},body={action},headers={}}={})=>scheduledKyMonitor({...deps,env:{...f.env,...env},
   request:new Request(host+'/api/ky-monitor-operation',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token,...headers},body:JSON.stringify(body)})});
  f.ack=(slot=base,{env={},token=humanToken,body={slot,confirmation:'I RECEIVED THE INTERNAL MONITOR ALERT'},host=origin,requestOrigin=origin,headers={}}={})=>acknowledgeKyMonitor({now:()=>f.time,env:{...f.env,...env},request:new Request(host+'/api/ky-monitor-ack',{method:'POST',headers:{Origin:requestOrigin,'Content-Type':'application/json',Cookie:'__Host-bc_session='+token,...headers},body:JSON.stringify(body)})});
  f.row=slot=>journalSql.prepare('SELECT * FROM ky_monitor_runs WHERE slot=?').get(slot??base);
@@ -59,7 +59,7 @@ test('complete clean scan is durably recorded and a concurrent or repeated hourl
  assert.equal(f.count(),1);assert.equal(f.row().scan_state,'clean');assert.equal(f.row().transport_state,'no_send');
  assert.deepEqual(f.reads,['hold','renewal','refund','observation']);assert.equal(f.sends.length,0);
  assert.equal((await f.invoke()).status,409);assert.equal(f.reads.length,4);
- f.time=base+1800;const w=await f.invoke('watch');assert.equal(w.status,200);assert.deepEqual(await w.json(),{state:'healthy',paymentAllowed:false});
+ f.time=base+3000;const w=await f.invoke('watch');assert.equal(w.status,200);assert.deepEqual(await w.json(),{state:'healthy',paymentAllowed:false});
 });
 test('queued result is a failed invocation until actual owner receipt; acknowledgement preserves provider state and cannot be replayed',async t=>{
  const f=fixture(t);f.hasIssue=true;f.accept=()=>accept('queued');
@@ -75,25 +75,25 @@ test('queued result is a failed invocation until actual owner receipt; acknowled
  const a=await f.ack();assert.equal(a.status,200);assert.deepEqual(await a.json(),{acknowledged:true,paymentAllowed:false});
  assert.equal(f.row().acknowledged_by,'authorized-owner');assert.equal(f.row().transport_state,'queued_unverified');
  assert.equal((await f.ack()).status,409);
- f.time=base+2400;assert.equal((await f.invoke('watch')).status,200);
+ f.time=base+3000;assert.equal((await f.invoke('watch')).status,200);
 });
 test('provider reported delivery is not human acknowledgement; independent watch escalates after deadline',async t=>{
  const f=fixture(t);f.hasIssue=true;const s=await f.invoke();assert.equal(s.status,200);assert.equal((await s.json()).acknowledged,false);
- f.time=base+1900;const w=await f.invoke('watch');assert.equal(w.status,503);assert.equal((await w.json()).state,'escalation_required');
+ f.time=base+3000;const w=await f.invoke('watch');assert.equal(w.status,503);assert.equal((await w.json()).state,'escalation_required');
  assert.equal(f.journalSql.prepare('SELECT state FROM ky_monitor_watch').get().state,'escalation_required');assert.equal(f.sends.length,1);
  // A new clean interval never masks the older overdue acknowledgement.
  f.time=base+3660;f.hasIssue=false;assert.equal((await f.invoke()).status,200);
- f.time=base+5400;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,1);
+ f.time=base+6600;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,1);
 });
 test('missing scan, abandoned claim, failed delivery and malformed coverage require escalation without retries',async t=>{
- const f=fixture(t);f.time=base+1800;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.count(),0);
+ const f=fixture(t);f.time=base+3000;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.count(),0);
  f.time=base+3700;const journal=await openKyMonitorJournal(f.env.KY_MONITOR_DB,f.env.DB);assert.equal(await journal.claim(f.time),base+3600);
- f.time=base+5400;assert.equal((await f.invoke('watch')).status,503);assert.equal((await f.invoke()).status,409);assert.equal(f.sends.length,0);
+ f.time=base+6600;assert.equal((await f.invoke('watch')).status,503);assert.equal((await f.invoke()).status,503);assert.equal(f.sends.length,0);
  f.time=base+7260;f.malformed=true;f.accept=()=>accept('bounce');const r=await f.invoke();assert.equal(r.status,503);
  assert.equal(f.row(base+7200).scan_state,'incomplete');assert.equal(f.row(base+7200).transport_state,'delivery_failed');
  assert.equal(f.sends.length,1);assert.match(f.sends[0].text,/incomplete or unverified/);assert.doesNotMatch(f.sends[0].text,/private|Checkout holds:/);
  assert.equal((await f.ack(base+7200)).status,409);assert.equal((await f.invoke()).status,409);
- f.time=base+9000;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,1);
+ f.time=base+10200;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,1);
 });
 test('wrong or contaminated journal is refused; failed transport record leaves immutable ambiguous send claim',async t=>{
  const f=fixture(t);f.journalSql.exec('CREATE TABLE accounts(id INTEGER)');
@@ -103,5 +103,66 @@ test('wrong or contaminated journal is refused; failed transport record leaves i
  assert.equal(await journal.sendClaim(base,base+62),true);assert.equal(await journal.sendClaim(base,base+63),false);
  assert.equal(await journal.record(base,'arbitrary',base+64),false);
  assert.equal(f.row().transport_state,'sending');assert.equal((await f.invoke()).status,409);
- f.time=base+1800;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,0);
+ f.time=base+3000;assert.equal((await f.invoke('watch')).status,503);assert.equal(f.sends.length,0);
+});
+
+test('independent heartbeat requires all three distinct credentials and its own gate',async t=>{
+ const f=fixture(t);
+ f.time=base+1500;
+ for(const options of [{token:scanToken},{token:watchToken},{env:{KY_MONITOR_HEARTBEAT_ENABLED:'false'}},{env:{KY_MONITOR_HEARTBEAT_TOKEN_DIGEST:hash(scanToken)}},{env:{KY_MONITOR_WATCH_TOKEN_DIGEST:undefined}},{headers:{Cookie:'__Host-bc_session='+humanToken}},{body:{action:'heartbeat',slot:base}}]){
+  assert.notEqual((await f.invoke('heartbeat',options)).status,200);
+ }
+ assert.equal((await f.invoke('scan',{token:heartbeatToken})).status,401);
+ assert.equal((await f.invoke('watch',{token:heartbeatToken})).status,401);
+ assert.equal(f.count(),0);assert.deepEqual(f.reads,[]);assert.deepEqual(f.sends,[]);
+ assert.equal(f.journalSql.prepare('SELECT COUNT(*) AS n FROM ky_monitor_watch').get().n,0);
+});
+test('heartbeat verifies timely watchdog slots, never writes, and preserves historical gaps',async t=>{
+ const f=fixture(t);
+ assert.equal((await f.invoke()).status,200);
+ f.time=base+1199;const early=await f.invoke('watch');assert.equal(early.status,503);assert.equal((await early.json()).state,'watch_window_missed');
+ f.time=base+1200;assert.equal((await f.invoke('watch')).status,200);
+ const notDue=await f.invoke('heartbeat');assert.equal(notDue.status,503);assert.equal((await notDue.json()).state,'heartbeat_not_due');
+ f.time=base+1500;const verified=await f.invoke('heartbeat');
+ assert.equal(verified.status,200);assert.deepEqual(await verified.json(),{state:'watch_coverage_verified',paymentAllowed:false});
+ // The second watch is missing. A late record cannot satisfy the deadline.
+ f.time=base+3300;assert.equal((await f.invoke('heartbeat')).status,503);
+ f.time=base+3301;const missed=await f.invoke('watch');assert.equal(missed.status,503);assert.equal((await missed.json()).state,'watch_window_missed');
+ assert.equal(f.journalSql.prepare('SELECT COUNT(*) AS n FROM ky_monitor_watch').get().n,1);
+ assert.equal((await f.invoke('heartbeat')).status,503);
+ // A later timely clean watch does not hide the prior missing interval.
+ f.time=base+3660;assert.equal((await f.invoke()).status,200);
+ f.time=base+4800;assert.equal((await f.invoke('watch')).status,200);
+ f.time=base+5100;const before=f.journalSql.prepare('SELECT * FROM ky_monitor_watch ORDER BY slot').all();
+ assert.equal((await f.invoke('heartbeat')).status,503);
+ assert.deepEqual(f.journalSql.prepare('SELECT * FROM ky_monitor_watch ORDER BY slot').all(),before);
+ assert.equal(f.sends.length,0);assert.equal(f.reads.length,8);
+});
+test('heartbeat preserves a historical escalation even after receipt and a new healthy watch',async t=>{
+ const f=fixture(t);f.hasIssue=true;assert.equal((await f.invoke()).status,200);
+ f.time=base+1200;assert.equal((await f.invoke('watch')).status,200);
+ f.time=base+3000;assert.equal((await f.invoke('watch')).status,503);
+ assert.equal((await f.ack()).status,200);
+ f.time=base+3660;f.hasIssue=false;assert.equal((await f.invoke()).status,200);
+ f.time=base+4800;assert.equal((await f.invoke('watch')).status,200);
+ f.time=base+5100;assert.equal((await f.invoke('heartbeat')).status,503);
+ assert.equal(f.sends.length,1);
+});
+test('missed scan window cannot claim or invoke providers; late stored evidence cannot mask a gap',async t=>{
+ const f=fixture(t);f.time=base+900;
+ const late=await f.invoke();assert.equal(late.status,503);assert.deepEqual(await late.json(),{state:'scan_window_missed',paymentAllowed:false});
+ assert.equal(f.count(),0);assert.equal(f.reads.length,0);
+ // Defensive coverage check even when an old schema or imported journal contains a late row.
+ f.journalSql.prepare("INSERT INTO ky_monitor_runs(slot,started_at,updated_at,scan_state,transport_state) VALUES(?,?,?,'clean','no_send')").run(base,base+901,base+902);
+ f.time=base+1200;assert.equal((await f.invoke('watch')).status,503);
+ f.time=base+1500;assert.equal((await f.invoke('heartbeat')).status,503);
+ assert.equal(f.sends.length,0);
+});
+
+test('an imported early or late watchdog record is not timely coverage',async t=>{
+ const f=fixture(t);
+ f.journalSql.prepare("INSERT INTO ky_monitor_watch VALUES(?,?,'healthy')").run(base,base+1199);
+ f.journalSql.prepare("INSERT INTO ky_monitor_watch VALUES(?,?,'healthy')").run(base+1800,base+3301);
+ f.time=base+3301;assert.equal((await f.invoke('heartbeat')).status,503);
+ assert.equal(f.journalSql.prepare('SELECT COUNT(*) AS n FROM ky_monitor_watch').get().n,2);
 });

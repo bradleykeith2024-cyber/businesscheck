@@ -2,7 +2,7 @@
 A one-shot fictional transport test is not remote operational monitoring. Do not replay an ambiguous send; independently reconcile the provider and mailbox, then remove the temporary credential.
 
 This proposal adds a separate durable journal schema (not production migration
-036), service-only scan/watch authorization, an operator receipt-only endpoint,
+036), service-only scan/watch/heartbeat authorization, an operator receipt-only endpoint,
 and an independently protected manual invocation workflow. No cron, secrets,
 database bindings or live flags are installed by this code. Never apply the
 journal proposal to the customer database. Use a new isolated monitoring journal
@@ -13,16 +13,18 @@ customer registration, checkout and recovery closed during controlled tests.
 - Pages: a dedicated KY_MONITOR_DB, separate from DB. Verify the physical binding
   and exact marker before any scan. Reject the sandbox marker on live reads.
 - Separate flags KY_MONITOR_AUTOMATION_ENABLED, KY_MONITOR_SCHEDULE_ENABLED,
-  KY_MONITOR_WATCH_ENABLED, LIVE_KY_SCHEDULED_SCAN_ENABLED,
+  KY_MONITOR_WATCH_ENABLED, KY_MONITOR_HEARTBEAT_ENABLED, LIVE_KY_SCHEDULED_SCAN_ENABLED,
   LIVE_KY_SCHEDULED_HOLD_READ_ENABLED, KY_MONITOR_ACK_ENABLED. Defaults deny.
-- Generate independent unpredictable 32-byte tokens represented as lowercase
+- Generate three independent unpredictable 32-byte tokens represented as lowercase
   64-character hex, with distinct SHA-256 hex digests in Pages
-  KY_MONITOR_SCAN_TOKEN_DIGEST and KY_MONITOR_WATCH_TOKEN_DIGEST. Store raw
+  KY_MONITOR_SCAN_TOKEN_DIGEST, KY_MONITOR_WATCH_TOKEN_DIGEST and
+  KY_MONITOR_HEARTBEAT_TOKEN_DIGEST. All three must be valid and distinct. Store raw
   secrets only in their respective owner-protected main-only Actions environments.
   Do not reuse operator session, webhook or payment keys. Restrict
   STRIPE_LIVE_MONITOR_READ_KEY to account, Checkout session and subscription
   reads only; verify the intended Stripe account and actual permissions.
-- Durable one claim per UTC hourly scan interval. Bound work to eight pages
+- Durable one claim per UTC hourly scan interval, strictly before :15.
+  A missed deadline is not backfilled by a late scan. Bound work to eight pages
   and twenty Stripe reads; incomplete/limited coverage is a review case.
   Transition to sending before the external POST. A crash, timeout, ambiguous
   result or failed journal write is never a reason to rerun the same slot.
@@ -33,11 +35,24 @@ customer registration, checkout and recovery closed during controlled tests.
   Ack does not imply provider log success, incident resolution or payment permission.
 - The separate watch action records one durable result per half hour. Proposed
   cadence: scan at :05 UTC, watch at :20 and :50 UTC (15-minute scan grace, 10-minute
-  stalled claim and 30-minute receipt deadline). No workflow schedule until the
+  stalled claim and 30-minute receipt deadline). The watch may record only within
+  :20–:24:59 or :50–:54:59 UTC, never early or late. No workflow schedule until the
   actual remote tests and independent escalation channel/ownership pass.
   A privately reviewed immutable KY_MONITOR_WATCH_START_SLOT establishes the first expected UTC hour (epoch seconds); a gap anywhere since that baseline requires escalation. Watch returns failure for missed, stalled, incomplete, failed or overdue
   unacknowledged records. Its failure must be observed through a separately
   verified owner channel. Do not silently treat missing invocation as healthy.
+- A third, independently authorized heartbeat action is strictly read-only.
+  It checks every matured half-hour since the same immutable UTC start, for a
+  timely stored watchdog observation and any historical escalation. The first
+  heartbeat is due at :25 UTC; subsequent checks are due at :55 and :25. Missing,
+  early/late and historical escalating observations require escalation even
+  if the newest watcher result is healthy. This deliberately does not clear
+  history. The heartbeat returns only a redacted state, never changes the
+  journal or invokes a provider. Put its credential in a distinct protected
+  main-only environment (ky-monitor-independent-heartbeat). Its actual scheduler
+  and failure/outage notification must be independent of the scan/watch
+  scheduler and must be remotely rehearsed; the manual workflow does not prove
+  that independence. No shared credentials or retry.
   An unresolved incomplete or failed record is not cleared by a later clean scan;
   preserve it until supervised review. A reviewed disposition/correction path
   and reliable independent escalation acknowledgment still require remote rehearsal.
@@ -46,9 +61,9 @@ customer registration, checkout and recovery closed during controlled tests.
   IDs, account identifiers or secret values in alert messages or workflow output.
 
 ## Required remote proof before activation
-Use isolated fictional data, dedicated test journal, proof that scan/watcher keys
+Use isolated fictional data, dedicated test journal, proof that scan/watcher/heartbeat keys
 cannot invoke any payment endpoint, failure/ambiguous result, duplicate claim,
-actual mailbox receipt, operator ack, missed/stalled scan (and watchdog outage)
+actual mailbox receipt, operator ack, missed/stalled scan, early/late watcher and watchdog outage
 and a verified independent escalation channel. Verify free-tier workload and
-operator coverage. Review a monotonic disposition path before production use.
+operator coverage. Review a monotonic, separately authorized disposition path before production use. Do not reset a start slot, delete history or treat heartbeat coverage as payment clearance.
 This proposal is not evidence of installed or working recurring monitoring.

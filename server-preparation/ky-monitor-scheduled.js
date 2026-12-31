@@ -1,4 +1,4 @@
-// Default-closed orchestration. Independent scan-only, watch-only and
+// Default-closed orchestration. Independent scan-only, watch-only, heartbeat-only and
 // human-acknowledgement authorization. No recovery/payment mutation imports.
 import {PUBLIC_ORIGIN} from './public-registration.js';
 import {liveBillingContext,liveBillingReply as reply,readBillingJson,validBillingId} from './live-billing-access.js';
@@ -12,9 +12,9 @@ const deny=()=>reply({error:'Unauthorized.',paymentAllowed:false},401);
 const clock=()=>Math.floor(Date.now()/1000);
 const exact=(b,keys)=>Object.keys(b).length===keys.length&&keys.every(k=>Object.hasOwn(b,k));
 const digest=/^[a-f0-9]{64}$/;
-async function authorized(request,expected,other){
+async function authorized(request,expected,digests){
  const input=request.headers.get('Authorization')??'';
- if(request.headers.has('Cookie')||!digest.test(expected??'')||!digest.test(other??'')||expected===other||!/^Bearer [a-f0-9]{64}$/.test(input))return false;
+ if(request.headers.has('Cookie')||!digest.test(expected??'')||digests.some(d=>!digest.test(d??''))||new Set(digests).size!==digests.length||!/^Bearer [a-f0-9]{64}$/.test(input))return false;
  const raw=new TextEncoder().encode(input.slice(7));
  const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',raw));
  const actual=Array.from(hash,v=>v.toString(16).padStart(2,'0')).join('');
@@ -28,20 +28,23 @@ export async function scheduledKyMonitor({request,env,now=clock,fetcher=fetch,ho
  try{
   if(request.method!=='POST'||new URL(request.url).origin!==PUBLIC_ORIGIN||env.KY_MONITOR_AUTOMATION_ENABLED!=='true'||env.LIVE_TAX_MODE!=='stripe_automatic_exclusive'||env.LIVE_TAX_ADMISSION_SCOPE!=='kentucky_only')return unavailable();
   let b;try{b=await readBillingJson(request);}catch{return deny();}
-  if(!exact(b,['action'])||!['scan','watch'].includes(b.action))return deny();
-  const watch=b.action==='watch';
-  if(watch?env.KY_MONITOR_WATCH_ENABLED!=='true':env.KY_MONITOR_SCHEDULE_ENABLED!=='true'||env.LIVE_KY_SCHEDULED_SCAN_ENABLED!=='true'||env.LIVE_KY_SCHEDULED_HOLD_READ_ENABLED!=='true')return unavailable();
-  if(!await authorized(request,watch?env.KY_MONITOR_WATCH_TOKEN_DIGEST:env.KY_MONITOR_SCAN_TOKEN_DIGEST,watch?env.KY_MONITOR_SCAN_TOKEN_DIGEST:env.KY_MONITOR_WATCH_TOKEN_DIGEST))return deny();
+  if(!exact(b,['action'])||!['scan','watch','heartbeat'].includes(b.action))return deny();
+  const watch=b.action==='watch',heartbeat=b.action==='heartbeat';
+  if(heartbeat?env.KY_MONITOR_HEARTBEAT_ENABLED!=='true':watch?env.KY_MONITOR_WATCH_ENABLED!=='true':env.KY_MONITOR_SCHEDULE_ENABLED!=='true'||env.LIVE_KY_SCHEDULED_SCAN_ENABLED!=='true'||env.LIVE_KY_SCHEDULED_HOLD_READ_ENABLED!=='true')return unavailable();
+  const digests=[env.KY_MONITOR_SCAN_TOKEN_DIGEST,env.KY_MONITOR_WATCH_TOKEN_DIGEST,env.KY_MONITOR_HEARTBEAT_TOKEN_DIGEST];
+  if(!await authorized(request,digests[heartbeat?2:watch?1:0],digests))return deny();
   const journal=await openKyMonitorJournal(env.KY_MONITOR_DB,env.DB);
-  if(watch){
+  if(watch||heartbeat){
    const start=env.KY_MONITOR_WATCH_START_SLOT;
    if(typeof start!=='string'||!/^[0-9]{1,12}$/.test(start))return unavailable();
-   const result=await journal.watch(now(),Number(start));
-   return reply(result,result.state==='healthy'?200:503);
+   const result=heartbeat?await journal.heartbeat(now(),Number(start)):await journal.watch(now(),Number(start));
+   return reply(result,(heartbeat?result.state==='watch_coverage_verified':result.state==='healthy')?200:503);
   }
   // The clock determines the interval; input cannot target another slot.
   // A stale/ambiguous claim is deliberately not retried by another request.
-  const slot=await journal.claim(now());
+  const started=now();
+  if(!Number.isSafeInteger(started)||started<0||started%3600>=900)return reply({state:'scan_window_missed',paymentAllowed:false},503);
+  const slot=await journal.claim(started);
   if(slot===null)return reply({state:'slot_already_claimed',paymentAllowed:false},409);
   let reads=0;
   const limitedRead=async(url,options)=>{

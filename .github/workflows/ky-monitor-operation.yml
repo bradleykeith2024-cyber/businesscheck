@@ -26,6 +26,7 @@ on:
         options:
           - scan
           - watch
+          - heartbeat
 permissions:
   contents: read
 concurrency:
@@ -95,4 +96,27 @@ jobs:
           KY_MONITOR_ACTION: watch
           KY_MONITOR_INVOCATION_AUTHORIZED: ${{ vars.KY_MONITOR_INVOCATION_AUTHORIZED }}
           KY_MONITOR_INVOCATION_TOKEN: ${{ secrets.KY_MONITOR_WATCH_TOKEN }}
+        run: node scripts/ky-monitor-operation.mjs
+  heartbeat:
+    needs: offline
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha &&
+      inputs.action == 'heartbeat'
+    environment: ky-monitor-independent-heartbeat
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Independently inspect watchdog coverage without writes
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+          KY_MONITOR_ACTION: heartbeat
+          KY_MONITOR_INVOCATION_AUTHORIZED: ${{ vars.KY_MONITOR_INVOCATION_AUTHORIZED }}
+          KY_MONITOR_INVOCATION_TOKEN: ${{ secrets.KY_MONITOR_HEARTBEAT_TOKEN }}
         run: node scripts/ky-monitor-operation.mjs
