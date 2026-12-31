@@ -25,11 +25,15 @@ function providerState(body){
 // A caller must supply an independent durable claim/record mechanism before
 // this can be scheduled. The isolated rehearsal uses a one-shot protected job.
 // No caller-controlled alert text is accepted; readPage is the authorized scanner.
-export async function deliverKyMonitorAlert({env,readPage,claim,record,fetcher=fetch,fictional=false}={}){
+export async function deliverKyMonitorAlert({env,readPage,claim,record,fetcher=fetch,fictional=false,recordScan,intervalStart,maxPages=24}={}){
  if(!config(env)||typeof claim!=='function'||typeof record!=='function'||typeof readPage!=='function')return failure('delivery_disabled');
- const scan=await scanKyCommercialMonitor(readPage);
+ if(intervalStart!==undefined&&(!Number.isSafeInteger(intervalStart)||intervalStart<0||intervalStart%3600!==0||fictional||typeof recordScan!=='function'))return failure('delivery_disabled');
+ const scan=await scanKyCommercialMonitor(readPage,{maxPages});
  const summary=formatKyMonitorAlert(scan);
- if(summary.includes('\nSeverity: no review items reported\n'))return result('no_review_items');
+ const clean=summary.includes('\nSeverity: no review items reported\n');
+ const coverage=clean?'clean':summary.includes('\nCoverage: completed scan (not a transactional snapshot)\n')?'review':'incomplete';
+ if(recordScan!==undefined){try{if(typeof recordScan!=='function'||await recordScan(coverage)!==true)return failure('record_unverified');}catch{return failure('record_unverified');}}
+ if(clean)return result('no_review_items');
  // Failed or partial coverage redacts all observations. Exactly one claimed
  // send; never retry an uncertain POST even if result recording fails.
  let claimed;
@@ -40,7 +44,7 @@ export async function deliverKyMonitorAlert({env,readPage,claim,record,fetcher=f
   const response=await fetcher('https://api.cloudflare.com/client/v4/accounts/'+env.KY_ALERT_CF_ACCOUNT+'/email/sending/send',{
    method:'POST',redirect:'manual',headers:{Authorization:'Bearer '+env.KY_ALERT_CF_TOKEN,'Content-Type':'application/json'},
    body:JSON.stringify({from:sender,to:recipient,subject:(fictional?'[FICTIONAL TEST] ':'')+subject,
-    text:(fictional?'Fictional monitoring delivery rehearsal. No real customer or payment data.\n\n':'')+summary}),
+    text:(fictional?'Fictional monitoring delivery rehearsal. No real customer or payment data.\n\n':'')+(intervalStart===undefined?'':'Operational scan interval (UTC): '+new Date(intervalStart*1000).toISOString()+' (slot '+intervalStart+')\n')+summary}),
    signal:AbortSignal.timeout(10000)
   });
   if(response.status===200)state=providerState(await response.json());
