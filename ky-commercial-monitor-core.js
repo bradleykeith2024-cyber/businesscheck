@@ -50,6 +50,8 @@ export async function scanKyCommercialMonitor(readPage,{maxPages=24}={}){
    catch(e){return incomplete(e?.status===401||e?.status===403?'access_denied':e?.status===429?'rate_limited':'monitor_unavailable',pages);}
    let result;
    try{result=validate(s.kind,page,s.cursor,limits[s.kind]);}catch{return incomplete('invalid_page',pages);}
+   // A classified provider read failure is a coverage gap, not a completed review.
+   if(s.kind==='hold'&&result.rows.some(row=>row.reason==='provider_read_unverified'))return incomplete('provider_read_unverified',pages);
    s.checked+=result.checked;s.reviews.push(...result.rows);s.done=result.done;s.cursor=result.next;
   }
  }
@@ -67,7 +69,7 @@ export function formatKyMonitorAlert(scan){
   const counts={hold:0,renewal:0,refund:0,observation:0};
   const seen=new Set();
   for(const v of scan.reviews){
-   if(!keys(v,['kind','reference','reason'])||!kinds.includes(v.kind)||!valid(v.kind,v.reference)||!reasons[v.kind].has(v.reason)||healthy.has(v.reason))return failed;
+   if(!keys(v,['kind','reference','reason'])||!kinds.includes(v.kind)||!valid(v.kind,v.reference)||!reasons[v.kind].has(v.reason)||healthy.has(v.reason)||v.reason==='provider_read_unverified')return failed;
    const key=v.kind+':'+v.reference;if(seen.has(key))return failed;seen.add(key);counts[v.kind]++;
   }
   const labels={hold:'Checkout holds',renewal:'Renewal releases',refund:'Refund releases',observation:'External refund observations'};
