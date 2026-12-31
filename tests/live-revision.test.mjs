@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {verifyLiveRevision} from '../scripts/verify-live-revision.mjs';
+import {verifyLiveRevision,revisionOriginsForBranch} from '../scripts/verify-live-revision.mjs';
 const expected='a'.repeat(40),origin='https://businesscheck.pages.dev',www='https://www.businesscheckai.com',apex='https://businesscheckai.com';
 const reply=(body=JSON.stringify({revision:expected}),headers={'content-type':'application/json','cache-control':'no-store'},status=200)=>new Response(body,{headers,status});
 test('revision verifier checks exact public JSON and does not expose or transmit private data',async()=>{
@@ -27,4 +27,13 @@ test('revision verifier follows only exact WWW-to-apex HTTPS redirect',async()=>
  assert.deepEqual(seen,[www+'/release-info.json',apex+'/release-info.json']);
  for(const location of ['https://unexpected.example.test/release-info.json','http://businesscheckai.com/release-info.json',apex+'/another-path'])await assert.rejects(verifyLiveRevision(www,expected,async()=>new Response(null,{status:301,headers:{location}})),/unexpected canonical redirect/);
  await assert.rejects(verifyLiveRevision(origin,expected,async()=>new Response(null,{status:301,headers:{location:apex+'/release-info.json'}})),/unavailable/);
+});
+
+test('production and independently deployed staging revisions have disjoint exact branch scopes',()=>{
+ const production=revisionOriginsForBranch('refs/heads/main');
+ const staging=revisionOriginsForBranch('refs/heads/sandbox/tax-acceptance');
+ assert.deepEqual(production,[origin,apex,www]);
+ assert.deepEqual(staging,['https://businesscheck-staging.pages.dev']);
+ assert.equal(production.some(x=>staging.includes(x)),false);
+ for(const branch of [undefined,'main','refs/heads/main-copy','refs/pull/123/merge','refs/heads/staging'])assert.throws(()=>revisionOriginsForBranch(branch),/invalid deployment branch/);
 });
