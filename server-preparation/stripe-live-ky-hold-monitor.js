@@ -43,8 +43,10 @@ export async function inspectKyRenewalHolds({env,request,cursor='',limit=20,oper
   if(q?.success!==true||!Array.isArray(q.results)||q.results.length>limit+1)return stop();
   if(q.results.some((r,i)=>!local(r.id)||r.id<=(i?q.results[i-1].id:cursor)))return stop();
   const rows=q.results.slice(0,limit),issues=[];
+  // Empty scheduled coverage is not proof of working Stripe authorization.
+  // Verify the scoped account read even before the first customer exists.
+  const get=operation==='scheduled'||rows.length?await liveStripeReader({...cfg,fetcher}):null;
   if(!rows.length)return {monitorComplete:true,hasMore:false,nextCursor:null,checked:0,issues,paymentAllowed:false};
-  const get=await liveStripeReader({...cfg,fetcher});
   const report=(r,reason)=>issues.push({attemptId:r.id,reason});
   for(const r of rows){
    try{

@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {scheduledKyMonitor,acknowledgeKyMonitor,reviewKyMonitorException} from '../server-preparation/ky-monitor-scheduled.js';
+import {inspectKyRenewalHolds} from '../server-preparation/stripe-live-ky-hold-monitor.js';
 import {openKyMonitorJournal} from '../server-preparation/ky-monitor-journal.js';
 const origin='https://businesscheckai.com',scanToken='1'.repeat(64),watchToken='2'.repeat(64),humanToken='3'.repeat(64),heartbeatToken='4'.repeat(64),to='support@businesscheckai.com';
 const hash=v=>createHash('sha256').update(v).digest('hex');
@@ -231,4 +232,24 @@ test('incomplete or failed scan must be separately reviewed, never converted to 
  assert.equal(f.row().scan_state,'incomplete');assert.equal(f.row().transport_state,'delivery_failed');assert.equal(f.row().acknowledged_at,null);
  f.time=base+4800;assert.equal((await f.invoke('watch')).status,200);
  assert.equal(f.sends.length,1);
+});
+
+test('actual scheduled hold reader verifies the restricted account even with zero rows',async()=>{
+ // This is a fictional local adapter and mocked response. No provider calls.
+ const queries=[],calls=[];
+ const db={prepare(q){queries.push(q);return {bind(){return this},async all(){return {success:true,results:[]}},async first(){return {n:3,guards:14,gross_triggers:2}}}}};
+ const key='rk_live_'+'f'.repeat(28),account='acct_fictionalMonitor',env={DB:db,LIVE_KY_SCHEDULED_SCAN_ENABLED:'true',LIVE_KY_SCHEDULED_HOLD_READ_ENABLED:'true',
+  LIVE_TAX_MODE:'stripe_automatic_exclusive',LIVE_TAX_ADMISSION_SCOPE:'kentucky_only',STRIPE_LIVE_MONITOR_READ_KEY:key,STRIPE_LIVE_ACCOUNT_ID:account,
+  STRIPE_LIVE_RESTRICTED_KEY:'rk_live_'+'w'.repeat(28)};
+ const request=new Request(origin+'/api/ky-monitor-operation');
+ const read=async(response,patch={})=>inspectKyRenewalHolds({env:{...env,...patch},request,operation:'scheduled',limit:10,fetcher:async(url,options)=>{
+  calls.push(url);assert.equal(url,'https://api.stripe.com/v1/account');assert.equal(options.method,'GET');assert.equal(options.headers.Authorization,'Bearer '+key);return response;
+ }});
+ const clean=await read(Response.json({object:'account',id:account}));assert.equal(clean.monitorComplete,true);assert.equal(clean.checked,0);assert.equal(calls.length,1);
+ for(const response of [Response.json({object:'account',id:'acct_other'}),Response.json({object:'account',id:account,livemode:false}),Response.json({}, {status:401}),Response.json({unexpected:'fictional'})]){
+  assert.equal((await read(response)).monitorComplete,false);
+ }
+ const before=calls.length;
+ assert.equal((await read(Response.json({object:'account',id:account}),{STRIPE_LIVE_MONITOR_READ_KEY:env.STRIPE_LIVE_RESTRICTED_KEY})).monitorComplete,false);
+ assert.equal(calls.length,before);assert.ok(queries.some(q=>q.includes('checkout_attempts')));
 });

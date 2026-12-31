@@ -26,9 +26,18 @@ customer registration, checkout and recovery closed during controlled tests.
   Do not reuse operator session, webhook or payment keys. Restrict
   STRIPE_LIVE_MONITOR_READ_KEY to account, Checkout session and subscription
   reads only; verify the intended Stripe account and actual permissions.
+  The scheduled hold reader verifies account authorization even for zero
+  matching checkout attempts.
 - Durable one claim per UTC hourly scan interval, strictly before :15.
   A missed deadline is not backfilled by a late scan. Bound work to eight pages
   and twenty Stripe reads; incomplete/limited coverage is a review case.
+  This budget is intentionally restrictive: a completed checkout can need two
+  provider reads plus account verification per hold page, and historical
+  completed attempts also remain in the current query. Before enabling, measure
+  representative counts, cap admissions at a reviewed provably covered level
+  or implement durable bounded coverage across appropriately designed scan
+  intervals. Never treat an exhausted budget as clean, silently truncate
+  historical coverage or simply raise limits without free-tier capacity proof.
   Transition to sending before the external POST. A crash, timeout, ambiguous
   result or failed journal write is never a reason to rerun the same slot.
 - Send only to the previously approved private verified address. The generated
