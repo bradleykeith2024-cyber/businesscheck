@@ -7,6 +7,7 @@ import {takeRateSlot} from '../../server-preparation/rate-limit.js';
 import {executeHeldKyRenewal} from '../../server-preparation/stripe-live-ky-renewal-release.js';
 import {executeApprovedKyTaxRefund} from '../../server-preparation/stripe-live-ky-refund-release.js';
 import {completeLiveTaxRefund} from '../../server-preparation/stripe-live-tax-refund-completion.js';
+import {inspectKyRenewalHolds} from '../../server-preparation/stripe-live-ky-hold-monitor.js';
 import {inspectKyCommercialReleases} from '../../server-preparation/stripe-live-ky-release-monitor.js';
 const id=(v,p)=>typeof v==='string'&&v.startsWith(p)&&v.length>p.length&&/^[A-Za-z0-9_]{1,200}$/.test(v);
 function allowed(env,flag,actor){
@@ -34,8 +35,8 @@ export async function onRequestPost({request,env}){
    if(!exact(b,['action','reviewId','confirmation'])||!local(b.reviewId)||b.confirmation!=='RECONCILE REVIEWED TAX REFUND')return invalid();
    flag='LIVE_TAX_REFUND_OPERATOR_ACCOUNTS';action='completion';
   }else if(type==='monitor'){
-   if(!exact(b,['action','kind','cursor','limit'])||!['renewal','refund','observation'].includes(b.kind)||!Number.isSafeInteger(b.limit)||b.limit<1||b.limit>50||(b.cursor!==''&&!(b.kind==='renewal'?id(b.cursor,'in_'):local(b.cursor))))return invalid();
-   if(env.LIVE_KY_RELEASE_MONITOR_ENABLED!=='true')return unavailable();
+   if(!exact(b,['action','kind','cursor','limit'])||!['hold','renewal','refund','observation'].includes(b.kind)||!Number.isSafeInteger(b.limit)||b.limit<1||b.limit>(b.kind==='hold'?10:50)||(b.cursor!==''&&!(b.kind==='renewal'?id(b.cursor,'in_'):local(b.cursor))))return invalid();
+   if(env.LIVE_KY_RELEASE_MONITOR_ENABLED!=='true'||(b.kind==='hold'&&env.LIVE_KY_HOLD_MONITOR_ENABLED!=='true'))return unavailable();
    flag='LIVE_KY_MONITOR_OPERATOR_ACCOUNTS';action='monitor';
   }else return invalid();
   if(!allowed(env,flag,c.account))return reply({error:'Forbidden.'},403);
@@ -44,6 +45,10 @@ export async function onRequestPost({request,env}){
   if(!rate.allowed)return reply({error:'Please wait before trying again.'},429);
   if(await authenticatedAccount(c.db,request,Math.floor(Date.now()/1000))!==c.account||!allowed(env,'LIVE_KY_OPERATOR_API_ACCOUNTS',c.account)||!allowed(env,flag,c.account)||env.LIVE_KY_OPERATOR_API_ENABLED!=='true')return reply({error:'Unauthorized.'},401);
   if(action==='monitor'){
+   if(b.kind==='hold'){
+    const r=await inspectKyRenewalHolds({env,request,cursor:b.cursor,limit:b.limit,operation:'operator'});
+    return Array.isArray(r.issues)?reply(r):unavailable();
+   }
    const r=await inspectKyCommercialReleases({db:c.db,kind:b.kind,cursor:b.cursor,limit:b.limit,now:Math.floor(Date.now()/1000)});
    return Array.isArray(r.items)?reply(r):unavailable();
   }

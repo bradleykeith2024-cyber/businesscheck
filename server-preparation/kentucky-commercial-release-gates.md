@@ -112,8 +112,17 @@ all underlying execution/receipt controls. No credentials, refund receipt
 data, payment method or amount may be supplied by a client. The monitor is
 independently gated, bounded and read-only except for the route rate counter;
 it reports incomplete, uncertain, expired and mismatched renewal/refund
-attempts and externally initiated observations without granting payment
-permission. It never retries or mutates reconciliation state. The
+attempts, initial Checkout hold/reconciliation failures, and externally initiated observations without granting payment
+permission. It never retries or mutates reconciliation state. The hold scan
+requires the separate default-closed LIVE_KY_HOLD_MONITOR_ENABLED flag, the
+same monitor allowlist and authenticated operator route, exact live account
+read-back and at most 10 rows per request. It remains usable when registration
+and checkout are deliberately paused. Use kind=hold, cursor="" initially,
+then the exact nextCursor until hasMore=false; do the same for renewal,
+refund and observation. A failed response or incomplete page sequence is
+not a clean scan; repeat the read-only scan from the beginning after review.
+Never interpret a single final page as proof that earlier pages were checked.
+The
 Kentucky new checkout context now requires the actual refund/renewal schema,
 operator and monitor gates and intersecting allowlists, not just readiness
 booleans. Do not turn those flags on merely to pass readiness checks.

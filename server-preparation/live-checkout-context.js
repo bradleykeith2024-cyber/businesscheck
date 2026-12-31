@@ -10,7 +10,7 @@ import {taxSandboxSchema} from './stripe-tax-sandbox-routing.js';
 import {configuredTeamSeatLimits} from './seat-limits.js';
 import {liveKyRefundReleaseSchema} from './stripe-live-ky-refund-release.js';
 
-const kyOperatorFlags=['LIVE_KY_OPERATOR_API_ENABLED','LIVE_KY_RENEWAL_REHEARSAL_ENABLED','LIVE_KY_RENEWAL_EXECUTION_ENABLED','LIVE_KY_REFUND_EXECUTION_ENABLED','LIVE_KY_REFUND_RELEASE_READY','LIVE_TAX_REFUND_COMPLETION_ENABLED','LIVE_TAX_REFUND_OBSERVATION_ENABLED','LIVE_TAX_REFUND_RECONCILIATION_ENABLED','LIVE_KY_RELEASE_MONITOR_ENABLED'];
+const kyOperatorFlags=['LIVE_KY_OPERATOR_API_ENABLED','LIVE_KY_RENEWAL_REHEARSAL_ENABLED','LIVE_KY_RENEWAL_EXECUTION_ENABLED','LIVE_KY_REFUND_EXECUTION_ENABLED','LIVE_KY_REFUND_RELEASE_READY','LIVE_TAX_REFUND_COMPLETION_ENABLED','LIVE_TAX_REFUND_OBSERVATION_ENABLED','LIVE_TAX_REFUND_RECONCILIATION_ENABLED','LIVE_KY_RELEASE_MONITOR_ENABLED','LIVE_KY_HOLD_MONITOR_ENABLED'];
 function kyOperatorsReady(env){
  try{
   const read=k=>{const a=JSON.parse(env[k]??'null');return Array.isArray(a)&&a.length>=1&&a.length<=10&&a.every(validBillingId)&&new Set(a).size===a.length?a:null;};
