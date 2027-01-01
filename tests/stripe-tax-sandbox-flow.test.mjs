@@ -187,9 +187,9 @@ async function routeFixture(t,options={}){
  function call({account='owner',body,handler=body?paymentPost:paymentGet,host=origin,override={},query=''}={}){
   return handler({env:{...env,...override},request:new Request(host+'/api/sandbox'+query,{method:body?'POST':'GET',headers:{Origin:origin,'Content-Type':'application/json',...(account?{Cookie:'__Host-bc_session='+tokens[account]}:{})},...(body?{body:JSON.stringify(body)}:{})})});
  }
- function webhook({type='checkout.session.completed',id='evt_fixture',object={id:'cs_test_fixture'},override={},signature,at=now}={}){
+ function webhook({type='checkout.session.completed',id='evt_fixture',object={id:'cs_test_fixture'},override={},signature,at=now,signedAt=at}={}){
   const b=JSON.stringify({object:'event',type,id,livemode:false,created:at,data:{object}});
-  const sig=signature??'t='+at+',v1='+createHmac('sha256',signing).update(at+'.'+b).digest('hex');
+  const sig=signature??'t='+signedAt+',v1='+createHmac('sha256',signing).update(signedAt+'.'+b).digest('hex');
   return webhookPost({env:{...env,...override},request:new Request(origin+'/api/stripe-webhook-sandbox',{method:'POST',body:b,headers:{'Stripe-Signature':sig}})});
  }
  return {...f,call,webhook,env};
@@ -758,4 +758,60 @@ test('commercial operator endpoint stays closed by default; layered authorizatio
  assert.equal((await post(completion,{override:{LIVE_TAX_REFUND_REVIEWED_RECEIPTS:JSON.stringify({expectedAccountId,receipts:[receipt]})}})).status,200);
  assert.equal((await (await post(scan)).json()).items[0].reason,'reconciled');
  assert.equal(f.writes.length,2);assert.equal(f.count('account_restrictions'),1);
+});
+
+// A real provider test clock can advance its event/invoice timestamps beyond
+// wall time. Keep the webhook HMAC timestamp at wall time; allow logical time
+// only for two exact configured fictional staging fixtures, never production.
+for(const plan of ['business','business_plus'])test('isolated clock renewal atomically records traceable '+plan+' payment without changing wall-time signature protection',async t=>{
+ const f=await routeFixture(t,{plan});
+ assert.equal((await f.call({body:{action:'subscription',workspace:'w',plan}})).status,200);
+ f.settle();assert.equal((await f.webhook()).status,200);
+ const attempt=f.sql.prepare('SELECT id FROM checkout_attempts').get().id;
+ const renewal=f.settle({renewal:true}),clock='clock_fixture',target=now+month+3600;
+ const inv=f.objects['/v1/invoices/'+renewal.invoiceId],sub=f.objects['/v1/subscriptions/sub_fixture'];
+ Object.assign(inv,{test_clock:clock});Object.assign(sub,{test_clock:clock});
+ f.objects['/v1/customers/cus_fixture']={object:'customer',id:'cus_fixture',livemode:false,test_clock:clock};
+ f.objects['/v1/test_helpers/test_clocks/'+clock]={object:'test_helpers.test_clock',id:clock,livemode:false,frozen_time:target,status:'ready'};
+ const config={expectedAccountId,expiresAt:now+3600,bindings:[{account:'owner',workspace:'w',attemptId:attempt,customerId:'cus_fixture',subscriptionId:'sub_fixture',clockId:clock,previousEnd:now+month,allowedThrough:target}]};
+ const override={PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_WEBHOOK_RECONCILIATION_ENABLED:'true',PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'false',PAYMENT_SANDBOX_TAX_RENEWAL_CLOCK_ENABLED:'true',PAYMENT_SANDBOX_TAX_RENEWAL_CLOCK_BINDINGS:JSON.stringify(config)};
+ const event={type:'invoice.paid',id:'evt_clock_renewal',object:{object:'invoice',id:inv.id,customer:inv.customer,test_clock:clock,billing_reason:'subscription_cycle',parent:inv.parent},at:plan==='business'?now:target,signedAt:now};
+ const verifyNoWrite=()=>{assert.equal(f.count('payment_ledger'),1);assert.equal(f.count('subscription_renewals'),0);assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+month);};
+ // Missing proof schema, disabled/expired config, future signature and checkout
+ // open must all fail without granting access or recording a second payment.
+ assert.equal((await f.webhook({...event,override})).status,503);verifyNoWrite();
+ f.sql.exec(readFileSync(new URL('../server-preparation/stripe-tax-sandbox-renewal-clock-proposal.sql',import.meta.url),'utf8'));
+ for(const patch of [
+  {override:{...override,PAYMENT_SANDBOX_TAX_RENEWAL_CLOCK_ENABLED:'false'}},
+  {override:{...override,PAYMENT_SANDBOX_TAX_RENEWAL_CLOCK_BINDINGS:JSON.stringify({...config,expiresAt:now})}},
+  {override:{...override,PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'true'}},
+  {override:{...override,PAYMENT_SANDBOX_ENABLED:'true'}},
+  {override:{...override,PAYMENT_SANDBOX_ORIGIN:'https://businesscheckai.com'}},
+  {override,signature:'invalid'},
+  {override,signedAt:target},
+  {override,object:{...event.object,test_clock:'clock_other'}},
+  {override,object:{...event.object,customer:'cus_other'}}
+ ]){
+  assert.notEqual((await f.webhook({...event,...patch})).status,200);verifyNoWrite();assert.equal(f.count('sandbox_tax_renewal_clock_evidence'),0);
+ }
+ const clockObj=f.objects['/v1/test_helpers/test_clocks/'+clock];
+ clockObj.status='advancing';assert.equal((await f.webhook({...event,override})).status,503);verifyNoWrite();clockObj.status='ready';
+ clockObj.frozen_time=target+1;assert.equal((await f.webhook({...event,override})).status,503);verifyNoWrite();clockObj.frozen_time=target;
+ f.objects['/v1/customers/cus_fixture'].test_clock='clock_wrong';assert.equal((await f.webhook({...event,override})).status,503);verifyNoWrite();f.objects['/v1/customers/cus_fixture'].test_clock=clock;
+ inv.amount_paid=f.base;assert.equal((await f.webhook({...event,override})).status,503);verifyNoWrite();inv.amount_paid=f.gross;
+ // A proof failure must roll back the tax row, underlying renewal/ledger
+ // triggers, and paid-through extension, not leave an unaudited simulation.
+ f.sql.exec("CREATE TRIGGER test_reject_clock_evidence BEFORE INSERT ON sandbox_tax_renewal_clock_evidence BEGIN SELECT RAISE(ABORT,'fixture proof failure'); END;");
+ assert.equal((await f.webhook({...event,override})).status,503);verifyNoWrite();assert.equal(f.count('sandbox_tax_renewal_clock_evidence'),0);
+ f.sql.exec('DROP TRIGGER test_reject_clock_evidence');
+ assert.equal((await f.webhook({...event,override})).status,200);
+ assert.equal(f.count('subscription_renewals'),1);assert.equal(f.count('payment_ledger'),2);assert.equal(f.count('sandbox_tax_renewal_clock_evidence'),1);
+ assert.equal(f.sql.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_renewal'").get().gross_minor,f.gross);
+ assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+2*month);
+ assert.deepEqual({...f.sql.prepare('SELECT event_id,clock_id,frozen_time,wall_verified_at,previous_end,event_created FROM sandbox_tax_renewal_clock_evidence').get()},{event_id:'evt_clock_renewal',clock_id:clock,frozen_time:target,wall_verified_at:now,previous_end:now+month,event_created:event.at});
+ assert.throws(()=>f.sql.exec('UPDATE sandbox_tax_renewal_clock_evidence SET frozen_time=frozen_time+1'));
+ assert.equal((await f.webhook({...event,override})).status,200);
+ assert.equal((await f.webhook({...event,id:'evt_clock_duplicate',override})).status,200);
+ assert.equal(f.count('subscription_renewals'),1);assert.equal(f.count('payment_ledger'),2);
+ assert.deepEqual(f.sql.prepare('PRAGMA foreign_key_check').all(),[]);
 });

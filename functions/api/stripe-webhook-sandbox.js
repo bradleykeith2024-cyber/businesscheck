@@ -1,11 +1,12 @@
 import {taxSandboxRouteConfig,taxSandboxSchema,taxEventKind} from '../../server-preparation/stripe-tax-sandbox-routing.js';
-import {reconcileTaxSandboxEvent} from '../../server-preparation/stripe-tax-sandbox-reconciliation.js';
+import {reconcileTaxSandboxEvent,reconcileTaxSandboxClockRenewal} from '../../server-preparation/stripe-tax-sandbox-reconciliation.js';
 import {reconcileTaxSandboxLifecycle} from '../../server-preparation/stripe-tax-sandbox-lifecycle.js';
 import {reconcileTaxSandboxRefund} from '../../server-preparation/stripe-tax-sandbox-refund.js';
 import {reconcileStripeDispute} from '../../server-preparation/stripe-disputes.js';
 import {reconcileStripeExpiry} from '../../server-preparation/stripe-expiry.js';
 import {sandboxWebhookConfig} from '../../server-preparation/sandbox-access.js';
-import {verifyStripeSandboxEvent} from '../../server-preparation/stripe-webhook-signature.js';
+import {verifyStripeSandboxEvent,verifyStripeSandboxClockEvent} from '../../server-preparation/stripe-webhook-signature.js';
+import {checkedSandboxRenewalClockConfig,bindingForSandboxClockEvent} from '../../server-preparation/stripe-tax-sandbox-renewal-clock.js';
 import {reconcileInitialStripeEvent} from '../../server-preparation/stripe-initial-payment.js';
 import {reconcileStripeRenewal} from '../../server-preparation/stripe-renewal.js';
 import {reconcileStripeNotice} from '../../server-preparation/stripe-subscription-notices.js';
@@ -36,8 +37,21 @@ export async function onRequestPost({request,env}){
  try{
   const now=Math.floor(Date.now()/1000);
   const event=await verifyStripeSandboxEvent({rawBody,signature,secret:webhookSecret,now});
-  if(!event)return reply({error:'Invalid signature or event.'},400);
   const args={db:cfg.db,rawBody,signature,webhookSecret,secret:cfg.secret,enabled:true,now};
+  // An exact clock-linked renewal has a separate sandbox-only route with
+  // checkout paused. No other event may use provider logical time.
+  const clockBindings=checkedSandboxRenewalClockConfig(env,cfg.origin,now);
+  if(clockBindings){
+   const candidate=event??await verifyStripeSandboxClockEvent({rawBody,signature,secret:webhookSecret,now});
+   if(bindingForSandboxClockEvent(candidate,clockBindings)){
+    const tc=taxSandboxRouteConfig(env);
+    if(!tc||await taxSandboxSchema(cfg.db)!=='installed')return reply({error:'Tax reconciliation required.'},503);
+    const result=await reconcileTaxSandboxClockRenewal({...args,...tc,origin:cfg.origin,clockBindings});
+    if(result.applied||result.reason==='already_applied')return reply({received:true});
+    return reply({error:'Tax renewal simulation requires reconciliation.'},503);
+   }
+  }
+  if(!event)return reply({error:'Invalid signature or event.'},400);
   // Confirm exact event replay before retrieving mutable provider state.
   const prior=await cfg.db.prepare("SELECT provider_event_id FROM billing_events WHERE provider_event_id=?").bind(event.id).first();
   if(prior)return reply({received:true,replayed:true});

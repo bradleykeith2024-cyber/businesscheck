@@ -57,13 +57,14 @@ export async function reserveTaxSandboxCheckout({db,origin,enabled,pairs,account
 
 // Fixed host, fixed sandbox credentials and a reviewed account ID. No response
 // or provider account/customer identifier is exposed to browser logs.
-export async function taxSandboxReader({secret,expectedAccountId,fetcher=fetch}){
+export async function taxSandboxReader({secret,expectedAccountId,fetcher=fetch,simulationReads=false}){
  if(!/^sk_test_[A-Za-z0-9_]+$/.test(secret??'')||!stripeId(expectedAccountId,'acct_')||typeof fetcher!=='function')throw Error('Tax sandbox unavailable');
  const root='https://api.stripe.com/v1/';
  async function get(path){
   if(path!=='account'&&path!=='tax/settings'&&path!=='tax/registrations?status=active&limit=100'&&
    !/^(prices\/price_|products\/prod_|checkout\/sessions\/cs_test_|subscriptions\/sub_|invoices\/in_|payment_intents\/pi_|charges\/ch_|refunds\/re_)[A-Za-z0-9_]+$/.test(path)&&
-   !/^invoice_payments\?invoice=in_[A-Za-z0-9_]+&limit=2&status=paid$/.test(path))throw Error('Invalid provider read');
+   !/^invoice_payments\?invoice=in_[A-Za-z0-9_]+&limit=2&status=paid$/.test(path)&&
+   !(simulationReads===true&&/^(customers\/cus_|test_helpers\/test_clocks\/clock_)[A-Za-z0-9_]+$/.test(path)))throw Error('Invalid provider read');
   const response=await fetcher(root+path,{method:'GET',redirect:'manual',headers:{Authorization:'Bearer '+secret,'Stripe-Version':'2026-12-16.endive'},signal:AbortSignal.timeout(10000)});
   if(!response.ok)throw Error('Tax sandbox provider read failed');
   const obj=await response.json();
