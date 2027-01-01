@@ -46,3 +46,18 @@ test('ambiguous coverage, failure, duplicate and unsafe responses never retry or
   let calls=0;await assert.rejects(invokeKyMonitor({action:'watch',token,fetcher:async()=>{calls++;return make()}}),/^Error: Monitoring requires independent operator review; do not retry this interval\.$/);assert.equal(calls,1);
  }
 });
+test('deployed watcher prerequisite must pass before application watch; late or missing proof blocks it',async()=>{
+ let calls=0,checked=0;const due=t+20*minute;
+ const event={cron:'20,50 * * * *',scheduledTime:due};
+ const fetcher=async()=>{calls++;return response({state:'healthy',paymentAllowed:false})};
+ const denied=createKyMonitorClock('watch',{now:()=>due,fetcher,beforeWatch:async()=>{checked++;return {continueWatch:false}}});
+ await assert.rejects(denied.scheduled(event,env('watch')),/review/);
+ assert.equal(checked,1);assert.equal(calls,0);
+ let actual=due;
+ const late=createKyMonitorClock('watch',{now:()=>actual,fetcher,beforeWatch:async()=>{actual=due+5*minute;return {continueWatch:true}}});
+ await assert.rejects(late.scheduled(event,env('watch')),/review/);assert.equal(calls,0);
+ const allowed=createKyMonitorClock('watch',{now:()=>due,fetcher,beforeWatch:async()=>({continueWatch:true})});
+ assert.equal(await allowed.scheduled(event,env('watch')),'healthy');assert.equal(calls,1);
+ const guarded=createKyMonitorClock('watch',{now:()=>due,fetcher,beforeWatch:async()=>{assert.fail('invalid token must stop before proof')}});
+ await assert.rejects(guarded.scheduled(event,{...env('watch'),KY_CLOCK_TOKEN:'invalid'}),/review/);
+});
