@@ -33,3 +33,25 @@ installed by this proposed code.
 
 References: https://docs.github.com/en/rest/actions/workflow-runs and
 https://docs.github.com/en/rest/actions/workflow-jobs .
+
+## Proposed durable integration
+
+The deployed watcher entrypoint now requires the independent check before it
+can invoke the application watcher. The scan role is unchanged. Keep both
+clock roles disabled during setup. Apply
+`ky-heartbeat-outage-journal-proposal.sql` only to a new isolated D1 namespace;
+verify its schema and set its immutable singleton baseline to the same future
+hour as the reviewed existing monitor baseline, never reset either. Bind it
+as KY_OUTAGE_DB to the watch worker only. Provision a separate, narrowly
+scoped email sending credential in KY_OUTAGE_EMAIL_TOKEN and the account in
+KY_OUTAGE_EMAIL_ACCOUNT, reviewed exact main SHA in
+KY_OUTAGE_REVIEWED_MAIN_SHA, and matching epoch in KY_OUTAGE_BASELINE.
+KY_OUTAGE_WATCH_ENABLED defaults closed. The worker accepts no public HTTP
+endpoint, provider customer credentials or alternate email address.
+An append-only claim gates at most one network attempt per watch slot;
+a redacted observation precedes the alert, a provider receipt follows it.
+If proof fails, do not write a healthy application watcher result; an
+independent GitHub heartbeat can then observe the watcher gap. Provider
+delivery still requires independently observed owner receipt. Do not assume
+delivery or repeat a slot after result-write failure. All actual deployment,
+journal, scheduling and provider proof remain separate from local tests.
