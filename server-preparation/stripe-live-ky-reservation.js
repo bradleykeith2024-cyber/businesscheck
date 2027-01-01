@@ -13,6 +13,7 @@ import {authorizeCheckout} from './checkout-gate.js';
 import {confirmedBillingWrite} from './billing-write-confirmation.js';
 import {liveCheckoutContext} from './live-checkout-context.js';
 import {verifiedLiveCheckoutUrl} from './stripe-live-checkout.js';
+import {KY_MONITOR_ADMISSION_CAPACITY_SQL,kyMonitorNewAdmissionCapacity} from './ky-monitor-admission-capacity.js';
 
 const mode='stripe_automatic_exclusive',scope='kentucky_only';
 const local=v=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
@@ -146,6 +147,7 @@ export async function reserveLiveKyTaxCheckout({env,request,workspace,plan,clock
   const results=await c.db.batch([
    c.db.prepare(`INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,created_at,updated_at)
     SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM account_sessions WHERE token_hash=? AND account_id=? AND revoked_at IS NULL AND created_at<=? AND expires_at>?)
+    ${release?' AND '+KY_MONITOR_ADMISSION_CAPACITY_SQL:''}
     RETURNING id,workspace_id,account_id,amount_minor`).bind(id,workspace,c.account,plan,p.providerPriceId,p.amountMinor,now,now,c.session,c.account,now,now),
    c.db.prepare(`INSERT INTO checkout_tax_modes(attempt_id,environment,mode) SELECT id,'live',? FROM checkout_attempts WHERE id=? AND changes()=1 RETURNING attempt_id,environment,mode`).bind(mode,id),
    c.db.prepare(`INSERT INTO live_ky_checkout_admissions(attempt_id,workspace_id,account_id,customer_id,provider_account_id,policy_version,address_digest,region,observed_at,expires_at)
@@ -199,7 +201,7 @@ export async function createLiveKyTaxCheckout({env,request,workspace,plan,billin
   const key=Uint8Array.from(rawKey.match(/../g),x=>parseInt(x,16));
   started=clock();now=started;
   c=await context({env,request,now,fetcher,release:true});now=currentTime(clock,started);
-  if(!c||!await ownerGate(c,workspace,plan,now))return {created:false,reason:'checkout_unavailable'};
+  if(!c||!await ownerGate(c,workspace,plan,now)||!await kyMonitorNewAdmissionCapacity(c.db))return {created:false,reason:'checkout_unavailable'};
   const provision=await prepareLiveKyCustomer({env,request,workspace,plan,billingAddress,confirmation:'VERIFY KENTUCKY BILLING ADDRESS',clock,fetcher,id:provisionId,release:true});
   now=currentTime(clock,started);
   if(!provision.candidateReady)return {created:false,reason:provision.reason};
