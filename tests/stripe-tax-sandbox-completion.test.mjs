@@ -5,6 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {completeTaxSandboxRefund,checkedSandboxReceiptConfig} from '../server-preparation/stripe-tax-sandbox-completion.js';
 import {onRequestPost} from '../functions/api/refund-tax-completion-sandbox.js';
+import {onRequestGet} from '../functions/staging-refund-reconciliation.js';
 const now=1800000000,origin='https://businesscheck-staging.pages.dev',secret='sk_test_fiction',expected='acct_fixture',review='review1';
 const tokens={owner:'1'.repeat(64),reviewer:'2'.repeat(64),other:'3'.repeat(64)};
 const dir=new URL('../database/',import.meta.url);
@@ -88,4 +89,17 @@ test('session revoked during provider reads aborts atomic write; never records p
 test('ambiguous write result recovers from exact immutable completion rather than reissuing write',async t=>{
  const f=await fixture(t);f.setAmbiguous();assert.deepEqual(await f.invoke(),{status:200,completed:true,alreadyCompleted:true});f.completed();
  assert.equal(f.writes,1);
+});
+
+// Staging-only operator panel has no provider traffic or side effects on GET.
+test('operator panel is default-closed, canonical-only, reviewer-bound and receipt-redacted',async t=>{
+ const f=await fixture(t);
+ const get=(actor='reviewer',host=origin,env=f.env)=>onRequestGet({request:new Request(host+'/staging-refund-reconciliation',{headers:{Cookie:actor?'__Host-bc_session='+tokens[actor]:''}}),env,clock:()=>now});
+ for(const [actor,host,env,code] of [[null,origin,f.env,401],['other',origin,f.env,403],['owner',origin,f.env,503],['reviewer','https://businesscheckai.com',f.env,503],['reviewer','https://preview.businesscheck-staging.pages.dev',f.env,503],['reviewer',origin,{...f.env,PAYMENT_SANDBOX_TAX_COMPLETION_ENABLED:'false'},503],['reviewer',origin,{...f.env,PAYMENT_SANDBOX_ENABLED:'true'},503],['reviewer',origin,{...f.env,PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'true'},503],['reviewer',origin,{...f.env,PAYMENT_SANDBOX_TAX_REVIEWED_RECEIPTS:undefined},503]]){
+  const denied=await get(actor,host,env);assert.equal(denied.status,code);assert.equal(await denied.text(),'Staging refund reconciliation unavailable.');assert.equal(denied.headers.get('Cache-Control'),'no-store');
+ }
+ const stale={...f.env,PAYMENT_SANDBOX_TAX_REVIEWED_RECEIPTS:JSON.stringify({expectedAccountId:expected,receipts:[{...f.receipt,verifiedAt:now-86401}]})};assert.equal((await get('reviewer',origin,stale)).status,503);
+ const r=await get();assert.equal(r.status,200);assert.equal(r.headers.get('Cache-Control'),'no-store');assert.match(r.headers.get('Content-Security-Policy'),/frame-ancestors 'none'/);const html=await r.text();
+ assert.ok(html.includes("Business — $20.14"));assert.ok(html.includes('value="review1"'));assert.ok(html.includes("JSON.stringify({reviewId})"));assert.match(html,/Outcome uncertain/);assert.match(html,/no refund was sent/i);assert.doesNotMatch(html,/receipt_1|acct_fixture|sk_test_fiction|re_1|in_1/);
+ assert.equal(f.calls.length,0);assert.equal(f.writes,0);f.held();
 });
