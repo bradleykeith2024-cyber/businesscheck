@@ -1,0 +1,124 @@
+name: Upgrade existing disabled Kentucky watch clock
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed main commit (one attempt only)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: bc-ky-clock-provision-once
+  cancel-in-progress: false
+jobs:
+  upgrade:
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha
+    environment: ky-monitor-clock-provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify local reviewed revision and module syntax (no credentials)
+        env:
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+          EXPECTED_SHA: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          for f in ky-monitor-watch-clock ky-monitor-clock-worker ky-monitor-scheduled-client ky-heartbeat-run-coverage ky-heartbeat-outage-watch; do
+            node --check "server-preparation/$f.js"
+          done
+      - name: Upgrade only the existing disabled watch Worker
+        env:
+          CF_ACCOUNT: ${{ vars.KY_CLOCK_CF_ACCOUNT_ID }}
+          EXPECTED_VERSION: ${{ vars.KY_WATCH_CURRENT_VERSION }}
+          OUTAGE_DB: ${{ vars.KY_WATCH_OUTAGE_DB_ID }}
+          CF_TOKEN: ${{ secrets.KY_WATCH_UPGRADE_TEMP_TOKEN }}
+        run: |
+          node --input-type=module <<'JS'
+          import {readFileSync} from 'node:fs';
+          import {isDeepStrictEqual} from 'node:util';
+          const {CF_ACCOUNT:account,EXPECTED_VERSION:prior,OUTAGE_DB:db,CF_TOKEN:token}=process.env;
+          const uuid=x=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);
+          const require=(v)=>{if(!v)throw Error('Unverified upgrade prerequisite or result');};
+          const endpoint='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/businesscheck-ky-monitor-watch-clock';
+          async function api(suffix,method='GET',body){
+            const headers={Authorization:'Bearer '+token};
+            if(typeof body==='string')headers['Content-Type']='application/json';
+            const r=await fetch(endpoint+suffix,{method,headers,body,redirect:'error',signal:AbortSignal.timeout(20000)});
+            require(r.ok);
+            const v=await r.json();
+            require(v.success===true&&Array.isArray(v.errors)&&v.errors.length===0&&v.result);
+            return v.result;
+          }
+          function normalized(bindings){
+            require(Array.isArray(bindings));
+            const seen=new Set();
+            return bindings.map(b=>{
+              require(typeof b.name==='string'&&!seen.has(b.name));seen.add(b.name);
+              if(b.type==='secret_text')return [b.name,b.type];
+              if(b.type==='plain_text')return [b.name,b.type,b.text];
+              if(b.type==='d1')return [b.name,b.type,b.database_id??b.id];
+              throw Error('Unexpected binding');
+            }).sort((a,b)=>a[0].localeCompare(b[0]));
+          }
+          async function active(version){
+            const d=(await api('/deployments')).deployments;
+            require(Array.isArray(d)&&d.length>=1&&d.every(x=>Number.isFinite(Date.parse(x.created_on))));
+            const v=[...d].sort((a,b)=>Date.parse(b.created_on)-Date.parse(a.created_on));
+            require(v.length===1||Date.parse(v[0].created_on)>Date.parse(v[1].created_on));
+            require(Array.isArray(v[0].versions)&&v[0].versions.length===1&&v[0].versions[0].version_id===version&&v[0].versions[0].percentage===100);
+          }
+          async function latest(version){
+            const v=(await api('/versions')).items;
+            require(Array.isArray(v)&&v.length>=1&&v[0].id===version);
+          }
+          try {
+            require(/^[a-f0-9]{32}$/.test(account??'')&&uuid(prior)&&uuid(db)&&typeof token==='string'&&token.length>=30);
+            await active(prior);await latest(prior);
+            const expected=[
+              ['KY_CLOCK_ENABLED','plain_text','false'],['KY_CLOCK_ROLE','plain_text','watch'],
+              ['KY_CLOCK_TOKEN','secret_text'],['KY_OUTAGE_DB','d1',db],
+              ['KY_OUTAGE_EMAIL_ACCOUNT','plain_text',account],['KY_OUTAGE_WATCH_ENABLED','plain_text','false']
+            ].sort((a,b)=>a[0].localeCompare(b[0]));
+            const old=await api('/versions/'+prior);
+            require(old.id===prior&&isDeepStrictEqual(normalized(old.resources?.bindings),expected));
+            const settings=await api('/settings');
+            require(isDeepStrictEqual(normalized(settings.bindings),expected));
+            require(settings.compatibility_date==='2026-12-05'&&Array.isArray(settings.compatibility_flags)&&settings.compatibility_flags.length===0);
+            const metadata={main_module:'ky-monitor-watch-clock.js',compatibility_date:'2026-12-05',compatibility_flags:[],bindings:expected.map(([name,type,value])=>type==='secret_text'?{name,type:'inherit',version_id:'latest'}:type==='plain_text'?{name,type,text:value}:{name,type,id:value})};
+            const form=new FormData();
+            form.append('metadata',new Blob([JSON.stringify(metadata)],{type:'application/json'}),'metadata.json');
+            for(const name of ['ky-monitor-watch-clock.js','ky-monitor-clock-worker.js','ky-monitor-scheduled-client.js','ky-heartbeat-run-coverage.js','ky-heartbeat-outage-watch.js']){
+              form.append(name,new Blob([readFileSync('server-preparation/'+name)],{type:'application/javascript+module'}),name);
+            }
+            // Version upload does not deploy; only inherit from the exact checked latest version.
+            await active(prior);await latest(prior);
+            const uploaded=await api('/versions?bindings_inherit=strict','POST',form);
+            require(uuid(uploaded.id)&&uploaded.id!==prior);
+            const candidate=await api('/versions/'+uploaded.id);
+            require(candidate.id===uploaded.id&&isDeepStrictEqual(normalized(candidate.resources?.bindings),expected));
+            require(Array.isArray(candidate.resources?.script?.handlers)&&candidate.resources.script.handlers.includes('scheduled')&&candidate.resources.script.handlers.includes('fetch'));
+            await active(prior);await latest(uploaded.id);
+            const deployment=await api('/deployments','POST',JSON.stringify({strategy:'percentage',versions:[{version_id:uploaded.id,percentage:100}]}));
+            require(uuid(deployment.id));
+            await active(uploaded.id);
+            console.log('Existing watch Worker upgraded with both gates false and exact isolated bindings retained. Independent dashboard readback and credential revocation required.');
+          } catch {
+            console.error('Upgrade unavailable or ambiguous. Inspect exact Worker version and deployment; never retry this attempt.');
+            process.exitCode=1;
+          }
+          JS
