@@ -1,0 +1,77 @@
+name: Create exact disabled watch version (upload only, no deployment)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      expected_prior:
+        description: Exact existing active and latest prior UUID
+        required: true
+        type: string
+      confirmation:
+        description: CREATE_UNDEPLOYED_WATCH_VERSION_ONCE
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: bc-ky-clock-provision-once
+  cancel-in-progress: false
+jobs:
+  upload:
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha &&
+      inputs.confirmation == 'CREATE_UNDEPLOYED_WATCH_VERSION_ONCE'
+    environment: ky-monitor-clock-provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify exact reviewed revision and fictional tests without credentials
+        env:
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+          REQUESTED_SHA: ${{ inputs.expected_commit }}
+          PRIOR: ${{ vars.KY_WATCH_CURRENT_VERSION }}
+          REQUESTED_PRIOR: ${{ inputs.expected_prior }}
+        run: |
+          set -euo pipefail
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$PRIOR" = "$REQUESTED_PRIOR"
+          for f in ky-monitor-watch-clock ky-monitor-clock-worker ky-monitor-scheduled-client ky-heartbeat-run-coverage ky-heartbeat-outage-watch; do
+            node --check "server-preparation/$f.js"
+          done
+          node --test tests/ky-watch-artifact-proof.test.mjs tests/ky-watch-modern-candidate-plan.test.mjs tests/ky-watch-upload-only.test.mjs
+      - name: Create one disabled candidate only; no deployment or content retrieval
+        env:
+          CF_ACCOUNT: ${{ vars.KY_CLOCK_CF_ACCOUNT_ID }}
+          PRIOR: ${{ vars.KY_WATCH_CURRENT_VERSION }}
+          REQUESTED_PRIOR: ${{ inputs.expected_prior }}
+          OUTAGE_DB: ${{ vars.KY_WATCH_OUTAGE_DB_ID }}
+          UPLOAD_TOKEN: ${{ secrets.KY_WATCH_UPLOAD_ONLY_TEMP_TOKEN }}
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: |
+          node --input-type=module <<'JS'
+          import {uploadDisabledWatchOnce} from './scripts/ky-watch-upload-only.mjs';
+          const {CF_ACCOUNT:account,PRIOR:prior,REQUESTED_PRIOR:requested,OUTAGE_DB:db,UPLOAD_TOKEN:token,REVIEWED_SHA:reviewedSha,CONFIRMATION:confirmation}=process.env;
+          if(reviewedSha!==process.env.GITHUB_SHA||requested!==prior){console.error('FAIL invalid_dispatch_pins');process.exitCode=1;}
+          else{
+            const result=await uploadDisabledWatchOnce({repoRoot:process.cwd(),reviewedSha,account,db,prior,token,confirmation});
+            if(result.verified!==true||result.paymentAllowed!==false){
+              console.error('FAIL '+result.reason+'; do not retry, inspect actual Worker and revoke token.');process.exitCode=1;
+            }else console.log('PASS '+result.reason+'; verify exact candidate independently; revoke token; no deployment or activation.');
+          }
+          JS

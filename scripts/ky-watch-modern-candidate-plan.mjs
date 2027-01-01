@@ -92,6 +92,23 @@ export function buildDisabledWatchCandidate({repoRoot,reviewedSha,account,db,pri
    {name,type:'inherit',version_id:prior}:type==='plain_text'?{name,type,text:value}:{name,type,id:value}),
   modules};
 }
+// Metadata-only readback after an independently authorized upload. Deliberately
+// does not retrieve content or stand in for independent candidate byte proof.
+export async function inspectUndeployedWatchMetadata({account,db,prior,candidate,token,fetcher=fetch}={}){
+ if(!configValid({account,db,prior,token})||!uuid(candidate)||candidate===prior)return reject('invalid_pins');
+ const get=getOnly({account,token,fetcher});
+ try{
+  const active=await get('scripts/'+worker+'/deployments','active_read_unverified');
+  if(!exactActive(active.result,prior))return reject('active_pin_mismatch');
+  const latest=await get('workers/'+worker+'/versions/latest','latest_read_unverified');
+  if(latest.result.id!==candidate||!configMatches(latest.result,account,db,{modern:true}))return reject('latest_pin_or_config_mismatch');
+  const settings=await get('scripts/'+worker+'/settings','settings_read_unverified');
+  if(!configMatches(settings.result,account,db))return reject('settings_mismatch');
+  const final=await get('scripts/'+worker+'/deployments','active_read_unverified');
+  if(!exactActive(final.result,prior))return reject('active_pin_mismatch');
+  return {verified:true,reason:'undeployed_candidate_metadata_only',paymentAllowed:false};
+ }catch(e){return reject(['active_read_unverified','latest_read_unverified','settings_read_unverified'].includes(e.message)?e.message:'read_unverified');}
+}
 export async function inspectUndeployedWatchCandidate({repoRoot,reviewedSha,account,db,prior,candidate,token,fetcher=fetch}={}){
  if(!configValid({account,db,prior,token})||!uuid(candidate)||candidate===prior)return reject('invalid_pins');
  try{
