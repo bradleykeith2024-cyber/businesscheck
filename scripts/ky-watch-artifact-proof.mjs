@@ -31,7 +31,7 @@ export function buildReviewedWatchManifest({repoRoot,reviewedSha}={}){
  });
 }
 
-export function verifyWatchArtifact({manifest,expectedReviewedSha,expectedVersion,providerResponse}={}){
+function verifyArtifactAgainstManifest({manifest,expectedReviewedSha,expectedVersion,providerResponse}={}){
  try{
   if(!sha(expectedReviewedSha)||!uuid(expectedVersion)||!object(manifest)||manifest.schema!==1||
     manifest.reviewedSha!==expectedReviewedSha||manifest.mainModule!==main||!Array.isArray(manifest.modules)||
@@ -64,4 +64,13 @@ export function verifyWatchArtifact({manifest,expectedReviewedSha,expectedVersio
   }
   return Object.freeze({verified:true,reason:'exact_module_bytes_only',paymentAllowed:false});
  }catch{return fail('artifact_proof_unavailable');}
+}
+
+// Derive the manifest internally from the reviewed Git object. Never accept a
+// manifest supplied by the provider or a caller as an independent trust anchor.
+export function verifyWatchArtifact({repoRoot,expectedReviewedSha,expectedVersion,providerResponse}={}){
+ try{
+  const manifest=buildReviewedWatchManifest({repoRoot,reviewedSha:expectedReviewedSha});
+  return verifyArtifactAgainstManifest({manifest,expectedReviewedSha,expectedVersion,providerResponse});
+ }catch{return fail('reviewed_revision_unavailable');}
 }
