@@ -54,42 +54,56 @@ jobs:
             }).sort((a,b)=>a[0].localeCompare(b[0]));
           }
           const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
-          async function api(suffix,label){
+          async function api(suffix,label,modern=false){
             verdict=label+'.transport';
-            const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/businesscheck-ky-monitor-watch-clock'+suffix,{
+            const base='https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/'+(modern?'workers/':'scripts/')+'businesscheck-ky-monitor-watch-clock';
+            const r=await fetch(base+suffix,{
               method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)
             });
             check(r.ok,label+'.http_'+r.status);
             verdict=label+'.json';
             const v=await r.json();
-            check(v&&v.success===true&&Array.isArray(v.errors)&&v.errors.length===0&&v.result,label+'.envelope');
+            check(v!==null&&typeof v==='object'&&!Array.isArray(v),label+'.envelope_object');
+            check(v.success===true,label+'.success');
+            check(Array.isArray(v.errors),label+'.errors_array');
+            check(v.errors.length===0,label+'.errors_empty');
+            check(v.result!==null&&v.result!==undefined,label+'.result_present');
             passed(label+'.read');
-            return v.result;
+            return v;
           }
           try {
             check(/^[a-f0-9]{40}$/.test(sha??'')&&sha===reviewed&&sha===requested,'commit_pin');
             check(/^[a-f0-9]{32}$/.test(account??'')&&uuid(prior)&&uuid(db)&&typeof token==='string'&&token.length>=30,'configuration_present');
             passed('inputs');
-            const deployments=(await api('/deployments','deployments')).deployments;
+            const deployments=(await api('/deployments','deployments')).result.deployments;
             check(Array.isArray(deployments)&&deployments.length>0&&deployments.every(x=>x&&Number.isFinite(Date.parse(x.created_on))),'deployments.shape');
             const sorted=[...deployments].sort((a,b)=>Date.parse(b.created_on)-Date.parse(a.created_on));
             check(sorted.length===1||Date.parse(sorted[0].created_on)>Date.parse(sorted[1].created_on),'deployments.unique_latest');
             check(Array.isArray(sorted[0].versions)&&sorted[0].versions.length===1&&sorted[0].versions[0].version_id===prior&&sorted[0].versions[0].percentage===100,'deployments.exact_active');
             passed('deployments.exact_active');
-            const versions=(await api('/versions','versions')).items;
-            check(Array.isArray(versions)&&versions.length>0,'versions.shape');
-            check(versions[0]?.id===prior,'versions.exact_latest');
-            passed('versions.exact_latest');
+            const modernList=await api('/versions?page=1&per_page=100','modern_versions',true);
+            const versions=modernList.result;
+            check(Array.isArray(versions)&&versions.length>0&&versions.length<=100,'modern_versions.array');
+            const page=modernList.result_info;
+            check(page&&page.page===1&&page.total_pages===1&&page.total_count===versions.length,'modern_versions.complete_single_page');
+            check(versions.every(x=>x&&uuid(x.id)&&Number.isSafeInteger(x.number)&&x.number>0),'modern_versions.identity_and_number');
+            check(new Set(versions.map(x=>x.id)).size===versions.length&&new Set(versions.map(x=>x.number)).size===versions.length,'modern_versions.unique');
+            const latest=[...versions].sort((a,b)=>b.number-a.number)[0];
+            check(latest.id===prior,'modern_versions.exact_latest');
+            passed('modern_versions.exact_latest');
             const expected=[
               ['KY_CLOCK_ENABLED','plain_text','false'],['KY_CLOCK_ROLE','plain_text','watch'],
               ['KY_CLOCK_TOKEN','secret_text'],['KY_OUTAGE_DB','d1',db],
               ['KY_OUTAGE_EMAIL_ACCOUNT','plain_text',account],['KY_OUTAGE_WATCH_ENABLED','plain_text','false']
             ].sort((a,b)=>a[0].localeCompare(b[0]));
-            const version=await api('/versions/'+prior,'version_detail');
+            const version=(await api('/versions/'+prior,'modern_version_detail',true)).result;
             check(version.id===prior,'version_detail.exact_id');
-            check(equal(normalized(version.resources?.bindings,'version_detail.bindings'),expected),'version_detail.binding_match');
+            check(equal(normalized(version.bindings,'version_detail.bindings'),expected),'version_detail.binding_match');
             passed('version_detail.binding_match');
-            const settings=await api('/settings','settings');
+            check(version.compatibility_date==='2026-12-05','modern_version_detail.compatibility_date');
+            check(version.compatibility_flags===undefined||(Array.isArray(version.compatibility_flags)&&version.compatibility_flags.length===0),'modern_version_detail.compatibility_flags_empty');
+            passed('modern_version_detail.compatibility');
+            const settings=(await api('/settings','settings')).result;
             check(equal(normalized(settings.bindings,'settings.bindings'),expected),'settings.binding_match');
             check(settings.compatibility_date==='2026-12-05','settings.compatibility_date');
             check(Array.isArray(settings.compatibility_flags),'settings.compatibility_flags_present');
