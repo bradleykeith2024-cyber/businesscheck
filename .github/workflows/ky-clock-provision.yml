@@ -1,0 +1,88 @@
+name: Provision disabled Kentucky monitor clocks
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact independently reviewed main commit SHA (one-shot provisioning only)
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: bc-ky-clock-provision-once
+  cancel-in-progress: false
+jobs:
+  provision:
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha
+    environment: ky-monitor-clock-provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Verify reviewed commit and exact inactive configuration (no credentials)
+        env:
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+          EXPECTED_SHA: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --input-type=module <<'JS'
+          import { readFileSync } from 'node:fs';
+          import { deepStrictEqual } from 'node:assert';
+          const c = JSON.parse(readFileSync('server-preparation/ky-monitor-clock-wrangler.jsonc', 'utf8'));
+          const role = name => ({ name: `businesscheck-ky-monitor-${name}-clock`, main: `./ky-monitor-${name}-clock.js`, workers_dev: false, preview_urls: false, routes: [], triggers: { crons: [] }, vars: { KY_CLOCK_ROLE: name, KY_CLOCK_ENABLED: 'false' } });
+          deepStrictEqual(c, { ...role('scan'), compatibility_date: '2026-12-05', env: { watch: role('watch') } });
+          JS
+      - name: Install pinned Wrangler without credentials
+        run: npm install --prefix "$RUNNER_TEMP/bc-clock-tool" --no-audit --no-fund wrangler@4.173.1
+      - name: Dry-run both disabled Worker bundles without credentials
+        env:
+          CLOUDFLARE_SEND_METRICS: 'false'
+        run: |
+          set -euo pipefail
+          W="$RUNNER_TEMP/bc-clock-tool/node_modules/.bin/wrangler"
+          C='server-preparation/ky-monitor-clock-wrangler.jsonc'
+          "$W" deploy --config "$C" --dry-run --outdir "$RUNNER_TEMP/bc-scan-dry"
+          "$W" deploy --config "$C" --env watch --dry-run --outdir "$RUNNER_TEMP/bc-watch-dry"
+      - name: Provision both previously absent private disabled Workers once
+        env:
+          CLOUDFLARE_SEND_METRICS: 'false'
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.KY_CLOCK_CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.KY_CLOCK_PROVISION_TEMP_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          node --input-type=module <<'JS'
+          const account = process.env.CLOUDFLARE_ACCOUNT_ID;
+          const token = process.env.CLOUDFLARE_API_TOKEN;
+          if (!/^[a-f0-9]{32}$/i.test(account ?? '') || !token) throw Error('Provisioning prerequisites missing');
+          const res = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/workers/scripts`, { headers: { Authorization: `Bearer ${token}` }, redirect: 'error', signal: AbortSignal.timeout(15000) });
+          if (!res.ok) throw Error('Cannot verify Worker inventory');
+          const data = await res.json();
+          if (data.success !== true || !Array.isArray(data.result) || data.result.some(x => typeof x?.id !== 'string')) throw Error('Invalid Worker inventory');
+          const info = data.result_info;
+          if (info && ((info.total_count != null && info.total_count !== data.result.length) || (info.total_pages != null && info.total_pages !== 1) || (info.page != null && info.page !== 1))) throw Error('Incomplete Worker inventory');
+          const absent = ['businesscheck-ky-monitor-scan-clock', 'businesscheck-ky-monitor-watch-clock'];
+          if (data.result.some(x => absent.includes(x.id))) throw Error('Existing clock Worker; do not overwrite or retry');
+          console.log('Confirmed both clock Worker names absent');
+          JS
+          W="$RUNNER_TEMP/bc-clock-tool/node_modules/.bin/wrangler"
+          C='server-preparation/ky-monitor-clock-wrangler.jsonc'
+          # Keep private provider diagnostics out of public logs. If either call fails,
+          # stop and inspect the account inventory manually; no reruns or cleanup writes.
+          "$W" deploy --config "$C" > "$RUNNER_TEMP/bc-scan-provision.log" 2>&1 || { echo 'Scan clock provisioning failed; inspect account; do not retry.'; exit 1; }
+          echo 'Scan clock deployment returned success; independent dashboard verification required.'
+          "$W" deploy --config "$C" --env watch > "$RUNNER_TEMP/bc-watch-provision.log" 2>&1 || { echo 'Watch clock provisioning failed; inspect account; do not retry.'; exit 1; }
+          echo 'Watch clock deployment returned success; independent dashboard verification required.'
