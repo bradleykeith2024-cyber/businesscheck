@@ -5,16 +5,16 @@ import {REFUND_RESERVE_SECONDS as hold} from '../server-preparation/live-refund-
 const now=1800000000,day=86400;
 function item(id='1',age=14*day,overrides={}){
  const paymentId='pi_fixture_'+id,grossMinor=2014;
- return {paymentId,kind:'initial',currency:'USD',grossMinor,refundedMinor:0,
+ return {paymentId,kind:'initial',currency:'USD',mode:'sandbox',grossMinor,refundedMinor:0,
   taxRemainingMinor:114,priorReleasedMinor:0,paidAt:now-age,
   riskObservedAt:now,hasUnresolvedRefund:false,hasUnresolvedRisk:false,
   captureEvidenceVerified:true,fullyReconciled:true,
-  settlement:{paymentId,balanceTransactionId:'txn_fixture_'+id,status:'available',grossMinor,
+  settlement:{paymentId,mode:'sandbox',balanceTransactionId:'txn_fixture_'+id,status:'available',grossMinor,
     feeMinor:89,netMinor:1925,availableOn:now-age,observedAt:now},...overrides};
 }
 function account(payments,overrides={}){
  return {now,observedAt:now,manualPayoutsVerified:true,coverageComplete:true,
-  ledgerReconciled:true,availableBalanceMinor:10000,otherObligationsMinor:0,
+  ledgerReconciled:true,mode:'sandbox',accountModeVerified:true,availableBalanceMinor:10000,otherObligationsMinor:0,
   liquidityBufferMinor:200,currency:'USD',payments,...overrides};
 }
 test('hold each capture for exactly 336 hours including renewal, no early release',()=>{
@@ -80,4 +80,12 @@ test('inconsistent settlement, prior payout and unverified capture fail closed',
  for(const x of [p,item('1',hold,{priorReleasedMinor:2000}),item('1',hold,{captureEvidenceVerified:false})]){
   assert.equal(review(account([x])).reviewReady,false);
  }
+});
+
+test('live and sandbox evidence cannot be mixed; mode must be explicitly verified',()=>{
+ const p=item();assert.equal(review(account([p])).mode,'sandbox');
+ assert.equal(review(account([p],{mode:'live'})).reviewReady,false);
+ assert.equal(review(account([p],{accountModeVerified:false})).reviewReady,false);
+ p.mode='live';assert.equal(review(account([p],{mode:'live'})).reviewReady,false);
+ p.settlement.mode='live';assert.equal(review(account([p],{mode:'live'})).mode,'live');
 });

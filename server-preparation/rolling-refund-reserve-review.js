@@ -21,8 +21,9 @@ export function reviewRollingRefundReserve(snapshot) {
   try {
     const {now,observedAt,manualPayoutsVerified,coverageComplete,
       ledgerReconciled,availableBalanceMinor,otherObligationsMinor,
-      liquidityBufferMinor,payments,currency}=snapshot;
+      liquidityBufferMinor,payments,currency,mode,accountModeVerified}=snapshot;
     if (!integer(now)||!fresh(observedAt,now)||currency!=='USD'||
+      !['live','sandbox'].includes(mode)||accountModeVerified!==true||
       manualPayoutsVerified!==true||coverageComplete!==true||
       ledgerReconciled!==true||!integer(availableBalanceMinor)||
       !integer(otherObligationsMinor)||!integer(liquidityBufferMinor)||
@@ -31,7 +32,7 @@ export function reviewRollingRefundReserve(snapshot) {
     let grossHold=0,taxHold=0,candidate=0;
     for (const p of payments) {
       if (!p||!identity(p.paymentId,'pi_')||seen.has(p.paymentId)||
-        !['initial','renewal'].includes(p.kind)||p.currency!=='USD'||
+        !['initial','renewal'].includes(p.kind)||p.currency!=='USD'||p.mode!==mode||
         !integer(p.taxRemainingMinor)||!integer(p.refundedMinor)||
         !integer(p.grossMinor)||p.taxRemainingMinor>p.grossMinor||
         !integer(p.priorReleasedMinor)||!fresh(p.riskObservedAt,now)||
@@ -42,7 +43,7 @@ export function reviewRollingRefundReserve(snapshot) {
       if (p.settlement) {
         const t=p.settlement;
         if (!identity(t.balanceTransactionId,'txn_')||
-          transactions.has(t.balanceTransactionId)||
+          transactions.has(t.balanceTransactionId)||t.mode!==mode||
           !fresh(t.observedAt,now)||t.paymentId!==p.paymentId||
           !['pending','available'].includes(t.status)||
           t.grossMinor!==p.grossMinor||!integer(t.feeMinor)||
@@ -70,7 +71,7 @@ export function reviewRollingRefundReserve(snapshot) {
     const gap=Math.max(0,protectedMinor-availableBalanceMinor);
     const ceiling=Math.min(candidate,Math.max(0,availableBalanceMinor-protectedMinor));
     return {reviewReady:true,reason:gap?'reserve_shortfall':'review_only',
-      paymentCount:seen.size,grossHoldMinor:grossHold,additionalTaxHoldMinor:taxHold,
+      mode,paymentCount:seen.size,grossHoldMinor:grossHold,additionalTaxHoldMinor:taxHold,
       otherObligationsMinor,liquidityBufferMinor,protectedMinor,
       availableBalanceMinor,reserveShortfallMinor:gap,
       eligibleUnallocatedNetMinor:candidate,reviewCeilingMinor:ceiling,

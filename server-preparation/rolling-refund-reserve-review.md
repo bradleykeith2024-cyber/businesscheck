@@ -36,7 +36,7 @@ payout schedule, or proof that a provider has segregated money.
    Never commit actual snapshots or send them to CI. Output is aggregate
    cents only, not payment identities. Currency must be USD.
    Manual payout, complete coverage and ledger reconciliation flags are
-   operator assertions; they do not establish their own evidence.
+   operator assertions; they do not establish their own evidence. Verify the account and exact mode independently; never mix sandbox and live evidence.
 7. The review ceiling is the lesser of unallocated matured eligible net
    proceeds and balance above all gross holds, separate tax obligations,
    other obligations and liquidity buffer. It is zero for incomplete
@@ -51,11 +51,11 @@ payout schedule, or proof that a provider has segregated money.
 The root object provides observedAt (Unix seconds, max 15 minutes old),
 manualPayoutsVerified, coverageComplete, ledgerReconciled,
 availableBalanceMinor, otherObligationsMinor, liquidityBufferMinor,
-currency: USD, payments. Each payment object supplies paymentId, kind
+currency: USD, mode (live or sandbox), accountModeVerified, payments. Each payment object supplies paymentId, mode (same independently verified account mode), kind
 (initial or renewal), currency, grossMinor, refundedMinor, taxRemainingMinor,
 priorReleasedMinor, paidAt, riskObservedAt, hasUnresolvedRefund,
 hasUnresolvedRisk, captureEvidenceVerified, fullyReconciled, and settlement
-(null if absent, else paymentId, balanceTransactionId, status, grossMinor,
+(null if absent, else paymentId, mode (same independently verified mode), balanceTransactionId, status, grossMinor,
 feeMinor, netMinor, availableOn, observedAt). All times are Unix seconds, all
 money amounts are nonnegative integer cents. Do not fabricate evidence.
 The CLI takes the real clock; tests use fictional clocks and IDs.
