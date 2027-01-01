@@ -1,0 +1,75 @@
+name: Verify exact disabled watch via direct latest route (read only)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      mode:
+        description: Metadata preflight or independently created undeployed candidate
+        required: true
+        type: choice
+        options:
+          - prior
+          - candidate
+      expected_candidate:
+        description: Exact separately created candidate UUID (candidate mode only)
+        required: false
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: bc-ky-clock-provision-once
+  cancel-in-progress: false
+jobs:
+  prove:
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha
+    environment: ky-monitor-clock-provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check reviewed revision and run fictional tests without credentials
+        env:
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+          REQUESTED_SHA: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          node --test tests/ky-watch-artifact-proof.test.mjs tests/ky-watch-modern-candidate-plan.test.mjs
+      - name: Verify only the existing disabled watch (GET only)
+        env:
+          CF_ACCOUNT: ${{ vars.KY_CLOCK_CF_ACCOUNT_ID }}
+          PRIOR: ${{ vars.KY_WATCH_CURRENT_VERSION }}
+          OUTAGE_DB: ${{ vars.KY_WATCH_OUTAGE_DB_ID }}
+          READ_TOKEN: ${{ secrets.KY_WATCH_DIRECT_READ_TEMP_TOKEN }}
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+          MODE: ${{ inputs.mode }}
+          CANDIDATE: ${{ inputs.expected_candidate }}
+        run: |
+          node --input-type=module <<'JS'
+          import {inspectDisabledWatch,inspectUndeployedWatchCandidate} from './scripts/ky-watch-modern-candidate-plan.mjs';
+          const {CF_ACCOUNT:account,PRIOR:prior,OUTAGE_DB:db,READ_TOKEN:token,REVIEWED_SHA:reviewedSha,MODE:mode,CANDIDATE:candidate}=process.env;
+          if(reviewedSha!==process.env.GITHUB_SHA || !['prior','candidate'].includes(mode) || (mode==='prior'&&candidate)){
+            console.error('FAIL invalid_dispatch_pins');process.exitCode=1;
+          }else{
+            const options={repoRoot:process.cwd(),reviewedSha,account,db,prior,token,candidate};
+            const proof=mode==='prior'?await inspectDisabledWatch(options):await inspectUndeployedWatchCandidate(options);
+            if(proof.verified!==true||proof.paymentAllowed!==false){
+              console.error('FAIL '+proof.reason+'; no mutation or retry');process.exitCode=1;
+            }else console.log('PASS '+proof.reason+'; no upload, deployment or activation.');
+          }
+          JS
