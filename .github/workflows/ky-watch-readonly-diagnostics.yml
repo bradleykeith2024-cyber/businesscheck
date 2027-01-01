@@ -1,0 +1,103 @@
+name: Diagnose existing disabled Kentucky watch clock (read only)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed main commit
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: bc-ky-clock-provision-once
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha
+    environment: ky-monitor-clock-provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Report only fixed prerequisite verdicts (GET requests only)
+        env:
+          CF_ACCOUNT: ${{ vars.KY_CLOCK_CF_ACCOUNT_ID }}
+          EXPECTED_VERSION: ${{ vars.KY_WATCH_CURRENT_VERSION }}
+          OUTAGE_DB: ${{ vars.KY_WATCH_OUTAGE_DB_ID }}
+          CF_TOKEN: ${{ secrets.KY_WATCH_DIAGNOSTIC_READ_TOKEN }}
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+          REQUESTED_SHA: ${{ inputs.expected_commit }}
+        run: |
+          node --input-type=module <<'JS'
+          const {CF_ACCOUNT:account,EXPECTED_VERSION:prior,OUTAGE_DB:db,CF_TOKEN:token,REVIEWED_SHA:reviewed,REQUESTED_SHA:requested,GITHUB_SHA:sha}=process.env;
+          const uuid=x=>typeof x==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(x);
+          let verdict='input';
+          function check(ok,label){ verdict=label; if(!ok)throw Error('check'); }
+          function passed(label){ console.log('PASS '+label); }
+          function normalized(b,label){
+            check(Array.isArray(b),label+'.array');
+            const seen=new Set();
+            return b.map(x=>{
+              check(x&&typeof x.name==='string'&&!seen.has(x.name),label+'.unique');
+              seen.add(x.name);
+              if(x.type==='secret_text')return [x.name,x.type];
+              if(x.type==='plain_text')return [x.name,x.type,x.text];
+              if(x.type==='d1')return [x.name,x.type,x.database_id??x.id];
+              check(false,label+'.unexpected_type');
+            }).sort((a,b)=>a[0].localeCompare(b[0]));
+          }
+          const equal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+          async function api(suffix,label){
+            verdict=label+'.transport';
+            const r=await fetch('https://api.cloudflare.com/client/v4/accounts/'+account+'/workers/scripts/businesscheck-ky-monitor-watch-clock'+suffix,{
+              method:'GET',headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(15000)
+            });
+            check(r.ok,label+'.http_'+r.status);
+            verdict=label+'.json';
+            const v=await r.json();
+            check(v&&v.success===true&&Array.isArray(v.errors)&&v.errors.length===0&&v.result,label+'.envelope');
+            passed(label+'.read');
+            return v.result;
+          }
+          try {
+            check(/^[a-f0-9]{40}$/.test(sha??'')&&sha===reviewed&&sha===requested,'commit_pin');
+            check(/^[a-f0-9]{32}$/.test(account??'')&&uuid(prior)&&uuid(db)&&typeof token==='string'&&token.length>=30,'configuration_present');
+            passed('inputs');
+            const deployments=(await api('/deployments','deployments')).deployments;
+            check(Array.isArray(deployments)&&deployments.length>0&&deployments.every(x=>x&&Number.isFinite(Date.parse(x.created_on))),'deployments.shape');
+            const sorted=[...deployments].sort((a,b)=>Date.parse(b.created_on)-Date.parse(a.created_on));
+            check(sorted.length===1||Date.parse(sorted[0].created_on)>Date.parse(sorted[1].created_on),'deployments.unique_latest');
+            check(Array.isArray(sorted[0].versions)&&sorted[0].versions.length===1&&sorted[0].versions[0].version_id===prior&&sorted[0].versions[0].percentage===100,'deployments.exact_active');
+            passed('deployments.exact_active');
+            const versions=(await api('/versions','versions')).items;
+            check(Array.isArray(versions)&&versions.length>0,'versions.shape');
+            check(versions[0]?.id===prior,'versions.exact_latest');
+            passed('versions.exact_latest');
+            const expected=[
+              ['KY_CLOCK_ENABLED','plain_text','false'],['KY_CLOCK_ROLE','plain_text','watch'],
+              ['KY_CLOCK_TOKEN','secret_text'],['KY_OUTAGE_DB','d1',db],
+              ['KY_OUTAGE_EMAIL_ACCOUNT','plain_text',account],['KY_OUTAGE_WATCH_ENABLED','plain_text','false']
+            ].sort((a,b)=>a[0].localeCompare(b[0]));
+            const version=await api('/versions/'+prior,'version_detail');
+            check(version.id===prior,'version_detail.exact_id');
+            check(equal(normalized(version.resources?.bindings,'version_detail.bindings'),expected),'version_detail.binding_match');
+            passed('version_detail.binding_match');
+            const settings=await api('/settings','settings');
+            check(equal(normalized(settings.bindings,'settings.bindings'),expected),'settings.binding_match');
+            check(settings.compatibility_date==='2026-12-05','settings.compatibility_date');
+            check(Array.isArray(settings.compatibility_flags),'settings.compatibility_flags_present');
+            check(settings.compatibility_flags.length===0,'settings.compatibility_flags_empty');
+            passed('settings.exact_match');
+            console.log('PASS all read-only prerequisites; no version uploaded or deployed.');
+          } catch {
+            console.error('FAIL '+verdict+'; no mutation attempted; do not broaden access.');
+            process.exitCode=1;
+          }
+          JS
