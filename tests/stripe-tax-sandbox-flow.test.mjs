@@ -808,7 +808,7 @@ for(const plan of ['business','business_plus'])test('isolated clock renewal atom
  assert.equal(f.count('subscription_renewals'),1);assert.equal(f.count('payment_ledger'),2);assert.equal(f.count('sandbox_tax_renewal_clock_evidence'),1);
  assert.equal(f.sql.prepare("SELECT gross_minor FROM payment_ledger WHERE provider_payment_id='pi_renewal'").get().gross_minor,f.gross);
  assert.equal(f.sql.prepare('SELECT period_end FROM billing_accounts').get().period_end,now+2*month);
- assert.deepEqual(f.sql.prepare('SELECT event_id,clock_id,frozen_time,wall_verified_at,previous_end,event_created FROM sandbox_tax_renewal_clock_evidence').get(),{event_id:'evt_clock_renewal',clock_id:clock,frozen_time:target,wall_verified_at:now,previous_end:now+month,event_created:event.at});
+ assert.deepEqual({...f.sql.prepare('SELECT event_id,clock_id,frozen_time,wall_verified_at,previous_end,event_created FROM sandbox_tax_renewal_clock_evidence').get()},{event_id:'evt_clock_renewal',clock_id:clock,frozen_time:target,wall_verified_at:now,previous_end:now+month,event_created:event.at});
  assert.throws(()=>f.sql.exec('UPDATE sandbox_tax_renewal_clock_evidence SET frozen_time=frozen_time+1'));
  assert.equal((await f.webhook({...event,override})).status,200);
  assert.equal((await f.webhook({...event,id:'evt_clock_duplicate',override})).status,200);
