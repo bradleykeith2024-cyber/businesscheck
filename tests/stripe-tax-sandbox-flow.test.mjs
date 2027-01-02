@@ -208,7 +208,48 @@ test('deployed-style sandbox route gates tax checkout by exact allowlist, schema
  assert.equal(f.writes.length,0);assert.equal(f.count('checkout_attempts'),0);
  const r=await f.call({body});assert.equal(r.status,200);assert.equal((await r.json()).url,f.session.url);
  assert.equal(f.count('checkout_tax_modes'),1);assert.equal(f.writes.length,1);
+ assert.equal(f.sql.prepare('SELECT state FROM checkout_attempts').get().state,'open');
+ const held=await f.call();assert.equal(held.status,200);const heldView=await held.json();
+ assert.equal(heldView.workspaces[0].checkoutAvailable,false);
+ assert.equal(Object.hasOwn(heldView.workspaces[0],'checkout_clear'),false);
  assert.equal((await f.call({body})).status,409);
+ assert.equal(f.writes.length,1);assert.equal(f.count('checkout_attempts'),1);
+ assert.equal(f.count('payment_ledger'),0);assert.equal(f.count('billing_events'),0);
+});
+test('sandbox GET denies another checkout after an ambiguous provider submission without leaking the reservation',async t=>{
+ const f=await routeFixture(t);const body={action:'subscription',workspace:'w',plan:'business'};
+ assert.equal((await (await f.call()).json()).workspaces[0].checkoutAvailable,true);
+ f.ambiguous();
+ const first=await f.call({body});assert.equal(first.status,503);
+ assert.equal(f.sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
+ const get=await f.call();assert.equal(get.status,200);const view=await get.json();
+ assert.equal(view.workspaces[0].checkoutAvailable,false);
+ assert.deepEqual(Object.keys(view.workspaces[0]).sort(),['checkoutAvailable','id','name','plan','portalAvailable','tipsAvailable']);
+ assert.equal((await f.call({body})).status,409);
+ assert.equal(f.writes.length,1);assert.equal(f.count('checkout_attempts'),1);
+ assert.equal(f.count('payment_ledger'),0);assert.equal(f.count('billing_events'),0);assert.equal(f.sql.prepare("SELECT count(*) AS n FROM billing_accounts WHERE plan_key<>'free' OR status<>'free' OR provider_subscription_id IS NOT NULL").get().n,0);
+});
+test('sandbox GET uses the workspace-level unresolved-attempt index, not the requesting account',async t=>{
+ for(const state of ['creating','open','uncertain','completed','expired','failed']){
+  await t.test(state,async st=>{
+   const f=await routeFixture(st);
+   f.sql.exec("INSERT INTO memberships VALUES('w','other','owner')");
+   const insert=f.sql.prepare("INSERT INTO checkout_attempts(id,workspace_id,account_id,plan_key,provider_price_id,amount_minor,state,provider_session_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)");
+   insert.run('other-workspace','other-w','other','business','price_business',1900,'creating',null,now,now);
+   assert.equal((await (await f.call()).json()).workspaces[0].checkoutAvailable,true);
+   insert.run('same-workspace','w','other','business','price_business',1900,state,['open','completed'].includes(state)?'cs_test_shared':null,now,now);
+   const read=await f.call();assert.equal(read.status,200);
+   assert.equal((await read.json()).workspaces[0].checkoutAvailable,!['creating','open','uncertain'].includes(state),state);
+   assert.equal(f.calls.length,0);assert.equal(f.count('payment_ledger'),0);
+  });
+ }
+});
+test('sandbox GET fails closed if checkout-attempt lookup cannot be read',async t=>{
+ const f=await routeFixture(t);
+ const missing={...f.db,prepare(query){if(/\bcheckout_attempts\b/i.test(query))throw Error('no such table: checkout_attempts');return f.db.prepare(query);}};
+ const response=await f.call({override:{DB:missing}});
+ assert.equal(response.status,503);assert.deepEqual(await response.json(),{error:'Sandbox billing unavailable.'});
+ assert.equal(f.calls.length,0);assert.equal(f.count('payment_ledger'),0);
 });
 test('signed durable tax-mode checkout and refund monetary observation work through staging endpoints with independent checkout stop',async t=>{
  const f=await routeFixture(t);const body={action:'subscription',workspace:'w',plan:'business'};
