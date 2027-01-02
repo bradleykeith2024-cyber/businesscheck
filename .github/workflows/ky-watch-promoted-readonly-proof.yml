@@ -1,0 +1,68 @@
+name: Verify owner-promoted disabled watch (GET only)
+on:
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Exact reviewed main SHA
+        required: true
+        type: string
+      confirmation:
+        description: VERIFY_PROMOTED_DISABLED_WATCH_ONCE
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: bc-ky-clock-provision-once
+  cancel-in-progress: false
+jobs:
+  prove:
+    if: >-
+      github.repository == 'bradleykeith2024-cyber/businesscheck' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      inputs.expected_commit == github.sha &&
+      inputs.confirmation == 'VERIFY_PROMOTED_DISABLED_WATCH_ONCE'
+    environment: ky-monitor-clock-provision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+      - name: Check reviewed revisions and fictional tests without Cloudflare credentials
+        env:
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+          REQUESTED_SHA: ${{ inputs.expected_commit }}
+        run: |
+          set -euo pipefail
+          test "$REVIEWED_SHA" = "$GITHUB_SHA"
+          test "$REQUESTED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git merge-base --is-ancestor 33761cccc8a0a35cddbd050cffddf5c73e170e5f "$GITHUB_SHA"
+          node --test tests/ky-watch-artifact-proof.test.mjs tests/ky-watch-modern-candidate-plan.test.mjs tests/ky-watch-upload-only.test.mjs
+      - name: Verify the separately promoted version against exact uploaded source (GET only)
+        env:
+          CF_ACCOUNT: ${{ vars.KY_CLOCK_CF_ACCOUNT_ID }}
+          PRIOR: ${{ vars.KY_WATCH_CURRENT_VERSION }}
+          OUTAGE_DB: ${{ vars.KY_WATCH_OUTAGE_DB_ID }}
+          READ_TOKEN: ${{ secrets.KY_WATCH_DIRECT_READ_TEMP_TOKEN }}
+          REVIEWED_SHA: ${{ vars.KY_CLOCK_PROVISION_EXPECTED_COMMIT }}
+        run: |
+          node --input-type=module <<'JS'
+          import {inspectPromotedDisabledWatch} from './scripts/ky-watch-modern-candidate-plan.mjs';
+          const {CF_ACCOUNT:account,PRIOR:prior,OUTAGE_DB:db,READ_TOKEN:token,REVIEWED_SHA:reviewedSha}=process.env;
+          if(reviewedSha!==process.env.GITHUB_SHA||prior!=='abcf5469-e10d-44a6-8461-c8bbcc6b292f'){
+            console.error('FAIL invalid_dispatch_pins');process.exitCode=1;
+          }else{
+            const proof=await inspectPromotedDisabledWatch({repoRoot:process.cwd(),reviewedSha:'33761cccc8a0a35cddbd050cffddf5c73e170e5f',account,db,prior,token,expectedPrefix:'765f8712',expectedRollout:'2027-01-02T02:33:04Z'});
+            if(proof.verified!==true||proof.paymentAllowed!==false){
+              console.error('FAIL '+proof.reason+'; no mutation or retry');process.exitCode=1;
+            }else console.log('PASS '+proof.reason+'; verified version '+proof.candidate+'; no deployment, activation or payment authorization.');
+          }
+          JS

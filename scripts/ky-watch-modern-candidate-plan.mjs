@@ -131,3 +131,41 @@ export async function inspectUndeployedWatchCandidate({repoRoot,reviewedSha,acco
   return {verified:true,reason:'undeployed_candidate_bytes_and_metadata_only',paymentAllowed:false};
  }catch(e){return reject(['active_read_unverified','latest_read_unverified','candidate_read_unverified','settings_read_unverified'].includes(e.message)?e.message:'read_unverified');}
 }
+
+// Independent active-version proof after an owner-confirmed separate promotion.
+// Resolve the full UUID from the authoritative active deployment, with the
+// independently observed dashboard prefix and rollout second as trust anchors.
+export async function inspectPromotedDisabledWatch({repoRoot,reviewedSha,account,db,prior,expectedPrefix,expectedRollout,token,fetcher=fetch}={}){
+ if(!configValid({account,db,prior,token})||typeof expectedPrefix!=='string'||!/^[0-9a-f]{8}$/.test(expectedPrefix)||
+    typeof expectedRollout!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(expectedRollout)||
+    !Number.isFinite(Date.parse(expectedRollout)))return reject('invalid_pins');
+ try{buildReviewedWatchManifest({repoRoot,reviewedSha});}catch{return reject('reviewed_commit_unavailable');}
+ const get=getOnly({account,token,fetcher});
+ const pinnedActive=result=>{
+  const rows=result?.deployments;
+  if(!Array.isArray(rows)||!rows.length)return null;
+  const newest=[...rows].sort((a,b)=>Date.parse(b?.created_on)-Date.parse(a?.created_on))[0];
+  const id=newest?.versions?.[0]?.version_id;
+  if(!uuid(id)||id===prior||!id.startsWith(expectedPrefix+'-')||!exactActive(result,id)||
+    Math.floor(Date.parse(newest.created_on)/1000)!==Date.parse(expectedRollout)/1000)return null;
+  return id;
+ };
+ try{
+  const active=await get('scripts/'+worker+'/deployments','active_read_unverified');
+  const candidate=pinnedActive(active.result);
+  if(!candidate)return reject('active_rollout_pin_mismatch');
+  const latest=await get('workers/'+worker+'/versions/latest','latest_read_unverified');
+  if(latest.result.id!==candidate||!configMatches(latest.result,account,db,{modern:true}))return reject('latest_pin_or_config_mismatch');
+  const detail=await get('workers/'+worker+'/versions/'+candidate+'?include=modules','candidate_read_unverified');
+  if(detail.result.id!==candidate||!configMatches(detail.result,account,db,{modern:true}))return reject('candidate_config_mismatch');
+  if(!verifyWatchArtifact({repoRoot,expectedReviewedSha:reviewedSha,expectedVersion:candidate,providerResponse:detail}).verified)
+   return reject('candidate_code_mismatch');
+  const settings=await get('scripts/'+worker+'/settings','settings_read_unverified');
+  if(!configMatches(settings.result,account,db))return reject('settings_mismatch');
+  const endLatest=await get('workers/'+worker+'/versions/latest','latest_read_unverified');
+  if(endLatest.result.id!==candidate||!configMatches(endLatest.result,account,db,{modern:true}))return reject('latest_pin_or_config_mismatch');
+  const endActive=await get('scripts/'+worker+'/deployments','active_read_unverified');
+  if(pinnedActive(endActive.result)!==candidate)return reject('active_rollout_pin_mismatch');
+  return {verified:true,reason:'promoted_disabled_bytes_and_metadata_only',candidate,paymentAllowed:false};
+ }catch(e){return reject(['active_read_unverified','latest_read_unverified','candidate_read_unverified','settings_read_unverified'].includes(e.message)?e.message:'read_unverified');}
+}
