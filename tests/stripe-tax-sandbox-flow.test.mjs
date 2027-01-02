@@ -229,6 +229,51 @@ test('sandbox GET denies another checkout after an ambiguous provider submission
  assert.equal(f.writes.length,1);assert.equal(f.count('checkout_attempts'),1);
  assert.equal(f.count('payment_ledger'),0);assert.equal(f.count('billing_events'),0);assert.equal(f.sql.prepare("SELECT count(*) AS n FROM billing_accounts WHERE plan_key<>'free' OR status<>'free' OR provider_subscription_id IS NOT NULL").get().n,0);
 });
+test('dormant staging rehearsal discards one accepted test-mode checkout before recording its session',async t=>{
+ const f=await routeFixture(t),body={action:'subscription',workspace:'w',plan:'business'};
+ const seal={account:'owner',workspace:'w',expectedAccountId};
+ const active={PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'true',PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_FIXTURE:JSON.stringify(seal)};
+ for(const bad of [
+  {override:{...active,PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_FIXTURE:'null'}},
+  {override:{...active,PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_FIXTURE:JSON.stringify({...seal,workspace:'other-w'})}},
+  {override:{...active,PAYMENT_SANDBOX_TAX_TEST_PAIRS:JSON.stringify([...pairs,{account:'other',workspace:'other-w'}])}},
+  {override:{...active,PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'unexpected'}},
+  {override:active,body:{...body,plan:'business_plus'}},
+  {override:active,account:'other'},
+  {override:active,host:'https://businesscheckai.com'},
+  {override:{...active,STRIPE_TEST_SECRET:'sk_live_wrong'}}
+ ]){
+  const r=await f.call({body,...bad});assert.ok([409,503].includes(r.status));
+  assert.equal(f.count('checkout_attempts'),0);assert.equal(f.calls.length,0);
+ }
+ const unavailable=await(await f.call({override:{...active,PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_FIXTURE:'null'}})).json();
+ assert.equal(unavailable.workspaces[0].checkoutAvailable,false);
+ const ready=await(await f.call({override:active})).json();
+ assert.equal(ready.workspaces[0].checkoutAvailable,true);
+ assert.deepEqual(ready.plans,[{plan:'business',amountMinor:1900}]);
+ assert.equal(f.calls.length,0);
+ const first=await f.call({body,override:active});assert.equal(first.status,503);
+ assert.deepEqual(await first.json(),{error:'Tax checkout requires reconciliation.'});
+ const attempt=f.sql.prepare('SELECT state,provider_session_id FROM checkout_attempts').get();
+ assert.equal(attempt.state,'uncertain');assert.equal(attempt.provider_session_id,null);
+ assert.equal(f.writes.length,1);
+ const view=await(await f.call({override:active})).json();
+ assert.equal(view.workspaces[0].checkoutAvailable,false);
+ assert.equal((await f.call({body,override:active})).status,409);
+ assert.equal(f.writes.length,1);assert.equal(f.count('checkout_attempts'),1);
+ assert.equal(f.count('payment_ledger'),0);assert.equal(f.count('billing_events'),0);
+ assert.equal(f.count('subscription_tax_payments'),0);
+ assert.equal(f.sql.prepare("SELECT count(*) AS n FROM billing_accounts WHERE plan_key<>'free' OR status<>'free' OR provider_subscription_id IS NOT NULL").get().n,0);
+});
+test('staging response-loss rehearsal never substitutes for actual provider account preflight',async t=>{
+ const f=await routeFixture(t),body={action:'subscription',workspace:'w',plan:'business'};
+ const active={PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'true',PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_FIXTURE:JSON.stringify({account:'owner',workspace:'w',expectedAccountId})};
+ f.objects['/v1/account'].id='acct_wrong';
+ const first=await f.call({body,override:active});assert.equal(first.status,503);
+ assert.equal(f.sql.prepare('SELECT state FROM checkout_attempts').get().state,'failed');
+ assert.equal(f.writes.length,0);assert.equal(f.count('payment_ledger'),0);
+ assert.equal(f.count('subscription_tax_payments'),0);
+});
 test('sandbox GET uses the workspace-level unresolved-attempt index, not the requesting account',async t=>{
  for(const state of ['creating','open','uncertain','completed','expired','failed']){
   await t.test(state,async st=>{
