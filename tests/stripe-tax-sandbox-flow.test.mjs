@@ -5,6 +5,7 @@ import {readFileSync,readdirSync} from 'node:fs';
 import {createHmac} from 'node:crypto';
 import {sessionHash} from '../server-preparation/sessions.js';
 import {onRequestPost as paymentPost,onRequestGet as paymentGet} from '../functions/api/payment-sandbox.js';
+import {onRequestPost as recoveryPost} from '../functions/api/reconciliation-sandbox.js';
 import {onRequestPost as webhookPost} from '../functions/api/stripe-webhook-sandbox.js';
 import {onRequestPost as refundPost,onRequestGet as refundGet} from '../functions/api/refund-sandbox.js';
 
@@ -273,6 +274,117 @@ test('staging response-loss rehearsal never substitutes for actual provider acco
  assert.equal(f.sql.prepare('SELECT state FROM checkout_attempts').get().state,'failed');
  assert.equal(f.writes.length,0);assert.equal(f.count('payment_ledger'),0);
  assert.equal(f.count('subscription_tax_payments'),0);
+});
+test('sealed operator recovery of an expired lost-response staging Checkout is atomic and idempotent',async t=>{
+ const f=await routeFixture(t),original={account:'owner',workspace:'w',expectedAccountId};
+ f.sql.exec(readFileSync(new URL('../server-preparation/stripe-tax-sandbox-ambiguity-recovery-proposal.sql',import.meta.url),'utf8'));
+ const active={PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'true',PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_FIXTURE:JSON.stringify(original)};
+ assert.equal((await f.call({body:{action:'subscription',workspace:'w',plan:'business'},override:active})).status,503);
+ const a=f.sql.prepare('SELECT * FROM checkout_attempts').get(),sessionId=f.session.id;
+ assert.equal(a.state,'uncertain');assert.equal(a.provider_session_id,null);assert.equal(f.writes.length,1);
+ const expiry={...f.session,status:'expired',payment_status:'unpaid',subscription:null,payment_intent:null,invoice:null,customer:null,
+   after_expiration:null,recovered_from:null,payment_link:null,created:now,expires_at:now};
+ f.objects['/v1/checkout/sessions/'+sessionId]=expiry;
+ const linePath='/v1/checkout/sessions/'+sessionId+'/line_items';
+ const price=f.objects['/v1/prices/price_business'];
+ const line={id:'li_fixture',object:'item',quantity:1,amount_subtotal:1900,amount_total:1900,amount_discount:0,amount_tax:0,currency:'usd',price};
+ f.objects[linePath]={object:'list',url:linePath,data:[line],has_more:false};
+ const seal={...original,actor:'other',attemptId:a.id,sessionId,notAfter:now+600};
+ const flags={...active,PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'false',PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'false',PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_ENABLED:'true',
+  PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_FIXTURE:JSON.stringify(seal)};
+ const body={action:'recover_ambiguous_tax_expiry',attemptId:a.id,confirm:'RECOVER VERIFIED UNPAID STAGING CHECKOUT'};
+ const recover=(patch={})=>f.call({handler:recoveryPost,account:'other',body,override:flags,...patch});
+ const before=f.calls.length;
+ for(const patch of [
+  {override:{...flags,PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_ENABLED:'false'}},
+  {override:{...flags,PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'true'}},
+  {override:{...flags,PAYMENT_SANDBOX_ENABLED:'true'}},
+  {override:{...flags,LIVE_CHECKOUT_ENABLED:'true'}},
+  {override:{...flags,PUBLIC_REGISTRATION_ENABLED:'true'}},
+  {override:{...flags,PAYMENT_SANDBOX_TAX_RENEWAL_CLOCK_ENABLED:'true'}},
+  {override:{...flags,PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'true'}},
+  {override:{...flags,STRIPE_TEST_SECRET:'sk_live_wrong'}},
+  {override:{...flags,PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_FIXTURE:JSON.stringify({...seal,notAfter:now-1})}},
+  {override:{...flags,PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_FIXTURE:JSON.stringify({...seal,actor:'owner'})}},
+  {override:{...flags,PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_FIXTURE:JSON.stringify({...seal,expectedAccountId:'acct_mismatch'})}},
+  {override:{...flags,PAYMENT_SANDBOX_TAX_TEST_PAIRS:JSON.stringify([...pairs,{account:'other',workspace:'other-w'}])}},
+  {body:{...body,sessionId}}, {body:{...body,confirm:true}}, {account:'owner'}, {host:'https://businesscheckai.com'}
+ ]){
+  const r=await recover(patch);assert.ok([400,403,409,503].includes(r.status));
+  assert.equal(f.count('sandbox_tax_ambiguity_recoveries'),0);
+ }
+ assert.equal(f.calls.length,before);
+ // The normal signed expiry cannot identify a missing stored session, and
+ // normal legacy recovery also stays closed for the uncertain attempt.
+ assert.equal((await f.webhook({type:'checkout.session.expired',object:{id:sessionId,metadata:expiry.metadata},override:{PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'false'}})).status,503);
+ assert.equal(f.sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
+ const wrongProvider=f.objects['/v1/account'].id;f.objects['/v1/account'].id='acct_wrong';
+ assert.equal((await recover()).status,409);f.objects['/v1/account'].id=wrongProvider;
+ for(const p of [{livemode:true},{status:'open'},{payment_status:'paid'},{subscription:'sub_fixture'},{invoice:'in_fixture'},{payment_intent:'pi_fixture'},{customer:'cus_fixture'},{after_expiration:{recovery:{enabled:true}}},{recovered_from:'cs_test_other'},{amount_total:1910},{expires_at:now+1},{created:now-1},{client_reference_id:'other'},{metadata:{...expiry.metadata,workspace_id:'other-w'}}]){
+  f.objects['/v1/checkout/sessions/'+sessionId]={...expiry,...p};assert.equal((await recover()).status,409,JSON.stringify(p));
+  assert.equal(f.count('sandbox_tax_ambiguity_recoveries'),0);
+ }
+ f.objects['/v1/checkout/sessions/'+sessionId]=expiry;
+ for(const p of [{has_more:true},{data:[line,line]},{data:[{...line,quantity:2}]},{data:[{...line,price:{...price,id:'price_other'}}]},{data:[{...line,price:{...price,livemode:true}}]}]){
+  f.objects[linePath]={object:'list',url:linePath,data:[line],has_more:false,...p};assert.equal((await recover()).status,409);
+ }
+ f.objects[linePath]={object:'list',url:linePath,data:[line],has_more:false};
+ assert.equal(f.count('sandbox_tax_ambiguity_recoveries'),0);
+ // Fresh operator auth is required after the provider read too.
+ const originalFetch=globalThis.fetch;
+ globalThis.fetch=async (url,opts)=>{const r=await originalFetch(url,opts);if(new URL(url).pathname===linePath){assert.equal(new URL(url).search,'?limit=2');f.sql.prepare("UPDATE account_sessions SET revoked_at=? WHERE account_id='other'").run(now);}return r;};
+ assert.equal((await recover()).status,409);globalThis.fetch=originalFetch;
+ assert.equal(f.count('sandbox_tax_ambiguity_recoveries'),0);
+ f.sql.exec("UPDATE account_sessions SET revoked_at=NULL WHERE account_id='other'");
+ // A stale local attempt or monetary state arriving during provider read
+ // prevents commit, even if provider evidence is otherwise exact.
+ globalThis.fetch=async (url,opts)=>{const r=await originalFetch(url,opts);if(new URL(url).pathname===linePath)f.sql.prepare('UPDATE checkout_attempts SET updated_at=updated_at+1 WHERE id=?').run(a.id);return r;};
+ assert.equal((await recover()).status,409);globalThis.fetch=originalFetch;
+ f.sql.prepare('UPDATE checkout_attempts SET updated_at=? WHERE id=?').run(a.updated_at,a.id);
+ assert.equal(f.count('sandbox_tax_ambiguity_recoveries'),0);
+ const success=await recover();assert.equal(success.status,200);
+ assert.deepEqual(await success.json(),{testMode:true,recovered:true,replayed:false,charged:false,entitlementsChanged:false});
+ assert.deepEqual({...f.sql.prepare('SELECT state,provider_session_id FROM checkout_attempts').get()},{state:'expired',provider_session_id:sessionId});
+ const evidence=f.sql.prepare('SELECT * FROM sandbox_tax_ambiguity_recoveries').get();
+ assert.equal(evidence.actor_id,'other');assert.equal(evidence.account_id,'owner');assert.equal(evidence.amount_minor,1900);assert.equal(evidence.session_id,sessionId);assert.equal(evidence.provider_account_id,expectedAccountId);
+ assert.equal(f.sql.prepare("SELECT count(*) AS n FROM admin_audit WHERE action='recover_uncertain_sandbox_checkout'").get().n,1);
+ const reads=f.calls.length;const again=await recover();assert.equal(again.status,200);assert.equal((await again.json()).replayed,true);assert.equal(f.calls.length,reads);
+ assert.throws(()=>f.sql.exec('UPDATE sandbox_tax_ambiguity_recoveries SET observed_at=observed_at+1'));
+ assert.throws(()=>f.sql.exec('DELETE FROM sandbox_tax_ambiguity_recoveries'));
+ assert.equal(f.writes.length,1);assert.equal(f.count('payment_ledger'),0);assert.equal(f.count('billing_events'),0);assert.equal(f.count('initial_subscription_activations'),0);assert.equal(f.count('subscription_tax_payments'),0);
+ assert.equal(f.sql.prepare("SELECT count(*) AS n FROM billing_accounts WHERE plan_key<>'free' OR status<>'free' OR provider_subscription_id IS NOT NULL").get().n,0);
+ const closed=await f.call({override:{PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'false'}});assert.equal(closed.status,503);
+});
+test('lost recovery acknowledgement reuses immutable proof and never issues a second write',async t=>{
+ const f=await routeFixture(t),original={account:'owner',workspace:'w',expectedAccountId};
+ f.sql.exec(readFileSync(new URL('../server-preparation/stripe-tax-sandbox-ambiguity-recovery-proposal.sql',import.meta.url),'utf8'));
+ const active={PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'true',PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_FIXTURE:JSON.stringify(original)};
+ assert.equal((await f.call({body:{action:'subscription',workspace:'w',plan:'business'},override:active})).status,503);
+ const a=f.sql.prepare('SELECT * FROM checkout_attempts').get(),sid=f.session.id;
+ const sessionPath='/v1/checkout/sessions/'+sid,linePath=sessionPath+'/line_items';
+ f.objects[sessionPath]={...f.session,status:'expired',subscription:null,payment_intent:null,invoice:null,customer:null,after_expiration:null,recovered_from:null,payment_link:null,created:now,expires_at:now};
+ f.objects[linePath]={object:'list',url:linePath,has_more:false,data:[{id:'li_fixture',object:'item',quantity:1,amount_subtotal:1900,amount_total:1900,amount_discount:0,amount_tax:0,currency:'usd',price:f.objects['/v1/prices/price_business']}]};
+ const override={...active,PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'false',PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'false',PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_FIXTURE:JSON.stringify({...original,actor:'other',attemptId:a.id,sessionId:sid,notAfter:now+600})};
+ const body={action:'recover_ambiguous_tax_expiry',attemptId:a.id,confirm:'RECOVER VERIFIED UNPAID STAGING CHECKOUT'};
+ const recover=()=>f.call({account:'other',handler:recoveryPost,body,override});
+ let insertCalls=0;const prepare=f.db.prepare;
+ f.db.prepare=(query)=>{const stmt=prepare(query);if(!query.includes('INSERT INTO sandbox_tax_ambiguity_recoveries'))return stmt;
+  return {...stmt,bind(...args){const bound=stmt.bind(...args);return {...bound,async run(){insertCalls++;await bound.run();throw Error('lost D1 acknowledgement');}}}};
+ };
+ assert.equal((await recover()).status,409);
+ assert.equal(f.count('sandbox_tax_ambiguity_recoveries'),1);assert.equal(f.sql.prepare('SELECT state FROM checkout_attempts').get().state,'expired');
+ const n=f.calls.length,r=await recover();assert.equal(r.status,200);assert.equal((await r.json()).replayed,true);
+ assert.equal(f.calls.length,n);assert.equal(insertCalls,1);assert.equal(f.writes.length,1);assert.equal(f.count('payment_ledger'),0);assert.equal(f.count('initial_subscription_activations'),0);
+});
+test('new ambiguity recovery proposal rejects a missing schema before any provider read',async t=>{
+ const f=await routeFixture(t),original={account:'owner',workspace:'w',expectedAccountId};
+ const active={PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'true',PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_FIXTURE:JSON.stringify(original)};
+ assert.equal((await f.call({body:{action:'subscription',workspace:'w',plan:'business'},override:active})).status,503);
+ const a=f.sql.prepare('SELECT * FROM checkout_attempts').get(),before=f.calls.length;
+ const override={...active,PAYMENT_SANDBOX_TAX_AMBIGUITY_TEST_ENABLED:'false',PAYMENT_SANDBOX_ENABLED:'false',PAYMENT_SANDBOX_TAX_CHECKOUT_ENABLED:'false',PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_DIAGNOSTICS_ENABLED:'true',PAYMENT_SANDBOX_INSPECTION_ENABLED:'true',PAYMENT_SANDBOX_RECOVERY_ENABLED:'true',PAYMENT_SANDBOX_TAX_AMBIGUITY_RECOVERY_FIXTURE:JSON.stringify({...original,actor:'other',attemptId:a.id,sessionId:f.session.id,notAfter:now+600})};
+ const body={action:'recover_ambiguous_tax_expiry',attemptId:a.id,confirm:'RECOVER VERIFIED UNPAID STAGING CHECKOUT'};
+ assert.equal((await f.call({account:'other',handler:recoveryPost,body,override})).status,409);
+ assert.equal(f.calls.length,before);assert.equal(f.writes.length,1);assert.equal(f.sql.prepare('SELECT state FROM checkout_attempts').get().state,'uncertain');
 });
 test('sandbox GET uses the workspace-level unresolved-attempt index, not the requesting account',async t=>{
  for(const state of ['creating','open','uncertain','completed','expired','failed']){
