@@ -83,7 +83,7 @@ export async function onRequestGet({request,env}){
   const now=Math.floor(Date.now()/1000),account=await authenticatedAccount(cfg.db,request,now);
   if(!account)return reply({error:'Unauthorized.'},401);
   const [workspaces,restrictions]=await Promise.all([
-   cfg.db.prepare("SELECT w.id,w.name,b.plan_key,b.status,b.provider_customer_id,b.provider_subscription_id FROM memberships m JOIN workspaces w ON w.id=m.workspace_id LEFT JOIN billing_accounts b ON b.workspace_id=w.id WHERE m.account_id=? AND m.role='owner' ORDER BY w.name,w.id").bind(account).all(),
+   cfg.db.prepare("SELECT w.id,w.name,b.plan_key,b.status,b.provider_customer_id,b.provider_subscription_id,NOT EXISTS(SELECT 1 FROM checkout_attempts a WHERE a.workspace_id=w.id AND a.state IN ('creating','open','uncertain')) AS checkout_clear FROM memberships m JOIN workspaces w ON w.id=m.workspace_id LEFT JOIN billing_accounts b ON b.workspace_id=w.id WHERE m.account_id=? AND m.role='owner' ORDER BY w.name,w.id").bind(account).all(),
    cfg.db.prepare("SELECT kind,starts_at,ends_at,revoked_at FROM account_restrictions WHERE account_id=?").bind(account).all()
   ]);
   if(!workspaces.success||!restrictions.success||!Array.isArray(workspaces.results)||!Array.isArray(restrictions.results))throw Error('Lookup failed');
@@ -95,6 +95,6 @@ export async function onRequestGet({request,env}){
   const taxReady=schema==='installed'&&tc?.checkoutEnabled===true;
   if(experiment)policy=taxReady?tc.policy:null;
   const plans=(stripeSandboxPrices(policy)??[]).filter(p=>newCheckoutPlans.includes(p.plan)&&isLaunchSubscriptionPrice(p.plan,p.amountMinor)).map(({plan,amountMinor})=>({plan,amountMinor}));
-  return reply({testMode:true,...(experiment?{taxExclusive:true}:{}),plans,workspaces:workspaces.results.map(w=>({id:w.id,name:w.name,plan:w.plan_key??'free',checkoutAvailable:(!experiment||taxReady&&controlledTaxPair(tc.pairs,account,w.id))&&!restriction.paidBlocked&&w.provider_subscription_id==null&&(w.status==null||w.status==='free')&&(w.plan_key==null||w.plan_key==='free')&&plans.length>0,portalAvailable:!experiment&&typeof w.provider_customer_id==='string'&&w.provider_customer_id.startsWith('cus_')&&typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string',tipsAvailable:!experiment&&env.PAYMENT_SANDBOX_TIPS==='true'}))});
+  return reply({testMode:true,...(experiment?{taxExclusive:true}:{}),plans,workspaces:workspaces.results.map(w=>({id:w.id,name:w.name,plan:w.plan_key??'free',checkoutAvailable:(!experiment||taxReady&&controlledTaxPair(tc.pairs,account,w.id))&&!restriction.paidBlocked&&w.provider_subscription_id==null&&(w.status==null||w.status==='free')&&(w.plan_key==null||w.plan_key==='free')&&w.checkout_clear===1&&plans.length>0,portalAvailable:!experiment&&typeof w.provider_customer_id==='string'&&w.provider_customer_id.startsWith('cus_')&&typeof env.STRIPE_TEST_PORTAL_CONFIGURATION==='string',tipsAvailable:!experiment&&env.PAYMENT_SANDBOX_TIPS==='true'}))});
  }catch{return reply({error:'Sandbox billing unavailable.'},503);}
 }
