@@ -1,4 +1,5 @@
 import {sandboxRequestOrigin,sandboxMarkerVerified,sandboxAdminAllowed} from '../../server-preparation/sandbox-access.js';
+import {recoverAmbiguousTaxSandboxCheckout} from '../../server-preparation/stripe-tax-sandbox-ambiguity-recovery.js';
 import {recoverExpiredCheckout} from '../../server-preparation/checkout-expiry-recovery.js';
 import {inspectCheckout} from '../../server-preparation/stripe-checkout-inspection.js';
 import {inspectRenewalClock} from '../../server-preparation/stripe-renewal-inspection.js';
@@ -58,6 +59,15 @@ export async function onRequestPost({request,env}){
    const reader=request.body.getReader(),decoder=new TextDecoder('utf-8',{fatal:true});let bytes=0,s='';
    try{while(true){const {done,value}=await reader.read();if(done)break;bytes+=value.byteLength;if(bytes>2048){await reader.cancel();throw Error('Too large');}s+=decoder.decode(value,{stream:true});}body=JSON.parse(s+decoder.decode());}finally{reader.releaseLock();}
   }catch{return reply({error:'Invalid request.'},400);}
+  // An independently scoped operator may recover only one sealed, expired,
+  // unpaid fictional tax Checkout with a lost response. The original recovery
+  // remains unchanged; no session ID or override comes from the browser.
+  if(body?.action==='recover_ambiguous_tax_expiry'){
+   if(!body||Object.keys(body).length!==3||Object.keys(body).some(k=>!['action','attemptId','confirm'].includes(k))||
+     !valid(body.attemptId)||body.confirm!=='RECOVER VERIFIED UNPAID STAGING CHECKOUT')return reply({error:'Explicit recovery confirmation required.'},400);
+   const result=await recoverAmbiguousTaxSandboxCheckout({env,request,actor:account,attemptId:body.attemptId,now});
+   return result.recovered?reply({testMode:true,recovered:true,replayed:result.replayed,charged:false,entitlementsChanged:false}):reply({error:'Recovery requires individual review.'},409);
+  }
   if(body?.action!=='recover_expired'||!['subscription','tip'].includes(body.kind)||!valid(body.attemptId)||body.confirm!==true)return reply({error:'Explicit recovery confirmation required.'},400);
   try{
    const r=await recoverExpiredCheckout({db:env.DB,kind:body.kind,attemptId:body.attemptId,actor:account,secret:env.STRIPE_TEST_SECRET,now});
