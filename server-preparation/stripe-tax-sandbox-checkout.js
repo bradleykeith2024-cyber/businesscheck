@@ -104,9 +104,12 @@ async function recordCreation(db,id,state,sessionId,now){
 // With a sandbox marker and controlled account, this is the explicit boundary
 // for a test Checkout POST. Do not expose as a public route until review.
 export async function createTaxSandboxCheckout(args){
- const {db, origin, enabled, pairs, account, workspace, plan, policy, now, secret, expectedAccountId,fetcher=fetch}=args;
+ const {db, origin, enabled, pairs, account, workspace, plan, policy, now, secret, expectedAccountId,fetcher=fetch,ambiguityTest=false}=args;
  if(enabled!==true||!isSandboxOrigin(origin)||!controlledTaxPair(pairs,account,workspace)||!checkedTaxSandboxPolicy(policy)||
   !/^sk_test_[A-Za-z0-9_]+$/.test(secret??'')||!stripeId(expectedAccountId,'acct_'))return {created:false,reason:'sandbox_unavailable'};
+ // Defense in depth: only the separately sealed canonical staging pair comes
+ // through the POST route; the actual reserve also independently checks marker.
+ if(typeof ambiguityTest!=='boolean'||ambiguityTest&&(origin!=='https://businesscheck-staging.pages.dev'||pairs.length!==1||plan!=='business'))return {created:false,reason:'sandbox_unavailable'};
  const reserved=await reserveTaxSandboxCheckout(args);
  if(!reserved)return {created:false,reason:'reservation_unavailable'};
  let get;
@@ -134,6 +137,10 @@ export async function createTaxSandboxCheckout(args){
    s.amount_subtotal!==reserved.price.amountMinor||s.currency!=='usd'||(s.amount_total!=null&&(!positive(s.amount_total)||s.amount_total<s.amount_subtotal))||
    (reserved.providerCustomerId!=null&&s.customer!==reserved.providerCustomerId))throw Error('Unknown sandbox checkout');
   const url=verifiedHostedCheckoutUrl(s.url,s.id);
+  // Deliberately discard only an already verified, unpaid TEST session response
+  // before persisting its ID; the normal catch records the uncertainty. No URL
+  // or provider identifier is emitted and no second request is made.
+  if(ambiguityTest)throw Error('Sandbox checkout response unavailable');
   if(!await recordCreation(db,reserved.attemptId,'open',s.id,now))throw Error('Unconfirmed checkout record');
   return {created:true,sessionId:s.id,url};
  }catch{
